@@ -2193,6 +2193,8 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			# qu'on ait rien vu venir.
 			var one_by_one := tree != null and (tree.carries or tree.kept)
 			var more := _break_with_tool(p, pos, current) if natural and not one_by_one else 0
+			if tree != null:
+				grove_keeper.taken_apart(p, tree.tree)
 			_send_inventory(p)
 			journal_keeper.block_gathered(p, current, 1 + more)
 			if not found.is_empty():
@@ -2524,12 +2526,17 @@ func save_all() -> Error:
 	save.last_played_at = Time.get_datetime_string_from_system(true)
 	save.world_time = world_time
 	if grove_keeper != null:
-		save.felled = grove_keeper.to_save()
+		save.felled = grove_keeper.to_save(true)
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
+	# Les blocs sont écrits : les arbres tombés ou rendus depuis la dernière fois n'ont plus
+	# besoin de leur marque (GroveKeeper).
+	if errors[-1] == OK and grove_keeper != null and grove_keeper.blocks_stored():
+		save.felled = grove_keeper.to_save()
+		errors.append(save.store_to_disk())
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.
 	if not _vehicles_unreadable:

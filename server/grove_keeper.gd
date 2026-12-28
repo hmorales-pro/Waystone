@@ -27,6 +27,13 @@ const TOUR := 6
 enum Wait { NONE, GONE, LOCKED, BUILT, STONE, BASE, SOMEONE, GROUND }
 const NEVER := 1 << 40 # un jour qui ne vient pas
 
+## world.json s'écrit avant les blocs : un arbre rendu, ou abattu, depuis la dernière sauvegarde y
+## est marqué (troisième valeur de son entrée) jusqu'à ce que ses blocs soient écrits aussi. Le jeu
+## coupé entre les deux, le monde rouvert sait ce qu'il doit finir (_mend) : ni souche oubliée,
+## qui ne repousserait jamais, ni moitié d'arbre en l'air.
+const COMES_BACK := 1
+const FALLS := 2
+
 var server: GameServer
 ## Horloge des coups en retard (ms) ; les tests ont la leur.
 var clock := Time.get_ticks_msec
@@ -34,6 +41,7 @@ var clock := Time.get_ticks_msec
 var _sides := {} # case de l'arbre (Vector2i) -> côté de l'encoche (Felling.side)
 var _felled := {} # case de l'arbre (Vector2i) -> [jour de la chute, clé de qui l'a abattu]
 var _unread := {} # ce que `felled` contenait d'autre, tel quel
+var _halfway := {} # case -> [jour, clé, COMES_BACK ou FALLS] : changé depuis la dernière sauvegarde
 var _last_turns := {} # souche (Vector3i) -> [instant (`clock`), l'arbre, vrai s'il est revenu, faux s'il est tombé]
 var _since := 0.0 # secondes depuis le dernier passage
 var _ripe: Array[Vector2i] = [] # cases dont le jour est venu, la prochaine à relire en tête
@@ -73,6 +81,17 @@ func fell(p: ServerPlayer, f: Felling, way: int) -> void:
 		server.journal_keeper.gesture(p, Journal.STUMP)
 
 
+## `p` vient de prendre un bloc de l'arbre `t`, un arbre qui se prend bloc par bloc (il portait
+## quelque chose, ses feuilles étaient parties). Il n'en reste que la souche : elle repoussera
+## comme une autre. Rien ne tombe : le message le dit (ni rondin, ni feuille).
+func taken_apart(p: ServerPlayer, t: Vector4i) -> void:
+	if _felled.has(_cell_of(t)) or not Regrowth.has_stump(server.world.edits, t):
+		return
+	var f := Felling.read(server.world.shape, server.world.edits, t)
+	if f.log_count() == 1 and f.leaves.is_empty():
+		fell(p, f, -1)
+
+
 ## Note le jour de la chute de `f` s'il a laissé sa souche, et la dit à chacun.
 func _say_fall(f: Felling, way: int, key: String, peer: int) -> void:
 	var c := _cell_of(f.tree)
@@ -80,6 +99,7 @@ func _say_fall(f: Felling, way: int, key: String, peer: int) -> void:
 	if Regrowth.has_stump(server.world.edits, f.tree):
 		day = DayCycle.day_number(server.world_time)
 		_felled[c] = [day, key]
+		_halfway[c] = [day, key, FALLS]
 		_oldest = mini(_oldest, day)
 		_unread.erase(_key_of(c)) # il est donc revenu depuis ce qu'on ne savait pas lire
 		_last_turns[_foot_of(f.tree)] = [clock.call(), f.tree, false]
@@ -117,7 +137,7 @@ func tick() -> void:
 
 
 func _give_one_back() -> bool:
-	var today := DayCycle.day_number(server.world_time)
+	var today := Regrowth.day_at(server.world_time)
 	if Regrowth.is_due(_oldest, today):
 		_find_ripe(today)
 	var looks := 0
@@ -185,6 +205,7 @@ func back_refusal(f: Felling, by: String) -> Wait:
 ## dans le monde. Un seul message le dit, chacun les remet chez lui (Regrowth.missing).
 func give_back(f: Felling) -> void:
 	var c := _cell_of(f.tree)
+	_halfway[c] = [_felled[c][0], _felled[c][1], COMES_BACK] if _felled.has(c) else [1, "", COMES_BACK]
 	_felled.erase(c)
 	var back := Regrowth.missing(f)
 	for p: Vector3i in back:
@@ -199,7 +220,7 @@ func give_back(f: Felling) -> void:
 func _is_in_a_base(t: Vector4i, cells: Array[Vector3i], by: String) -> bool:
 	if server._bases_unreadable:
 		return true
-	var columns := _columns(t)
+	var columns := Regrowth.columns(t)
 	for base: BaseManager.BaseData in server.bases.bases.values():
 		if BaseZone.rect(base.totem).intersects(columns) and (by == "" or not base.is_member(by)) \
 				and cells.any(func(p: Vector3i) -> bool: return BaseZone.contains(base.totem, p.x, p.z)):
@@ -207,20 +228,12 @@ func _is_in_a_base(t: Vector4i, cells: Array[Vector3i], by: String) -> bool:
 	return false
 
 
-## Vrai si un joueur (à un bloc près : il est toujours un peu plus loin que ce qu'on sait de
-## lui) ou un radeau est dans les colonnes de l'arbre `t` : dessous, dedans ou dessus.
+## Vrai si un joueur (Regrowth.is_in_its_way) ou un radeau est dans les colonnes de l'arbre `t`.
 func _is_someone_in(t: Vector4i) -> bool:
-	var near := Rect2(_columns(t)).grow(1.0)
 	for id: int in server.players:
-		var at := (server.players[id] as ServerPlayer).position
-		if near.has_point(Vector2(at.x, at.z)) and at.y > t.z - 4.0 and at.y < t.w + 3.0:
+		if Regrowth.is_in_its_way(t, (server.players[id] as ServerPlayer).position):
 			return true
-	return server.vehicles.covers_columns(_columns(t))
-
-
-static func _columns(t: Vector4i) -> Rect2i:
-	var r := WS.TREE_CROWN_RADIUS
-	return Rect2i(t.x - r, t.y - r, 2 * r + 1, 2 * r + 1)
+	return server.vehicles.covers_columns(Regrowth.columns(t))
 
 
 static func _foot_of(t: Vector4i) -> Vector3i:
@@ -282,8 +295,9 @@ static func _cells_around() -> Array[Vector2i]:
 
 
 ## L'arbre de la case `c` si c'est une couronne suspendue qui peut se coucher, à portée de `p`.
-## Jamais dans une base ni la zone d'une pierre, ni si elle porte quelque chose ou abrite un
-## ouvrage : gardée exprès au-dessus d'un banc, elle y reste. Jamais sur quelqu'un.
+## Jamais dans une base ni la zone d'une pierre, ni si elle porte quelque chose, ou si l'on a posé
+## quoi que ce soit dans ses colonnes et celles d'à côté, à toute hauteur : gardée exprès au-dessus
+## d'un banc, d'un chemin ou d'une pièce creusée, elle y reste. Jamais sur quelqu'un.
 func _hanging_in(c: Vector2i, p: ServerPlayer) -> Felling:
 	if _felled.has(c): # tombé une fois : ces feuilles-là, on les a reposées
 		return null
@@ -300,12 +314,9 @@ func _hanging_in(c: Vector2i, p: ServerPlayer) -> Felling:
 	var f := Felling.read(world.shape, world.edits, t)
 	if not hangs(f) or f.carries or _is_in_a_base(t, f.cells(), "") or server.tree_touches_stone(t, f.cells()) or _is_someone_in(t):
 		return null
-	var columns := _columns(t)
-	for x in range(columns.position.x, columns.end.x):
-		for z in range(columns.position.y, columns.end.y):
-			if server._is_built(t, Vector2i(x, z)):
-				return null
-	return f
+	var around := Regrowth.columns(t).grow(1)
+	var changed := world.edits.collect_columns(around.position, around.end - Vector2i.ONE)
+	return null if changed.values().any(Felling._is_placed) else f
 
 
 ## Couche la couronne suspendue `f` au passage de `p`. Sa souche encore là, il repoussera.
@@ -333,18 +344,32 @@ func network_state() -> Array:
 	return out
 
 
-## Les arbres abattus, pour world.json : {"x,z" de sa case -> [jour, clé du joueur]}.
-func to_save() -> Dictionary:
+## Les arbres abattus, pour world.json : {"x,z" de sa case -> [jour, clé du joueur]}. `before_blocks` :
+## les blocs du monde ne sont pas encore écrits ; ce qui a changé depuis est marqué.
+func to_save(before_blocks := false) -> Dictionary:
 	var out := _unread.duplicate(true)
 	for c: Vector2i in _felled:
 		out[_key_of(c)] = _felled[c].duplicate()
+	if before_blocks:
+		for c: Vector2i in _halfway:
+			out[_key_of(c)] = _halfway[c].duplicate()
 	return out
 
 
+## Les blocs du monde viennent d'être écrits : plus aucune marque. Vrai s'il y en avait, et que
+## world.json est donc à récrire sans elles.
+func blocks_stored() -> bool:
+	var had := not _halfway.is_empty()
+	_halfway.clear()
+	return had
+
+
 ## Relit `to_save`. Ce qu'on ne comprend pas se garde tel quel, et ne fait rien. Une souche
-## prise entre-temps par une version du jeu qui ne connaît pas ce champ : son jour s'oublie.
+## prise entre-temps par une version du jeu qui ne connaît pas ce champ : son jour s'oublie. Une
+## entrée marquée : la sauvegarde a été coupée, on la finit (_mend).
 func load_save(v: Variant) -> void:
 	_felled = {}
+	_halfway = {}
 	_unread = {}
 	_ripe.clear()
 	_oldest = 0 # tout est à trier au premier passage
@@ -356,23 +381,71 @@ func load_save(v: Variant) -> void:
 		if c == null or not _is_ours(e):
 			_unread[key] = e
 		elif not _has_lost_its_stump(c):
-			_felled[c] = e
+			if e.size() == 2 or _mend(c, e):
+				_felled[c] = e.slice(0, 2)
 
 
-## Vrai si `e` est une entrée de cette version : [jour, clé du joueur].
+## Vrai si `e` est une entrée de cette version : [jour, clé du joueur], et peut-être une marque.
 static func _is_ours(e: Variant) -> bool:
-	return e is Array and e.size() == 2 and e[0] is int and e[0] >= 0 and e[1] is String
+	return e is Array and (e.size() == 2 or e.size() == 3 and e[2] is int and (e[2] == COMES_BACK or e[2] == FALLS)) \
+		and e[0] is int and e[0] >= 0 and e[1] is String
 
 
-## Une souche prise ou remplacée ne redonnera rien : son jour s'efface. Quelque chose d'autre
-## change là où un arbre attend de revenir : il se relit au prochain passage.
+## Le jeu s'est arrêté pendant qu'il écrivait le retour, ou la chute, de l'arbre de la case `c`
+## (`e` : son entrée, marquée). Vrai s'il reste à attendre qu'il repousse.
+##
+## Un arbre entier : le retour est écrit, ou rien de la chute. Une souche nue : la chute est
+## écrite, ou rien du retour, et il reviendra au premier passage si rien ne s'y oppose. À moitié :
+## on finit, sans toucher à ce que quelqu'un a posé là, et la marque reste jusqu'à ce que ces
+## blocs-là soient écrits à leur tour.
+func _mend(c: Vector2i, e: Array) -> bool:
+	var t := WorldFeatures.tree_cell(server.world.shape, c.x, c.y)
+	if t.w == 0:
+		return true
+	var f := Felling.read(server.world.shape, server.world.edits, t)
+	if f.is_whole():
+		return false
+	if f.log_count() == 1 and f.leaves.is_empty():
+		return true
+	if e[2] == COMES_BACK:
+		var back := Regrowth.missing(f)
+		for p: Vector3i in back:
+			if not Felling._placed(server.world.edits, p):
+				_put(p, back[p])
+	else:
+		for p in f.cells():
+			if p != _foot_of(t):
+				_put(p, Blocks.AIR)
+	_halfway[c] = e
+	return e[2] == FALLS
+
+
+## Change un bloc à l'ouverture du monde. Son terrain n'est pas encore chargé : le registre
+## suffit, le générateur le lit.
+func _put(p: Vector3i, id: int) -> void:
+	var world := server.world
+	if world.is_block_loaded(p):
+		world.apply_block_change(p, id)
+	else:
+		world.edits.set_block(p, id, world.shape.block_at(p.x, p.y, p.z))
+
+
+## Une souche prise ou remplacée ne redonnera rien, un arbre remis debout n'attend plus rien : son
+## jour s'efface. Quelque chose d'autre change là où un arbre attend de revenir : il se relit au
+## prochain passage.
 func _on_block_changed(cell: Vector3i, _id: int) -> void:
 	var c := Vector2i(WorldFeatures.cell_of(cell.x, WS.TREE_CELL), WorldFeatures.cell_of(cell.z, WS.TREE_CELL))
 	if not _felled.has(c):
 		return
-	if _has_lost_its_stump(c):
+	var world := server.world
+	var t := WorldFeatures.tree_cell(world.shape, c.x, c.y)
+	if t.w != 0 and Regrowth.is_over(world.shape, world.edits, t, cell):
 		_felled.erase(c)
-	elif _ripe.has(c):
+		_halfway.erase(c)
+		return
+	if _halfway.has(c) and world.edits.get_raw_block(cell) < 0:
+		_halfway.erase(c) # un de ses blocs reposé depuis sa chute : la finir l'emporterait
+	if _ripe.has(c):
 		_ripe.erase(c)
 		_ripe.push_front(c)
 

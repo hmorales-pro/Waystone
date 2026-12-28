@@ -5,8 +5,9 @@ extends RefCounted
 ## joueurs, qui montrent où il en est : où en est une souche ne se calcule qu'ici.
 ##
 ## Le jour même, la souche ; le lendemain, des tiges ; le jour d'après, un jeune arbre ; le
-## troisième, ses blocs d'origine sont rendus (GroveKeeper). On compare des jours
-## (DayCycle.day_number), jamais des secondes : trois nuits dormies valent trois jours joués.
+## troisième, ses blocs d'origine sont rendus (GroveKeeper). On compare des jours, jamais des
+## secondes : trois nuits dormies valent trois jours joués. Un jour y commence à l'aube
+## (day_at) : à minuit, personne ne verrait rien pousser.
 ##
 ## Rien de ce qu'on a bâti n'est jamais remplacé : tant que quelque chose occupe l'une de ses
 ## cases, ou s'appuierait sur lui, il en reste aux tiges.
@@ -15,18 +16,44 @@ extends RefCounted
 enum Stage { NONE, SHOOTS, YOUNG }
 
 
+## Le jour où en est ce qui repousse à l'heure du monde `time` : celui du calendrier
+## (DayCycle.day_number), mais à partir de l'aube ; la nuit compte encore pour la veille. Le jour
+## d'une chute, lui, reste celui du calendrier.
+static func day_at(time: float) -> int:
+	return DayCycle.day_number(time - WS.DAWN_PHASE)
+
+
 ## Vrai si l'arbre `t` (WorldFeatures.tree_cell) a encore son pied d'origine. Le prendre, c'est
 ## dire non : il ne repoussera pas.
 static func has_stump(edits: ChunkEdits, t: Vector4i) -> bool:
 	return edits.get_raw_block(Vector3i(t.x, t.z, t.y)) < 0
 
 
+## Vrai si la souche de l'arbre `t` n'a plus rien à donner, le bloc `p` venant de changer : on l'a
+## prise, ou l'arbre est de nouveau entier, remis debout bloc par bloc. Son jour s'oublie.
+static func is_over(shape: WorldShape, edits: ChunkEdits, t: Vector4i, p: Vector3i) -> bool:
+	return not has_stump(edits, t) or edits.get_raw_block(p) < 0 and Felling.read(shape, edits, t).is_whole()
+
+
 ## Vrai si l'on a mis quelque chose à la place de l'arbre abattu `f` : dans une de ses cases,
 ## bois et feuilles d'origine reposés compris (ils n'y étaient plus), contre son tronc ou sur
-## sa cime (Felling : « il porte quelque chose »).
+## sa cime (Felling : « il porte quelque chose »), ou un lit qu'une de ses feuilles fermerait.
 static func is_held(edits: ChunkEdits, f: Felling) -> bool:
 	return f.carries or f.log_count() > int(f.logs[0]) or not f.leaves.is_empty() \
-		or f.gone.any(func(p: Vector3i) -> bool: return Felling._placed(edits, p))
+		or f.gone.any(func(p: Vector3i) -> bool: return Felling._placed(edits, p) or Blocks.is_home(Blocks.shown(edits.get_raw_block(p + Vector3i.DOWN))))
+
+
+## Vrai si quelqu'un, les pieds en `at`, gêne l'arbre `t` qui voudrait revenir : dans ses
+## colonnes, à un bloc près (il est toujours un peu plus loin que ce qu'on sait de lui), dessous,
+## dedans ou dessus.
+static func is_in_its_way(t: Vector4i, at: Vector3) -> bool:
+	return Rect2(columns(t)).grow(1.0).has_point(Vector2(at.x, at.z)) and at.y > t.z - 4.0 and at.y < t.w + 3.0
+
+
+## Les colonnes qu'occupe l'arbre `t`.
+static func columns(t: Vector4i) -> Rect2i:
+	var r := WS.TREE_CROWN_RADIUS
+	return Rect2i(t.x - r, t.y - r, 2 * r + 1, 2 * r + 1)
 
 
 ## Où en est, le jour `today`, la souche d'un arbre abattu le jour `felled` ; `held` : is_held.
