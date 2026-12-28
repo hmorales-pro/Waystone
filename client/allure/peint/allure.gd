@@ -256,6 +256,10 @@ func matiere_fleurs_filon() -> Material:
 	return peinte("fleurs_filon", "fleur_filon")
 
 
+func matiere_dragon() -> ShaderMaterial:
+	return peinte("dragon", "dragon")
+
+
 # --- Formes ----------------------------------------------------------------------
 
 func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:

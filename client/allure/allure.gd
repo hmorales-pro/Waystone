@@ -346,6 +346,12 @@ func matiere_filon(eveille: bool) -> Material:
 			"night_glow": 0.55 if eveille else 0.24, "night_reach": 22.0 if eveille else 14.0}))
 
 
+## Le dragon des cimes (DragonView) : COLOR et CUSTOM0/1 comme DragonMesh les donne ; doit
+## inclure client/great/dragon_os.gdshaderinc, qui pose ses os.
+func matiere_dragon() -> ShaderMaterial:
+	return garde("dragon", func() -> Material: return matiere(preload("res://client/great/dragon.gdshader")))
+
+
 ## Matière des fleurs ; la même que le rocher éveillé par défaut.
 func matiere_fleurs_filon() -> Material:
 	return matiere_filon(true)
