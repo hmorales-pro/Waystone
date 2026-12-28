@@ -130,44 +130,45 @@ const COUNT := 33
 ##   retirer ce réglage et l'ajouter à PLACEABLE
 const DEFS := [
 	{"key": "air", "name": "Air", "color": Color(0, 0, 0, 0), "solid": false, "transparent": true},
-	{"key": "stone", "name": "Pierre", "form": "rock", "color": Color("8a8d91"), "solid": true, "transparent": false,
+	{"key": "stone", "name": "Pierre", "sound": "stone", "form": "rock", "color": Color("8a8d91"), "solid": true, "transparent": false,
 		"family": "waystone:stone"},
-	{"key": "dirt", "name": "Terre", "form": "clod", "color": Color("7a5533"), "solid": true, "transparent": false},
-	{"key": "grass", "name": "Herbe", "form": "turf", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
+	{"key": "dirt", "name": "Terre", "sound": "earth", "form": "clod", "color": Color("7a5533"), "solid": true, "transparent": false},
+	{"key": "grass", "name": "Herbe", "sound": "grass", "form": "turf", "color": Color("7a5533"), "top_color": Color("6aa84f"), "solid": true, "transparent": false,
 		"glean": {"item": "waystone:seeds", "per_mille": 150}},
-	{"key": "sand", "name": "Sable", "form": "heap", "color": Color("d8c58a"), "solid": true, "transparent": false},
-	{"key": "water", "name": "Eau", "form": "drop", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
+	{"key": "sand", "name": "Sable", "sound": "sand", "form": "heap", "color": Color("d8c58a"), "solid": true, "transparent": false},
+	{"key": "water", "name": "Eau", "sound": "water", "form": "drop", "color": Color(0.22, 0.45, 0.85, 0.6), "solid": false, "transparent": true,
 		"look": "liquid"},
-	{"key": "planks", "name": "Planches", "form": "planks", "color": Color("a7773f"), "solid": true, "transparent": false,
+	{"key": "planks", "name": "Planches", "sound": "wood", "form": "planks", "color": Color("a7773f"), "solid": true, "transparent": false,
 		"look": "crafted", "deck": true},
-	{"key": "totem", "name": "Totem", "form": "totem", "carved": true, "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
+	{"key": "totem", "name": "Totem", "sound": "wood", "form": "totem", "carved": true, "color": Color("f2a33a"), "solid": true, "transparent": false, "look": "crafted",
 		"aboard": ABOARD_NEVER, "light": {"color": Color("f2a33a"), "energy": 1.2, "range": 8.0}},
-	{"key": "log", "name": "Tronc", "form": "log", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
+	{"key": "log", "name": "Tronc", "sound": "wood", "form": "log", "color": Color("6b4a2b"), "top_color": Color("b08850"), "solid": true, "transparent": false,
 		"family": "waystone:wood"},
-	{"key": "leaves", "name": "Feuillage", "form": "leaves", "color": Color("3f7d3a"), "solid": true, "transparent": false,
+	{"key": "leaves", "name": "Feuillage", "sound": "leaves", "form": "leaves", "color": Color("3f7d3a"), "solid": true, "transparent": false,
 		"look": "foliage", "cushion": 0.5, "glean": {"item": "waystone:berries", "per_mille": 120}},
-	{"key": "clay", "name": "Argile", "form": "loaf", "color": Color("a3a9b5"), "solid": true, "transparent": false},
-	{"key": "mud", "name": "Boue", "form": "puddle", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false,
+	{"key": "clay", "name": "Argile", "sound": "earth", "form": "loaf", "color": Color("a3a9b5"), "solid": true, "transparent": false},
+	{"key": "mud", "name": "Boue", "sound": "mud", "form": "puddle", "color": Color("4e3b2a"), "top_color": Color("5a4a32"), "solid": true, "transparent": false,
 		"glean": {"item": "waystone:mushroom", "per_mille": 200}},
-	{"key": "glowmoss", "name": "Mousse luisante", "form": "moss", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
+	{"key": "glowmoss", "name": "Mousse luisante", "sound": "moss", "form": "moss", "color": Color("3e6b45"), "top_color": Color("38a88a"), "solid": true,
 		"transparent": false, "emissive": true},
-	{"key": "coal_ore", "name": "Charbon", "form": "ore", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false,
+	{"key": "coal_ore", "name": "Charbon", "sound": "stone", "form": "ore", "color": Color("8a8d91"), "speckle": Color("2b2b2b"), "solid": true, "transparent": false,
 		"family": "waystone:stone"},
-	{"key": "snow", "name": "Neige", "form": "balls", "color": Color("f2f5f7"), "solid": true, "transparent": false,
+	{"key": "snow", "name": "Neige", "sound": "snow", "form": "balls", "color": Color("f2f5f7"), "solid": true, "transparent": false,
 		"cushion": 0.5},
-	{"key": "workbench", "name": "Établi", "form": "bench", "carved": true, "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
+	{"key": "workbench", "name": "Établi", "sound": "wood", "form": "bench", "carved": true, "color": Color("c9935a"), "top_color": Color("7a5530"), "frame": Color("3e2a1a"),
 		"solid": true, "transparent": false, "look": "crafted"},
-	{"key": "glass", "name": "Verre", "form": "pane", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
+	{"key": "glass", "name": "Verre", "sound": "glass", "form": "pane", "color": Color(0.85, 0.95, 1.0, 0.35), "solid": true, "transparent": true,
 		"look": "glass"},
-	{"key": "bricks", "name": "Briques", "form": "bricks", "color": Color("b5523b"), "solid": true, "transparent": false,
+	{"key": "bricks", "name": "Briques", "sound": "stone", "form": "bricks", "color": Color("b5523b"), "solid": true, "transparent": false,
 		"look": "crafted"},
-	{"key": "cut_stone", "name": "Pierre taillée", "form": "ashlar", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
+	{"key": "cut_stone", "name": "Pierre taillée", "sound": "stone", "form": "ashlar", "color": Color("9da0a4"), "frame": Color("6c6f73"), "solid": true,
 		"transparent": false, "look": "crafted"},
-	{"key": "lantern", "name": "Lanterne", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
+	{"key": "lantern", "name": "Lanterne", "sound": "glass", "color": Color("f6d27a"), "frame": Color("4a3a28"), "solid": true,
 		"transparent": false, "emissive": true, "look": "crafted", "form": "lantern",
 		"light": {"color": Color("ffd08a"), "energy": 1.6, "range": 10.0}},
-	{"key": "campfire", "name": "Feu de camp", "form": "fire", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
-		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0}},
+	{"key": "campfire", "name": "Feu de camp", "sound": "wood", "form": "fire", "color": Color("5a3a22"), "top_color": Color("ff9a3c"), "solid": true,
+		"transparent": false, "emissive": true, "look": "crafted", "light": {"color": Color("ff9a3c"), "energy": 2.0, "range": 12.0},
+		"hum": "fire"},
 	# Caisse fantôme : un bloc que ce jeu ne connaît pas (gris lilas, cadre,
 	# point d'interrogation sur les côtés ; dessus à part, sans le signe, qui y
 	# serait vu à l'envers). Solide : un plancher inconnu porte toujours.
@@ -175,41 +176,41 @@ const DEFS := [
 		"frame": Color("6d6680"), "mark": "?", "solid": true, "transparent": false, "look": "crafted",
 		"unbreakable": true},
 	# Pierres de chemin (jalon 9). Socle : pierre claire encadrée.
-	{"key": "waystone_foot", "name": "Socle gravé", "color": Color("b9b4a8"), "frame": Color("75705f"),
+	{"key": "waystone_foot", "name": "Socle gravé", "sound": "stone", "color": Color("b9b4a8"), "frame": Color("75705f"),
 		"solid": true, "transparent": false, "look": "crafted", "unbreakable": true, "aboard": ABOARD_NEVER, "dress_base": true},
 	# Endormie : ardoise, spirale éteinte (gris pâle, froid), dessus compris.
-	{"key": "waystone_dormant", "name": "Pierre de chemin", "color": Color("4d5866"), "frame": Color("2c333c"),
+	{"key": "waystone_dormant", "name": "Pierre de chemin", "sound": "stone", "color": Color("4d5866"), "frame": Color("2c333c"),
 		"mark": "spiral", "mark_color": Color("98a2ad"), "solid": true, "transparent": false, "look": "crafted",
 		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "waystone"},
 	# Rallumée : spirale pleine avec ses rayons, turquoise, et dessus turquoise.
-	{"key": "waystone_lit", "name": "Pierre de chemin rallumée", "color": Color("4d5866"),
+	{"key": "waystone_lit", "name": "Pierre de chemin rallumée", "sound": "stone", "color": Color("4d5866"),
 		"top_color": WS.WAYSTONE_LIGHT_COLOR, "frame": Color("2c333c"), "mark": "spiral_lit",
 		"mark_color": WS.WAYSTONE_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
 		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "waystone",
 		"light": {"color": WS.WAYSTONE_LIGHT_COLOR, "energy": 1.4, "range": 10.0},
 		"beam": {"color": WS.WAYSTONE_LIGHT_COLOR, "size": WS.BEAM_SIZE, "always": false}},
 	# Pierre-Mère : cœur noir, spirale éteinte (pierre pâle).
-	{"key": "mother_dormant", "name": "Pierre-Mère", "color": Color("24262c"), "frame": Color("4a4538"),
+	{"key": "mother_dormant", "name": "Pierre-Mère", "sound": "stone", "color": Color("24262c"), "frame": Color("4a4538"),
 		"mark": "spiral", "mark_color": Color("8f8a7c"), "solid": true, "transparent": false, "look": "crafted",
 		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "mother"},
 	# Embrasée : spirale pleine et dessus or blanc ; sa lueur se voit aussi le jour.
-	{"key": "mother_lit", "name": "Pierre-Mère embrasée", "color": Color("24262c"),
+	{"key": "mother_lit", "name": "Pierre-Mère embrasée", "sound": "stone", "color": Color("24262c"),
 		"top_color": WS.MOTHER_LIGHT_COLOR, "frame": Color("4a4538"), "mark": "spiral_lit",
 		"mark_color": WS.MOTHER_LIGHT_COLOR, "solid": true, "transparent": false, "emissive": true, "look": "crafted",
 		"unbreakable": true, "aboard": ABOARD_NEVER, "dress": "mother",
 		"light": {"color": WS.MOTHER_LIGHT_COLOR, "energy": 2.4, "range": 16.0},
 		"beam": {"color": WS.MOTHER_LIGHT_COLOR, "size": WS.MOTHER_BEAM_SIZE, "always": true}},
 	# Coussin ivoire bordé de lin, piqué en quatre carreaux autour d'un bouton.
-	{"key": "feather_cushion", "name": "Coussin de plumes", "form": "cushion", "color": Color("eee3cc"), "frame": Color("bfa678"),
+	{"key": "feather_cushion", "name": "Coussin de plumes", "sound": "cloth", "form": "cushion", "color": Color("eee3cc"), "frame": Color("bfa678"),
 		"solid": true, "transparent": false, "look": "crafted", "cushion": 1.0,
 		"inlay": {"pattern": "quilt", "colors": [Color("d3c3a0"), Color("fffaf0"), Color("a88a58")]}},
 	# Laine foulée, chaude et grise : brins épars, ourlet cousu au gros fil.
-	{"key": "felt", "name": "Feutre", "form": "roll", "color": Color("b5a08a"), "solid": true, "transparent": false,
+	{"key": "felt", "name": "Feutre", "sound": "cloth", "form": "roll", "color": Color("b5a08a"), "solid": true, "transparent": false,
 		"look": "crafted", "cushion": 0.5,
 		"inlay": {"pattern": "wool", "colors": [Color("a08b75"), Color("c6b39d"), Color("efe4cf")]}},
 	# Éclats de mue de crabe polis, chacun son reflet, sertis dans la pierre
 	# (dernière couleur : les joints).
-	{"key": "shell_mosaic", "name": "Mosaïque de nacre", "form": "tile", "color": Color("d9d0e6"), "solid": true, "transparent": false,
+	{"key": "shell_mosaic", "name": "Mosaïque de nacre", "sound": "shell", "form": "tile", "color": Color("d9d0e6"), "solid": true, "transparent": false,
 		"look": "crafted",
 		"inlay": {"pattern": "tesserae", "colors": [Color("f4ead9"), Color("ecccd2"), Color("c4e0e6"), Color("d6cfea"),
 			Color("cfe6d2"), Color("8f9296")]}},
@@ -217,18 +218,18 @@ const DEFS := [
 	# OuvrageMesh en fait un pied de mât et un lit). Toile écrue : trois laizes
 	# cousues, sa bande rouge et des bouts de corde. À bord, ce bloc est le
 	# pied du mât ; la voile se dresse au-dessus (VoileMesh).
-	{"key": "sail", "name": "Voile", "form": "sail", "color": Color("f0e0b8"), "solid": true, "transparent": false,
+	{"key": "sail", "name": "Voile", "sound": "cloth", "form": "sail", "color": Color("f0e0b8"), "solid": true, "transparent": false,
 		"look": "crafted", "aboard": ABOARD_ONLY, "sail": 1, "clear_above": 3,
 		"inlay": {"pattern": "sailcloth", "colors": [Color("d8ccae"), Color("a8946c"), Color("b8614a")]}},
 	# Lit de planches : le matelas de feuilles, la couverture terre cuite qui
 	# retombe, l'ombre dessous ; dessus, la couverture bordée de bois.
-	{"key": "bunk", "name": "Couchette", "form": "bunk", "color": Color("b98f5c"), "top_color": Color("b9604a"), "frame": Color("5b3f27"),
+	{"key": "bunk", "name": "Couchette", "sound": "cloth", "form": "bunk", "color": Color("b98f5c"), "top_color": Color("b9604a"), "frame": Color("5b3f27"),
 		"solid": true, "transparent": false, "look": "crafted", "home": true,
 		"inlay": {"pattern": "bedding", "colors": [Color("b9604a"), Color("a9b87c"), Color("5b3f27"), Color("36271b")]}},
 	# Une vasque de pierre claire à hauteur de taille, un peu moussue, où flotte une
 	# petite barque par lieu relié ; en cubes, une barque peinte sur la pierre, un
 	# cadre de mousse. Sa lumière est celle des lampes en tête de mât.
-	{"key": "passage_stone", "name": "Pierre de passage", "form": "basin", "carved": true, "grain": GRAIN_STONE,
+	{"key": "passage_stone", "name": "Pierre de passage", "sound": "stone", "form": "basin", "carved": true, "grain": GRAIN_STONE,
 		"color": Color("d2c5ac"), "frame": Color("6d7f4b"), "mark": "passage", "mark_color": Color("7a4a2e"),
 		"solid": true, "transparent": false, "look": "crafted", "aboard": ABOARD_NEVER, "passage": true,
 		"light": {"color": Color("ffc27a"), "energy": 0.8, "range": 5.0, "height": 0.95}},
@@ -289,6 +290,11 @@ const GRAINS: Array[String] = [GRAIN_WOOD, GRAIN_STONE]
 const DRESS_WAYSTONE := "waystone"
 const DRESS_MOTHER := "mother"
 const DRESSES: Array[String] = [DRESS_WAYSTONE, DRESS_MOTHER]
+
+## Matières à l'oreille (clé « sound » de DEFS).
+const SOUND_NEUTRAL := "neutral"
+const SOUNDS: Array[String] = ["stone", "earth", "grass", "sand", "mud", "moss", "snow", "leaves", "wood", "glass", "cloth",
+	"shell", "water", SOUND_NEUTRAL]
 
 ## Où un bloc se pose (clé « aboard » de DEFS).
 const ABOARD_BOTH := "both"
@@ -622,6 +628,18 @@ static func of_family(family: String) -> Array[int]:
 		if not family.is_empty() and family_of(id) == family:
 			out.append(id)
 	return out
+
+
+## Matière du bloc à l'oreille (réglage « sound ») : ses pas, sa pose et sa prise sont
+## les sons « waystone:step.<matière> », « place. » et « break. » (SoundCatalog).
+static func sound_of(id: int) -> String:
+	return get_def(id).get("sound", SOUND_NEUTRAL) if is_valid(id) else SOUND_NEUTRAL
+
+
+## Ce que fait entendre le bloc posé, tout seul (réglage « hum » : « waystone:bed.<…> »),
+## "" s'il se tait.
+static func hum_of(id: int) -> String:
+	return get_def(id).get("hum", "") if is_valid(id) else ""
 
 
 ## Ce que l'on récupère en cassant un bloc. Pour l'instant le bloc lui-même

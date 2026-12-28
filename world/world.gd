@@ -7,6 +7,8 @@ extends VoxelTerrain
 signal setup_done
 ## Émis à chaque bloc changé (par le serveur ou reçu du serveur).
 signal block_changed(pos: Vector3i, block_id: int)
+## Pareil, juste avant, avec ce qui était montré là ; seulement si cela change.
+signal block_replaced(pos: Vector3i, before: int, after: int)
 
 var shape: WorldShape
 ## Relief sans cubes affiché (client, ReliefView), ou null : anciens cubes, ou
@@ -106,7 +108,11 @@ func apply_block_change(pos: Vector3i, block_id: int) -> void:
 		return
 	# D'abord le registre : si le chunk est en cours de génération dans un
 	# thread, il lira déjà la nouvelle valeur.
-	edits.set_block(pos, block_id, shape.block_at(pos.x, pos.y, pos.z))
+	var origin := shape.block_at(pos.x, pos.y, pos.z) # une seule lecture : c'est ce qui coûte
+	var before := edits.get_block(pos)
+	if before < 0:
+		before = origin
+	edits.set_block(pos, block_id, origin)
 	var shown := Blocks.shown(block_id)
 	if is_block_loaded(pos):
 		_tool.set_voxel(pos, shown)
@@ -114,6 +120,8 @@ func apply_block_change(pos: Vector3i, block_id: int) -> void:
 	else:
 		_pending[pos] = Time.get_ticks_msec()
 	_forget_shown(pos)
+	if before != shown:
+		block_replaced.emit(pos, before, shown)
 	block_changed.emit(pos, shown)
 
 

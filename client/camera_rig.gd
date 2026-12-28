@@ -22,6 +22,7 @@ signal mode_changed(mode: Mode)
 signal photo_mode_left(photos: int)
 ## N en mode photo : pseudos des autres joueurs affichés ou masqués.
 signal names_shown_changed(shown: bool)
+signal photo_taken
 
 enum Mode { FIRST, THIRD, PHOTO }
 
@@ -551,6 +552,7 @@ func _finish_photo(img: Image) -> String:
 	_capturing = false
 	if not path.is_empty():
 		photos_taken += 1
+		photo_taken.emit()
 		last_photo_path = path
 		print("[Photo] ", ProjectSettings.globalize_path(path))
 		_flash_once()

@@ -275,6 +275,14 @@ func get_label_text() -> String:
 
 
 ## Radeau qui le porte (passager), ou null.
+func is_grounded() -> bool:
+	return _ground
+
+
+func is_in_water() -> bool:
+	return _water
+
+
 func get_carrier() -> Raft:
 	return _carrier
 

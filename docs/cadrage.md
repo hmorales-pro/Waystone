@@ -185,6 +185,7 @@ Conception : `docs/plan_creatures.md`. Les jalons 11 à 15 gardent leur numéro 
 
 ### Jalon 12 : ambiance sonore
 Sons des pas, des blocs, de l'eau, ambiance par biome, jour et nuit ; chant des pierres de chemin.
+Première écoute faite (version 0.15.0, état et reste : `docs/plan_jalon12.md`) : tous ces sons, calculés par le jeu. L'avis de la personne règle la suite.
 
 ### Jalon 13 : serveur dédié et mods serveur
 Serveur sans affichage sur un VPS, administration écrite avec l'interface des mods serveur (petite, stable, versionnée).

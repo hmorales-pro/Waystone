@@ -122,6 +122,7 @@ var journal_panel: JournalPanel
 ## La page des touches.
 var keys_panel: KeysPanel
 var image_panel: ImagePanel # posé sur la pause
+var sound_panel: SoundPanel # pareil
 ## Aide sous le viseur, et les gestes que le joueur sait déjà faire (profil).
 var aim_help: AimHelp
 var lessons: GestureLessons
@@ -360,6 +361,7 @@ func _ready() -> void:
 	var settings := _pause_group(pause_box)
 	_pause_button(settings, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
 	var image_button := _pause_button(settings, "ImageButton", ImagePanel.TITLE_TEXT, func() -> void: image_panel.open())
+	var sound_button := _pause_button(settings, "SoundButton", SoundPanel.TITLE_TEXT, func() -> void: sound_panel.open())
 	_pistes_button = _pause_button(settings, "PistesButton", "", func() -> void: set_pistes_shown(not pistes_shown, true))
 	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
 		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
@@ -414,14 +416,20 @@ func _ready() -> void:
 	image_panel.name = "ImagePanel"
 	image_panel.in_game = true
 	add_child(image_panel)
+	sound_panel = SoundPanel.new()
+	sound_panel.name = "SoundPanel"
+	add_child(sound_panel)
 	# La pause reste ouverte dessous, sans se montrer ni garder le clavier : un seul
 	# papier à la fois.
-	image_panel.visibility_changed.connect(func() -> void:
-		pause_panel.modulate.a = 0.0 if image_panel.visible else 1.0
-		pause_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if image_panel.visible else Control.FOCUS_BEHAVIOR_INHERITED)
-	image_panel.closed.connect(func() -> void:
-		if image_button.is_visible_in_tree():
-			image_button.grab_focus(true))
+	for over: Array in [[image_panel, image_button], [sound_panel, sound_button]]:
+		var panel: Control = over[0]
+		var button: Button = over[1]
+		panel.visibility_changed.connect(func() -> void:
+			pause_panel.modulate.a = 0.0 if panel.visible else 1.0
+			pause_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if panel.visible else Control.FOCUS_BEHAVIOR_INHERITED)
+		panel.connect(&"closed", func() -> void:
+			if button.is_visible_in_tree():
+				button.grab_focus(true))
 	emote_wheel = EmoteWheel.new()
 	emote_wheel.name = "EmoteWheel"
 	add_child(emote_wheel)
@@ -1434,7 +1442,7 @@ func _process(delta: float) -> void:
 		return
 	var waiting := player.waiting_for_terrain or veil.up
 	loading.visible = waiting
-	player.paused = pause_panel.visible or keys_panel.visible or image_panel.visible
+	player.paused = pause_panel.visible or keys_panel.visible or image_panel.visible or sound_panel.visible
 	# Un panneau, la carte ou la pause s'ouvre : la roue des émotes se ferme.
 	if emote_wheel.visible and not can_open_emote_wheel():
 		emote_wheel.close()
@@ -1664,6 +1672,7 @@ func close_everything() -> void:
 	journal_panel.close_journal()
 	keys_panel.close()
 	image_panel.close()
+	sound_panel.close()
 	base_panel.close_panel()
 	travel_panel.close_panel()
 	set_map_visible(false)
