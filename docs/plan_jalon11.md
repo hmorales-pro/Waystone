@@ -1264,22 +1264,36 @@ en ligne repoussent aussi : leur jour était noté.
 
 Ce qu'on en voit (`client/allure/repousses.gd`) n'est qu'un dessin : on le traverse, et c'est la souche que
 l'on vise. Le jeune arbre a sa propre forme, jamais celle de l'arbre en petit. À `WS.GROVE_GROW_NEAR`
-blocs ou moins, l'arbre rendu grandit en deux secondes ; plus loin, il est là. Le serveur est au matin dès que
-la nuit se met à filer : l'arbre rendu à ce moment-là attend à l'écran que le jour soit levé, sinon qui dort
-ne le verrait jamais grandir. En cubes : la souche, puis l'arbre.
+blocs ou moins, l'arbre rendu grandit en deux secondes ; plus loin, il est là. Un jour de plus commence à
+l'aube, jamais à minuit, et l'arbre rendu attend pour grandir qu'on le regarde, sans rien devant : debout, au
+jour, une minute au plus. Sinon il pousserait dans le dos de tout le monde, ou derrière le mur de qui dort.
+Dès qu'on pose quelque chose sur la souche ou contre elle, ses tiges restent plus basses qu'elle. La souche
+d'un jeune arbre prise, il se couche. En cubes : la souche, puis l'arbre.
+
+À l'écran, selon ce que l'on regarde : la souche (« si tu la prends, il ne reviendra pas »), le jeune arbre
+(« sera grand demain »), et, le jour venu, à qui se tient dans ses branches, « recule un peu ».
 
 Le jour venu, il attend tant que l'une de ces lignes est vraie (la première dit pourquoi), puis il revient :
 
 | Dans l'ordre | Ce qui se passe |
 |---|---|
-| la souche n'est plus là | son jour s'oublie, plus rien ne reviendra |
+| la souche n'est plus là, ou l'arbre a été remis debout bloc par bloc | son jour s'oublie, plus rien ne reviendra |
 | un de ses blocs, ou la terre sous lui, est dans un chunk qu'on ne sait pas lire | il attend |
 | quelque chose est posé dans une de ses cases, contre son tronc ou sur sa cime | il attend, à l'état de tiges |
+| un lit est juste sous l'une de ses feuilles : elle le fermerait | il attend, à l'état de tiges |
 | un de ses blocs est dans la zone d'une pierre de chemin | il attend |
 | un de ses blocs est dans une base dont celui qui l'a abattu n'est pas membre (personne de connu : toute base) | il attend |
 | un joueur, ou un radeau même échoué, est dans ses colonnes | il attend |
 | la terre sous la souche est creusée | il attend |
 | un autre arbre vient de revenir à ce passage | au passage suivant, une seconde après |
+
+Un mur, un pilier ou un toit bâti dessous, même tout contre ses feuilles, ne le fait pas attendre : elles
+ne prennent la place de rien.
+
+Le jeu coupé pendant qu'il enregistre ne laisse ni moitié d'arbre ni souche oubliée : ce qui est tombé ou
+revenu depuis la dernière sauvegarde est marqué dans `world.json` (une troisième valeur dans son entrée de
+`felled`) jusqu'à ce que ses blocs soient écrits, et la réouverture finit le geste. Une version d'avant garde
+une entrée marquée telle quelle, sans la comprendre.
 
 Tous ses blocs d'origine reviennent d'un coup, et plus rien n'en est gardé dans la sauvegarde. Une bête
 ne le retient pas : elle s'écarte, comme d'un bloc posé. Ni une pierre de passage posée contre la
@@ -1294,13 +1308,17 @@ son plafond d'une journée.
 **Les couronnes suspendues** des mondes d'avant (le bas du tronc pris bloc par bloc) se couchent toutes
 seules quand un joueur passe à moins de vingt blocs, une toutes les trois secondes au plus, à l'opposé de
 lui ; personne n'y gagne rien, et celle qui a encore sa souche repoussera. Jamais dans une base, quelle
-qu'elle soit, ni dans la zone d'une pierre, ni si elle porte quelque chose ou abrite un ouvrage, ni sur
-quelqu'un : une couronne gardée exprès au-dessus d'un banc y reste.
+qu'elle soit, ni dans la zone d'une pierre, ni si elle porte quelque chose, ni si l'on a posé quoi que ce
+soit dans ses colonnes et celles d'à côté, à toute hauteur, ni sur quelqu'un : une couronne gardée exprès
+au-dessus d'un banc, d'un chemin ou d'une pièce creusée y reste.
 
 Mesuré (`_test_cost` de `tests/regrow_tests.gd`, machine partagée), un passage par seconde : 0,02 à
 0,03 ms quand rien n'est mûr, avec 0, 100 ou 2 000 souches ; 1,4 à 2,8 ms une seule fois, le jour où
-les 2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 2,6 à 3 ms pour en rendre un
-(4,7 au pire), sans compter le dessin chez l'hôte.
+les 2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 1,3 ms pour en rendre un (3 au
+pire). Dans une vraie partie, dessin compris chez l'hôte (`_test_cost` de `tests/regrow_look_tests.gd`,
+réglage « moyenne ») : 4,3 à 4,7 ms au milieu, 5,4 à 6,2 au pire, une fois par arbre rendu, contre 11 à 13 quand les
+filons, la grève et les repousses relisaient tout à chacun de ses blocs. C'est encore un peu plus que les
+4 ms que l'on vise : ce qui reste est la pose des cinquante blocs elle-même et la forêt.
 
 Pas faits, pour des livraisons à part : la houle, le fond de la mer et ses poissons.
 
