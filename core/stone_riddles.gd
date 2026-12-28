@@ -81,3 +81,32 @@ static func _touches_water(block: Callable, at: Vector3i) -> bool:
 				if int(block.call(at + Vector3i(x, y, z))) == Blocks.WATER:
 					return true
 	return false
+
+
+## Vrai si un chemin de mousse peut encore se faire : des colonnes où en poser
+## (`open` : Vector2i -> bool) mènent du pied de la pierre (sa colonne `stone`) à côté
+## d'une colonne d'eau (`water`), à WS.RIDDLE_REACH colonnes au plus. En plan
+## seulement : une pente, une falaise se montent mousse après mousse.
+static func has_way(open: Callable, water: Callable, stone: Vector2i) -> bool:
+	var todo: Array[Vector2i] = []
+	var seen := {stone: true}
+	var r := WS.RIDDLE_FOOT_REACH
+	for x in range(-r, r + 1):
+		for z in range(-r, r + 1):
+			var c := stone + Vector2i(x, z)
+			if not seen.has(c) and open.call(c):
+				seen[c] = true
+				todo.append(c)
+	var i := 0
+	while i < todo.size():
+		for x in range(-1, 2):
+			for z in range(-1, 2):
+				var next := todo[i] + Vector2i(x, z)
+				if water.call(next):
+					return true
+				if not seen.has(next) and maxi(absi(next.x - stone.x), absi(next.y - stone.y)) <= WS.RIDDLE_REACH:
+					seen[next] = true
+					if open.call(next):
+						todo.append(next)
+		i += 1
+	return false

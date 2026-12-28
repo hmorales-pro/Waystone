@@ -3609,7 +3609,7 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = st.stones[key]
-		if c != relit and not c.lit and Waystones.offering_id(c) >= 0 and (dormant == null
+		if c != relit and not c.lit and Waystones.offering_id(c) >= 0 and not Waystones.has_riddle(c) and (dormant == null
 				or Vector2(c.pos.x - spawn.x, c.pos.z - spawn.z).length() < Vector2(dormant.pos.x - spawn.x, dormant.pos.z - spawn.z).length()):
 			dormant = c
 	if dormant == null:

@@ -57,6 +57,9 @@ const OFFER_FOREIGN := "Cette pierre vient d'une autre version du jeu : elle res
 ## Refus sans message : ce qui est visé n'est pas une pierre de chemin, ou
 ## c'est la Pierre-Mère (on l'écoute chez soi, le serveur n'en sait rien).
 const OFFER_NOT_A_STONE := "pas une pierre de chemin"
+## Son énigme ne peut plus se faire ici (_review_riddle) : dit une fois, sans rien
+## prendre.
+const RIDDLE_FADED := "Sa gravure s'est effacée. Cette pierre attend maintenant une offrande."
 ## Réponses à l'offrande acceptée : pour le donneur, pour les autres.
 const LIT_SELF := "Pierre de chemin rallumée."
 const LIT_OTHERS := "%s a rallumé la %s."
@@ -99,6 +102,9 @@ var _strolls := {}
 ## Fois où chaque joueur a lu la gravure d'une énigme (sa clé -> nombre) : ses
 ## indices s'éclaircissent. En mémoire seulement.
 var _riddle_reads := {}
+## Pierres dont le chemin de mousse a été cherché en vain (clé -> vrai), jusqu'à ce
+## qu'un bloc change autour d'elles (_on_block_changed) : rien à relire d'ici là.
+var _no_path := {}
 
 ## Émis à chaque pierre rallumée (tests) : sa clé, le pseudo du donneur.
 signal relit(key: String, by: String)
@@ -144,7 +150,6 @@ func setup() -> void:
 		# son retour. Pas dans un monde d'une version plus récente de la pose.
 		if state.layout_version <= WS.WAYSTONE_LAYOUT_VERSION:
 			check_mother(true)
-		_assign_riddles()
 	elif data != null or save.has_file(WorldSave.WAYSTONES_FILE):
 		status = Status.UNREADABLE
 		if data != null:
@@ -166,7 +171,6 @@ func setup() -> void:
 		state = Waystones.new()
 		status = Status.ACTIVE
 		_lay_out(server.rules().waystones_enabled())
-		_assign_riddles()
 	var rects: Array[Rect2i] = []
 	if state != null:
 		rects = state.guard_rects()
@@ -269,9 +273,14 @@ func _start_vein(s: Waystones.Stone, from: Vector2i) -> void:
 func bases_changed() -> void:
 	if is_active() and _review_starts():
 		store_file()
+	if is_active() and server.animal_keeper != null: # pas encore à l'ouverture
+		_review_riddles()
 
 
 func _on_block_changed(cell: Vector3i, _id: int) -> void:
+	for key: String in _no_path.keys():
+		if Waystones.horizontal_distance(Vector3(cell), (state.stones[key] as Waystones.Stone).pos) <= 2.0 * WS.RIDDLE_REACH:
+			_no_path.erase(key)
 	for key: String in state.veins:
 		var s: Waystones.Stone = state.stones[key]
 		if Waystones.hint_of(s) != Waystones.Hint.VEIN:
@@ -742,23 +751,73 @@ func _reconcile_discoveries() -> bool:
 
 # --- Énigmes ------------------------------------------------------------------------
 
-## Donne chaque énigme à une pierre, une fois par monde. Aucune pierre ne
-## convient : pas d'énigme, toutes gardent leur offrande (la Pierre-Mère n'en
-## dépend donc jamais).
-func _assign_riddles() -> void:
-	if not server.rules().waystones_enabled() or state.layout_version > WS.WAYSTONE_LAYOUT_VERSION:
+## À l'ouverture, une fois les bêtes prêtes (GameServer.start) : relit les énigmes
+## du monde, puis donne chacune à une pierre, une fois par monde. Aucune pierre ne
+## convient : pas d'énigme, toutes gardent leur offrande (la Pierre-Mère n'en dépend
+## donc jamais).
+func settle_riddles() -> void:
+	if not is_active():
+		return
+	_review_riddles()
+	if not server.rules().waystones_enabled() or state.layout_version > WS.WAYSTONE_LAYOUT_VERSION \
+			or server._bases_unreadable:
 		return
 	_assign(StoneRiddles.MOSS_PATH, Biomes.MARSH, _moss_rank)
-	if server.rules().animals_enabled():
+	if server.animal_keeper.enabled:
 		_assign(StoneRiddles.DEER_FOLLOWS, Biomes.FOREST, _deer_rank)
+
+
+func _review_riddles() -> void:
 	for key: String in state.stones:
-		var s: Waystones.Stone = state.stones[key]
-		if s.riddle == StoneRiddles.DEER_FOLLOWS:
-			s.riddle_off = not server.rules().animals_enabled()
+		_review_riddle(state.stones[key])
+
+
+## Il y a toujours une façon de rallumer une pierre : sans bêtes dans cette partie,
+## celle du compagnon prend son offrande ; et une énigme que le monde ne permet plus
+## (une base entre l'eau et la pierre, plus de daguets à portée) s'efface pour de
+## bon, la pierre prend son offrande. Vrai si elle vient de s'effacer.
+func _review_riddle(s: Waystones.Stone) -> bool:
+	if s.lit or not StoneRiddles.is_known(s.riddle):
+		return false
+	s.riddle_off = s.riddle == StoneRiddles.DEER_FOLLOWS and not server.animal_keeper.enabled
+	# Bases inconnues dans cette partie : rien ne se juge.
+	if s.riddle_off or server._bases_unreadable or _is_feasible(s):
+		return false
+	s.riddle = ""
+	store_file()
+	broadcast(s.key, "moved")
+	return true
+
+
+func _is_feasible(s: Waystones.Stone) -> bool:
+	match s.riddle:
+		StoneRiddles.MOSS_PATH:
+			return StoneRiddles.has_way(_can_hold_moss, _is_water, Vector2i(s.pos.x, s.pos.z))
+		StoneRiddles.DEER_FOLLOWS:
+			return not deer_herd(s.pos).is_empty()
+	return true
+
+
+## Colonne où n'importe qui peut poser de la mousse : à terre, hors des bases, des
+## zones des pierres et des morceaux de monde gardés tels quels.
+func _can_hold_moss(c: Vector2i) -> bool:
+	var h := _world().shape.surface_height(c.x, c.y)
+	var cell := Vector3i(c.x, h, c.y)
+	return WorldShape.is_inside(c.x, c.y) and h >= WS.SEA_LEVEL and server.bases.base_at(c.x, c.y) == null \
+		and not state.guard_contains(cell) and not _world().edits.is_locked_at(cell)
+
+
+## Colonne d'eau de la seed que personne n'a comblée.
+func _is_water(c: Vector2i) -> bool:
+	if not WorldShape.is_inside(c.x, c.y) or _world().shape.surface_height(c.x, c.y) >= WS.SEA_LEVEL:
+		return false
+	var top := _world().edits.get_block(Vector3i(c.x, WS.SEA_LEVEL - 1, c.y))
+	return top < 0 or top == Blocks.WATER
 
 
 ## La pierre endormie du biome `biome` que `rank` préfère (le plus petit ; INF :
-## ne convient pas), de préférence pas encore trouvée, reçoit `riddle`.
+## ne convient pas) reçoit `riddle`. Jamais une pierre déjà trouvée : on a lu ce
+## qu'elle attend, on le rapporte peut-être.
 func _assign(riddle: String, biome: int, rank: Callable) -> void:
 	for key: String in state.stones:
 		if (state.stones[key] as Waystones.Stone).riddle == riddle:
@@ -770,11 +829,9 @@ func _assign(riddle: String, biome: int, rank: Callable) -> void:
 	keys.sort()
 	for key: String in keys:
 		var s: Waystones.Stone = state.stones[key]
-		if s.lit or s.biome != wanted or not s.riddle.is_empty():
+		if s.lit or s.found or s.biome != wanted or not s.riddle.is_empty() or not _can_relight(s):
 			continue
 		var r: float = rank.call(s)
-		if r < INF and s.found:
-			r += WS.WORLD_SIZE
 		if r < best_rank:
 			best = s
 			best_rank = r
@@ -784,7 +841,8 @@ func _assign(riddle: String, biome: int, rank: Callable) -> void:
 
 
 func _moss_rank(s: Waystones.Stone) -> float:
-	if not _water_in_range(s.pos) or StoneRiddles.moss_path(_world().get_block, s.pos):
+	if not _water_in_range(s.pos) or StoneRiddles.moss_path(_world().get_block, s.pos) \
+			or not StoneRiddles.has_way(_can_hold_moss, _is_water, Vector2i(s.pos.x, s.pos.z)):
 		return INF
 	return Waystones.horizontal_distance(server.spawn_point, s.pos)
 
@@ -792,7 +850,7 @@ func _moss_rank(s: Waystones.Stone) -> float:
 ## Surtout la proximité d'un troupeau de daguets, un peu celle de l'arrivée.
 func _deer_rank(s: Waystones.Stone) -> float:
 	var herd := deer_herd(s.pos)
-	if herd.is_empty() or not _walkable(herd["anchor"], s.pos):
+	if herd.is_empty():
 		return INF
 	var anchor: Vector3i = herd["anchor"]
 	return Waystones.horizontal_distance(Vector3(anchor), s.pos) \
@@ -801,7 +859,7 @@ func _deer_rank(s: Waystones.Stone) -> float:
 
 ## Vrai si une bête peut aller tout droit de `from` jusqu'auprès de `to`, sur le
 ## relief de la seed : les bêtes ne cherchent pas leur chemin, une marche trop
-## haute ou de l'eau les arrête.
+## haute, de l'eau ou une base les arrête.
 func _walkable(from: Vector3i, to: Vector3i) -> bool:
 	var shape := _world().shape
 	var a := Vector2(from.x + 0.5, from.z + 0.5)
@@ -812,26 +870,28 @@ func _walkable(from: Vector3i, to: Vector3i) -> bool:
 	for i in range(1, steps + 1):
 		var cell := Vector2i(a.move_toward(b, float(i)).floor())
 		var next := shape.surface_height(cell.x, cell.y)
-		if next < WS.SEA_LEVEL or next - height > WS.ANIMAL_MAX_STEP_UP or height - next > WS.ANIMAL_MAX_DROP:
+		if next < WS.SEA_LEVEL or next - height > WS.ANIMAL_MAX_STEP_UP or height - next > WS.ANIMAL_MAX_DROP \
+				or server.bases.base_at(cell.x, cell.y) != null:
 			return false
 		height = next
 	return true
 
 
-## Le troupeau de daguets (celui de la seed) le plus proche de `pos`, à
-## WS.RIDDLE_HERD_MAX blocs ou moins ; {} sans.
+## Le troupeau de daguets le plus proche de `pos`, à WS.RIDDLE_HERD_MAX blocs ou
+## moins, tel que ce monde le réveille (AnimalKeeper.herd_in), et dont une bête nourrie
+## peut venir jusqu'auprès de `pos` ; {} sans.
 func deer_herd(pos: Vector3i) -> Dictionary:
 	var best := {}
 	var best_d := WS.RIDDLE_HERD_MAX
 	var home := HerdSites.cell_of(pos.x, pos.z)
 	for x in range(-1, 2):
 		for z in range(-1, 2):
-			var herd := HerdSites.ordinary_herd(_world().shape, server.spawn_point, home + Vector2i(x, z), null,
-				func(anchor: Vector3i) -> bool: return not state.guard_contains(anchor))
+			var herd := server.animal_keeper.herd_in(home + Vector2i(x, z))
 			if herd.is_empty() or herd["species"] != StoneRiddles.DEER:
 				continue
 			var d := Waystones.horizontal_distance(Vector3(herd["anchor"]), pos)
-			if d <= best_d:
+			if d <= best_d and d - WS.RIDDLE_BEAST_NEAR < herd["leash"] * WS.ANIMAL_FOLLOW_LEASH_FACTOR \
+					and _walkable(herd["anchor"], pos):
 				best = herd
 				best_d = d
 	return best
@@ -869,6 +929,7 @@ func _check_riddles(p: ServerPlayer) -> void:
 		var s: Waystones.Stone = state.stones[key]
 		if s.lit or not Waystones.has_riddle(s) \
 				or Waystones.horizontal_distance(p.position, s.pos) > WS.WAYSTONE_WITNESS_DISTANCE \
+				or not _can_relight(s) \
 				or not _solved(s, p):
 			continue
 		relight(key, p)
@@ -878,11 +939,17 @@ func _check_riddles(p: ServerPlayer) -> void:
 func _solved(s: Waystones.Stone, p: ServerPlayer) -> bool:
 	match s.riddle:
 		StoneRiddles.MOSS_PATH:
-			return NightRest.is_night(server.world_time) and StoneRiddles.moss_path(_world().get_block, s.pos)
+			if _no_path.has(s.key) or not NightRest.is_night(server.world_time):
+				return false
+			if StoneRiddles.moss_path(_world().get_block, s.pos):
+				return true
+			_no_path[s.key] = true
 		StoneRiddles.DEER_FOLLOWS:
 			var at := Vector3(s.pos) + Vector3(0.5, 0.0, 0.5)
+			# Nourri au pied de la pierre, il n'a encore suivi personne.
 			for b in server.animal_keeper.beasts_near(at, WS.RIDDLE_BEAST_NEAR):
-				if b.herd.def["key"] == StoneRiddles.DEER and AnimalKeeper.follows(b, p.key):
+				if b.herd.def["key"] == StoneRiddles.DEER and AnimalKeeper.follows(b, p.key) \
+						and b.followed >= WS.ANIMAL_FOLLOW_NOTED:
 					return true
 	return false
 
@@ -1151,7 +1218,7 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 	if not _top_dormant(s):
 		return OFFER_CONFLICT
 	if Waystones.has_riddle(s):
-		return _riddle_word(p, s.riddle)
+		return RIDDLE_FADED if _review_riddle(s) else _riddle_word(p, s.riddle)
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return OFFER_UNKNOWN
@@ -1177,6 +1244,12 @@ func stray_offer_refusal(cell: Vector3i) -> String:
 ## jamais remplacée : un bloc posé ou inconnu n'est jamais perdu.
 func _top_dormant(s: Waystones.Stone) -> bool:
 	return _world().edits.get_raw_block(s.top()) == Blocks.WAYSTONE_DORMANT
+
+
+## Vrai si le haut de `s` peut s'allumer : son bloc endormi, dans un morceau de monde
+## que ce jeu sait écrire.
+func _can_relight(s: Waystones.Stone) -> bool:
+	return _top_dormant(s) and not _world().edits.is_locked_at(s.top())
 
 
 ## Rallume la pierre `key` au nom de `p` (l'offrande, s'il y en a une, est

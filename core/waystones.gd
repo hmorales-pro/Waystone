@@ -62,8 +62,8 @@ class Stone:
 	var fragment := ""
 	## Énigme qui remplace l'offrande (core/stone_riddles.gd), "" sinon.
 	var riddle := ""
-	## Vrai si ce monde ne permet pas son énigme (pas de bêtes) : elle prend son
-	## offrande. Posé par le serveur à l'ouverture, jamais sauvegardé.
+	## Vrai si cette partie ne permet pas son énigme (pas de bêtes) : elle prend son
+	## offrande. Posé par le serveur (WaystoneKeeper._review_riddle), jamais sauvegardé.
 	var riddle_off := false
 	## Rocher par où commence son filon (Vector3i), que le cercle entoure à la
 	## révélation ; null : cercle autour de la pierre (mondes d'avant les

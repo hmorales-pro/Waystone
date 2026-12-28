@@ -20,6 +20,9 @@ func run() -> void:
 	t._test("énigme : le chemin de lueur", _test_rule)
 	t._test("énigme : la pierre du marais, de la gravure au rallumage", _test_server)
 	t._test("énigme : la pierre de la forêt et son compagnon", _test_deer)
+	t._test("énigme : un monde qui existe déjà", _test_old_world)
+	t._test("énigme : il y a toujours une façon de rallumer la pierre", _test_way_out)
+	t._test("énigme : rien ne s'écrase, et la nuit passe d'un pas", _test_guards)
 
 
 func _test_rule() -> void:
@@ -132,6 +135,19 @@ func _test_deer() -> void:
 	animals._feed(p, deer)
 	keeper.player_sampled(p)
 	t.check(not s.lit, "nourri loin d'elle : rien encore")
+	# Nourri au pied de la pierre, il n'a encore suivi personne.
+	var home := deer.pos
+	var far := p.position
+	deer.pos = Vector3(s.pos) + Vector3(3.5, 0.0, 0.5)
+	p.position = deer.pos
+	animals._leave_grid(deer)
+	animals._enter_grid(deer)
+	keeper.player_sampled(p)
+	t.check(not s.lit, "nourri à son pied sans l'avoir menée : rien")
+	deer.pos = home
+	p.position = far
+	animals._leave_grid(deer)
+	animals._enter_grid(deer)
 	var goal := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
 	# À la pierre, puis, le daguet retenu par le terrain, des tours autour d'elle
 	# comme un joueur en ferait pour le débloquer.
@@ -163,4 +179,175 @@ func _test_deer() -> void:
 		% [at.distance_to(goal), Vector2(deer.pos.x, deer.pos.z).distance_to(goal)])
 	server.players.erase(7)
 	log.take()
+	t._stop_server_only()
+
+
+# --- Un monde qui existe déjà, une énigme devenue impossible ---------------------------
+
+func _riddled(server: GameServer, riddle: String) -> Waystones.Stone:
+	for key: String in server.waystone_keeper.state.stones:
+		var s: Waystones.Stone = server.waystone_keeper.state.stones[key]
+		if s.riddle == riddle:
+			return s
+	return null
+
+
+## Récrit waystones.json, monde fermé.
+func _rewrite(change: Callable) -> void:
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(t._ws_file()))
+	change.call(d)
+	t._ws_store_file(JSON.stringify(d))
+
+
+func _stones_of(d: Dictionary, biome: String) -> Array:
+	return (d["stones"] as Dictionary).values().filter(func(e: Dictionary) -> bool: return e["biome"] == biome)
+
+
+func _test_old_world() -> void:
+	# Un waystones.json d'avant les énigmes, dont toutes les pierres du marais ont été vues.
+	t._cleanup_test_world()
+	t._start_server_only()
+	t._stop_server_only()
+	_rewrite(func(d: Dictionary) -> void:
+		for e: Dictionary in (d["stones"] as Dictionary).values():
+			e.erase("riddle")
+		for e: Dictionary in _stones_of(d, "waystone:marsh"):
+			e["found"] = true)
+	var server: GameServer = t._start_server_only()
+	t.check(_riddled(server, StoneRiddles.MOSS_PATH) == null, "une pierre déjà trouvée garde ce qu'elle a demandé")
+	t._stop_server_only()
+	# Une seule reste à trouver : elle, si l'eau est à portée, ou aucune ; jamais une autre.
+	var left := [""]
+	_rewrite(func(d: Dictionary) -> void:
+		for key: String in d["stones"]:
+			if d["stones"][key]["biome"] == "waystone:marsh" and left[0] == "":
+				d["stones"][key]["found"] = false
+				left[0] = key)
+	server = t._start_server_only()
+	var s := _riddled(server, StoneRiddles.MOSS_PATH)
+	t.check(s == null or s.key == left[0], "jamais une autre que celle qui reste à trouver")
+	t._stop_server_only()
+
+	# Une énigme d'une version plus récente : gardée, la pierre prend son offrande.
+	_rewrite(func(d: Dictionary) -> void: d["stones"][left[0]]["riddle"] = "waystone:riddle.later")
+	server = t._start_server_only()
+	s = server.waystone_keeper.state.stones[left[0]]
+	var p := ServerPlayer.new(7, "Tom", "")
+	t.check(not Waystones.has_riddle(s) and server.waystone_keeper.offer_refusal(p, s.key).begins_with("Il faut")
+		and s.to_save()["riddle"] == "waystone:riddle.later", "énigme inconnue : son offrande, et la clé reste")
+	t._stop_server_only()
+
+	# Un monde d'une pose plus récente n'en reçoit pas ; un fichier illisible n'est pas réécrit.
+	_rewrite(func(d: Dictionary) -> void:
+		d["layout_version"] = WS.WAYSTONE_LAYOUT_VERSION + 1
+		d["stones"][left[0]].erase("riddle"))
+	server = t._start_server_only()
+	t.check(_riddled(server, StoneRiddles.MOSS_PATH) == null, "pose plus récente : aucune énigme donnée")
+	t._stop_server_only()
+	t._ws_store_file("{ cassé")
+	server = t._start_server_only()
+	t.check(server.waystone_keeper.state == null and FileAccess.get_file_as_string(t._ws_file()) == "{ cassé",
+		"fichier illisible : rien, et rien de réécrit")
+	t._stop_server_only()
+
+
+func _test_way_out() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only(WS.RULES_DEFAULT, false, true, DEER_SEED)
+	var log: Variant = t._give_stub_game(server)
+	var keeper := server.waystone_keeper
+	var p := ServerPlayer.new(7, "Tom", "")
+	var eve := ServerPlayer.new(8, "Ève", "")
+	server.players[7] = p
+	p.arrived = true
+	var moss := _riddled(server, StoneRiddles.MOSS_PATH)
+	var deer := _riddled(server, StoneRiddles.DEER_FOLLOWS)
+	t.check(moss != null and deer != null and not moss.found and not deer.found, "les deux énigmes, sur des pierres à trouver")
+	if moss == null or deer == null:
+		t._stop_server_only()
+		return
+	# Une base d'un côté : l'autre reste ; partout autour : plus de chemin.
+	var step: int = BaseZone.rect(Vector3i.ZERO).size.x
+	server.bases.create(eve, moss.pos + Vector3i(step / 2 + 2, 0, 0))
+	keeper.bases_changed()
+	t.check(Waystones.has_riddle(moss), "une base d'un côté : le chemin fait le tour")
+	for x in [-1, 0, 1]:
+		for z in [-1, 0, 1]:
+			if x != 0 or z != 0:
+				server.bases.create(eve, moss.pos + Vector3i(x * (step / 2 + 2), 0, z * (step / 2 + 2)))
+	t.check(keeper.offer_refusal(p, moss.key) == WaystoneKeeper.RIDDLE_FADED and moss.riddle.is_empty(),
+		"les bases d'une autre tout autour : la gravure s'efface, et le dit")
+	var id := Waystones.offering_id(moss)
+	p.inventory.add(id, moss.amount)
+	t.check(keeper.offer_refusal(p, moss.key).is_empty(), "elle prend son offrande")
+	t.check(not (JSON.parse_string(FileAccess.get_file_as_string(t._ws_file()))["stones"][moss.key] as Dictionary).has("riddle"),
+		"c'est écrit")
+	t.check(not t.RpcLog.of(log.take(), "receive_waystone").is_empty(), "les joueurs l'apprennent")
+	# Une base entre les daguets et leur pierre.
+	var anchor: Vector3i = keeper.deer_herd(deer.pos)["anchor"]
+	server.bases.create(eve, anchor)
+	keeper.bases_changed()
+	t.check(not Waystones.has_riddle(deer) or not keeper.deer_herd(deer.pos).is_empty(),
+		"une base sur leur pré : d'autres daguets, ou l'offrande")
+	server.players.erase(7)
+	t._drop_stub_game(server)
+	t._stop_server_only()
+
+	# Le même monde sans bêtes : son offrande, sans oublier l'énigme.
+	t._cleanup_test_world()
+	server = t._start_server_only(WS.RULES_DEFAULT, false, true, DEER_SEED)
+	var key := _riddled(server, StoneRiddles.DEER_FOLLOWS).key
+	t._stop_server_only()
+	server = t._start_server_only(WS.RULES_DEFAULT, false, false, DEER_SEED)
+	var s: Waystones.Stone = server.waystone_keeper.state.stones[key]
+	t.check(server.waystone_keeper.offer_refusal(p, key).begins_with("Il faut") and s.to_network()["riddle"] == ""
+		and s.to_save()["riddle"] == StoneRiddles.DEER_FOLLOWS, "sans bêtes : l'offrande, et l'énigme reste au fichier")
+	t._stop_server_only()
+
+
+func _test_guards() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only()
+	var keeper := server.waystone_keeper
+	var s := _riddled(server, StoneRiddles.MOSS_PATH)
+	if s == null:
+		t.check(false, "une énigme au marais")
+		t._stop_server_only()
+		return
+	var p := ServerPlayer.new(7, "Tom", "")
+	p.position = Vector3(s.pos) + Vector3(3.5, 0.0, 0.5)
+	server.world_time = NIGHT
+	keeper.player_sampled(p)
+	t.check(not s.lit and keeper._no_path.has(s.key), "pas de chemin : on ne le cherche plus")
+	# Un tapis de mousse jusqu'au large.
+	var shape := server.world.shape
+	for x in range(-WS.RIDDLE_WATER_MAX - 1, WS.RIDDLE_WATER_MAX + 2):
+		for z in range(-WS.RIDDLE_WATER_MAX - 1, WS.RIDDLE_WATER_MAX + 2):
+			var h := shape.surface_height(s.pos.x + x, s.pos.z + z)
+			if maxi(absi(x), absi(z)) >= WS.RIDDLE_FOOT_REACH and h >= WS.SEA_LEVEL:
+				for y in range(h - 2, h + 1):
+					server.world.apply_block_change(Vector3i(s.pos.x + x, y, s.pos.z + z), Blocks.GLOWMOSS)
+	t.check(not keeper._no_path.has(s.key), "un bloc a changé : on le cherchera")
+	# Le haut de la pierre porte un autre bloc : jamais écrasé.
+	server.world.apply_block_change(s.top(), Blocks.PLANKS)
+	keeper.player_sampled(p)
+	t.check(not s.lit and server.world.edits.get_block(s.top()) == Blocks.PLANKS, "un autre bloc à sa place : gardé")
+	server.world.apply_block_change(s.top(), Blocks.WAYSTONE_DORMANT)
+	# Trop loin, puis la nuit passée en dormant : au matin, rien ; la nuit d'après, oui.
+	p.position.x += WS.WAYSTONE_WITNESS_DISTANCE + 5.0
+	keeper.player_sampled(p)
+	t.check(not s.lit, "personne auprès d'elle : rien")
+	p.position.x -= WS.WAYSTONE_WITNESS_DISTANCE + 5.0
+	server.world_time = floorf(NIGHT) + 1.0 + WS.WAKE_PHASE
+	keeper.player_sampled(p)
+	t.check(not s.lit, "le matin, après avoir dormi : rien, et le chemin reste")
+	server.world_time = NIGHT + 1.0
+	keeper.player_sampled(p)
+	t.check(s.lit, "la nuit suivante, elle se rallume")
+	keeper.player_sampled(p)
+	t.check(keeper.offer_refusal(p, s.key) == WaystoneKeeper.OFFER_LIT, "une seule fois")
+	t._stop_server_only()
+	# Rouvert, le monde ne donne pas la même énigme à une autre.
+	server = t._start_server_only()
+	t.check(_riddled(server, StoneRiddles.MOSS_PATH).key == s.key, "une fois par monde")
 	t._stop_server_only()

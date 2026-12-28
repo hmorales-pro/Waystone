@@ -204,6 +204,7 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	animal_keeper.server = self
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
+	waystone_keeper.settle_riddles()
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self

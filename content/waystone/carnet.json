@@ -342,7 +342,7 @@
 		},
 		"waystone:relight_stone": {
 			"name": "Rallumer une pierre",
-			"text": "Une offrande venue d'ailleurs, et la pierre se souvient.",
+			"text": "Ce qu'elle attendait est venu, et la pierre se souvient.",
 			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
 			"log": "Compris ce qu'attendent les pierres de chemin."
 		},
