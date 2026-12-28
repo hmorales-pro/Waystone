@@ -25,12 +25,17 @@ var world: World
 var player: Player
 var others: Dictionary = {}
 var _me := Walker.new()
+var _hoisting := false # déjà dit : il se hisse
 var _them := {}
 
 
 func _physics_process(delta: float) -> void:
 	if player == null or not world.is_ready_for_play() or delta <= 0.0:
 		return
+	if (player.hoist != null) != _hoisting:
+		_hoisting = not _hoisting
+		if _hoisting:
+			_say("water.hoist", player.global_position, true)
 	if not player.waiting_for_terrain:
 		var still: bool = player.flying or player.is_resting() or player.hoist != null or player.driving_raft != null
 		_follow(_me, player.global_position, player._carrier, player.is_on_floor(), player.in_water, player.breath.under, still, delta, true)

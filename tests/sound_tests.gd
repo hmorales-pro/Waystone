@@ -358,6 +358,21 @@ func _test_play() -> void:
 	f.heard.clear()
 	await _walk(player, 120)
 	t.check(f.keys_heard("water.stroke").size() >= 1 and f.keys_heard("step.").is_empty(), "nager : des brasses, aucun pas (%s)" % [f.keys_heard()])
+	var edge := Vector3i(player.global_position.floor()) # un ponton d'un bloc au-dessus de l'eau
+	for x in range(1, 4):
+		for z in range(-1, 2):
+			for y in 2:
+				world.apply_block_change(Vector3i(edge.x + x, WS.SEA_LEVEL - 1 + y, edge.z + z), Blocks.PLANKS)
+	await t._frames(3)
+	f.heard.clear()
+	player.rotation.y = -PI / 2.0
+	Input.action_press("move_forward")
+	for i in 180:
+		await t.physics_frame
+		if player.hoist == null and player.is_on_floor():
+			break
+	Input.action_release("move_forward")
+	t.check(player.is_on_floor() and f.keys_heard("water.hoist").size() == 1, "se hisser hors de l'eau, une fois (%s)" % [f.keys_heard()])
 	var water: Dictionary = game.sounds.ambience._water
 	t.check(water["shore"].level + water["lap"].level > 0.0, "la mer s'entend")
 	# Une pierre se rallume.
