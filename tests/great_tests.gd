@@ -434,13 +434,8 @@ func _test_nest() -> void:
 		for z in range(-6, 7):
 			most = maxf(most, nest.top_at(at.x + x, at.z + z) - _slope(at.x + x, at.z + z))
 	t.check(most > 2.2 and most < WS.GREAT_NEST_TOP + 0.5 and nest.top_at(at.x + 9.0, at.z) == -INF, "un gros rocher, %.1f blocs de haut" % most)
-	var steep := 0.0
-	var a := nest.place * Vector3(0, 0, -DragonNest.HALF)
-	for i in 200: # du flanc au milieu, on y grimpe
-		var p := a.lerp(at, i / 200.0)
-		var q := a.lerp(at, (i + 1) / 200.0)
-		steep = maxf(steep, maxf(nest.top_at(q.x, q.z), _slope(q.x, q.z)) - maxf(nest.top_at(p.x, p.z), _slope(p.x, p.z)))
-	print("  marche la plus haute par pas de 3,5 cm : %.2f" % steep)
+	var up := nest.climb()
+	t.check(up[-1].y - _slope(up[-1].x, up[-1].z) > 2.0, "on y grimpe à pied, par petits sauts, jusqu'à %.1f blocs" % (up[-1].y - _slope(up[-1].x, up[-1].z)))
 	var cell := Vector3i(at.floor())
 	t.check(nest.keeps(cell) and nest.keeps(cell + Vector3i.DOWN * 2) and not nest.keeps(cell + Vector3i.DOWN * 5)
 		and not nest.keeps(cell + Vector3i.UP * 6) and not nest.keeps(cell + Vector3i.RIGHT * 9), "gardé : son corps, et trois blocs dessous")
@@ -532,6 +527,14 @@ func _test_scene() -> void:
 		t.check(jump < 2.6 and turn < 0.35 and low > 3.0, "graine %d : jamais d'un bond (%.1f bloc, %.2f rad par dixième à %.1f s, posé à %.1f), à %.0f blocs du sol au moins" % [seed_, jump, turn, when, w.landed(), low])
 		t.check(before.origin.distance_to(home) < 0.1 and w.landed() <= DragonWaking.RISE + DragonWaking.FLY_MOST and w.ends() < 100.0, "il rentre à son nid (scène de %.0f s)" % w.ends())
 		t.check(GreatSites.sees(shape, stone, w.stage + Vector3.UP * (WS.GREAT_NEST_TOP if w.lands else 0.0)), "il ouvre les yeux en vue de sa pierre")
+	# Quelqu'un à quinze blocs de la pierre : la place est choisie pour lui.
+	var far := WorldShape.new(183137)
+	var foot := Vector3i(1144, 69, 400)
+	for i in 6:
+		var way := Vector2.from_angle(TAU * i / 6.0) * 15.0
+		var eye := Vector3(foot.x + way.x, far.surface_height(floori(foot.x + way.x), floori(foot.z + way.y)) + WS.PLAYER_EYE_HEIGHT, foot.z + way.y)
+		var spot := GreatSites.stage(far, foot, Callable(), [eye] as Array[Vector3])
+		t.check(not spot.is_empty() and (not spot["lands"] or GreatSites._sees_head(far, eye, spot["pos"])), "du côté %d, il se pose là où on le voit" % i)
 	t.check(seen >= count - 1 and landed >= seen / 2, "%d scènes, %d où il se pose" % [seen, landed])
 	for bad: Variant in [null, {}, {"start": 1.0}]:
 		t.check(DragonWaking.from_network(bad) == null, "scène illisible : %s" % [bad])

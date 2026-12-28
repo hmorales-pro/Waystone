@@ -123,8 +123,12 @@ static func eye_at(shape: WorldShape, stone: Vector3i, target: Vector3) -> Vecto
 
 ## Où le dragon ouvre les yeux devant la pierre : {"pos": Vector3 du corps, "lands": vrai
 ## s'il se pose sur un replat libre et en vue, faux s'il plane tout près}, ou {} si rien
-## ne se voit de là.
-static func stage(shape: WorldShape, stone: Vector3i, free := Callable()) -> Dictionary:
+## ne se voit de là. `eyes` : les yeux de ceux qui sont là ; il prend la première place d'où
+## tous le voient, tête levée, sinon celle que le plus d'entre eux voient. Personne : la
+## vue du pied de la pierre.
+static func stage(shape: WorldShape, stone: Vector3i, free := Callable(), eyes: Array[Vector3] = []) -> Dictionary:
+	var most := 0
+	var best := {}
 	var turn := _draw(shape, Vector2i(stone.x, stone.z)) % WS.GREAT_STAGE_SIDES
 	for r in range(WS.GREAT_PERCH_NEAR, WS.GREAT_PERCH_FAR + 1, WS.GREAT_PERCH_STEP):
 		for i in WS.GREAT_STAGE_SIDES:
@@ -134,8 +138,20 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable()) -> Dic
 			if ground.x < 0 or has_tree(shape, at, WS.GREAT_PERCH_HALF + 1) or not _is_free(free, at, WS.GREAT_PERCH_HALF):
 				continue
 			var pos := Vector3(at.x + 0.5, ground.y, at.y + 0.5)
-			if sees(shape, stone, pos + Vector3.UP * WS.GREAT_NEST_TOP):
-				return {"pos": pos, "lands": true}
+			if eyes.is_empty():
+				if sees(shape, stone, pos + Vector3.UP * WS.GREAT_NEST_TOP):
+					return {"pos": pos, "lands": true}
+				continue
+			var n := 0
+			for eye in eyes:
+				n += int(_sees_head(shape, eye, pos))
+			if n > most:
+				most = n
+				best = {"pos": pos, "lands": true}
+				if n == eyes.size():
+					return best
+	if not best.is_empty():
+		return best
 	for up in range(WS.GREAT_HOVER_LOW, WS.GREAT_HOVER_HIGH + 1, 2):
 		for i in WS.GREAT_STAGE_SIDES:
 			var way := Vector2.from_angle(TAU * (i + turn) / WS.GREAT_STAGE_SIDES) * WS.GREAT_HOVER_AWAY
@@ -144,6 +160,14 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable()) -> Dic
 			if sees(shape, stone, pos):
 				return {"pos": pos, "lands": false}
 	return {}
+
+
+## Voit-on d'ici son poitrail et sa tête levée, s'il se pose en `pos` tourné vers nous ?
+static func _sees_head(shape: WorldShape, eye: Vector3, pos: Vector3) -> bool:
+	var to := eye - pos
+	to.y = 0.0
+	return HerdSites.sight_clear(shape, eye, pos + Vector3.UP * WS.GREAT_NEST_TOP) \
+		and HerdSites.sight_clear(shape, eye, pos + to.normalized() * WS.GREAT_HEAD_AHEAD + Vector3.UP * WS.GREAT_HEAD_HIGH)
 
 
 ## De combien il s'élève au-dessus de son nid pour qu'on le voie depuis sa pierre.

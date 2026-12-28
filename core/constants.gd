@@ -3048,6 +3048,9 @@ const GREAT_PERCH_NEAR := 14
 const GREAT_PERCH_FAR := 40
 const GREAT_PERCH_STEP := 3
 const GREAT_PERCH_HALF := 5
+## Sa tête levée, une fois posé : devant lui, et au-dessus du sol.
+const GREAT_HEAD_AHEAD := 6.0
+const GREAT_HEAD_HIGH := 5.5
 const GREAT_HOVER_LOW := 6
 const GREAT_HOVER_HIGH := 18
 const GREAT_HOVER_AWAY := 12.0
@@ -3089,7 +3092,7 @@ const GREAT_OPEN_LEAST := 1.8
 const GREAT_OPEN_ANGLE := 0.75
 ## Secondes entre deux regards du serveur ; place gardée autour de chacun quand il se pose.
 const GREAT_CHECK := 0.25
-const GREAT_PERCH_PEOPLE := 9.0
+const GREAT_PERCH_PEOPLE := 14.0
 ## Jours sans personne, pierre rallumée, au bout desquels il se réveille seul.
 const GREAT_ALONE_DAYS := 3
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la

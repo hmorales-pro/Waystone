@@ -87,8 +87,8 @@ class Glide:
 
 
 ## `ground` : Callable(x, z) -> hauteur du sol, ou du dessus des arbres. `stone` : pied de
-## la pierre, vers laquelle il se tourne.
-static func compose(at: float, p_nest: Vector3, yaw: float, spot: Dictionary, stone: Vector3, ground: Callable, up := 0.0) -> DragonWaking:
+## la pierre ; `people` : le milieu de ceux vers qui il se tourne (sinon, vers elle).
+static func compose(at: float, p_nest: Vector3, yaw: float, spot: Dictionary, stone: Vector3, ground: Callable, up := 0.0, people := Vector3.INF) -> DragonWaking:
 	var w := DragonWaking.new()
 	w.start = at
 	w.nest = p_nest
@@ -100,7 +100,7 @@ static func compose(at: float, p_nest: Vector3, yaw: float, spot: Dictionary, st
 	if not spot.is_empty():
 		w.stage = spot["pos"]
 		w.lands = spot["lands"]
-		var to := stone - w.stage
+		var to := (people if people.is_finite() else stone) - w.stage
 		w.face = atan2(-to.x, -to.z)
 		var ahead := Vector3(-sin(w.face), 0, -cos(w.face))
 		# Il arrive d'où il vient, sans demi-tour serré, et finit de tourner en se posant.

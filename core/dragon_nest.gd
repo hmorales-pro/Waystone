@@ -118,6 +118,44 @@ func columns() -> Rect2i:
 	return Rect2i(at - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
 
 
+## Par où l'on y grimpe à pied et par petits sauts : du sol au plus haut point que l'on
+## atteint, dans le monde. Pour les essais : ni le jeu ni le joueur n'en ont besoin.
+func climb() -> PackedVector3Array:
+	var high := func(c: Vector2i) -> float: return maxf(_tops[c.y * SIDE + c.x], _floors[c.y * SIDE + c.x])
+	var parent := {}
+	var next: Array[Vector2i] = []
+	for i in range(1, SIDE - 1):
+		for c: Vector2i in [Vector2i(i, 1), Vector2i(i, SIDE - 2), Vector2i(1, i), Vector2i(SIDE - 2, i)]:
+			parent[c] = c
+			next.append(c)
+	var best := next[0]
+	var n := 0
+	while n < next.size():
+		var c := next[n]
+		n += 1
+		if high.call(c) - _floors[c.y * SIDE + c.x] > high.call(best) - _floors[best.y * SIDE + best.x]:
+			best = c
+		for dy in range(-3, 4):
+			for dx in range(-3, 4):
+				var to := c + Vector2i(dx, dy)
+				if parent.has(to) or to.x < 1 or to.y < 1 or to.x > SIDE - 2 or to.y > SIDE - 2 or high.call(to) - high.call(c) > 1.0:
+					continue
+				var slope := Vector2(high.call(to + Vector2i.RIGHT) - high.call(to + Vector2i.LEFT), high.call(to + Vector2i.DOWN) - high.call(to + Vector2i.UP)) / (2.0 * STEP)
+				if slope.length() < 1.0:
+					parent[to] = c
+					next.append(to)
+	var out := PackedVector3Array([place * _at(best, high.call(best))])
+	while parent[best] != best:
+		best = parent[best]
+		out.append(place * _at(best, high.call(best)))
+	out.reverse()
+	return out
+
+
+static func _at(c: Vector2i, y: float) -> Vector3:
+	return Vector3(c.x * STEP - HALF, y, c.y * STEP - HALF)
+
+
 ## Triangles du dos, dans son repère, pour que le Passeur marche dessus.
 func faces() -> PackedVector3Array:
 	var out := PackedVector3Array()

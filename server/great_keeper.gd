@@ -337,6 +337,13 @@ func wake(stone: Waystones.Stone) -> void:
 	var has_stone := stone != null
 	var foot := stone.pos if has_stone else Vector3i.ZERO
 	var kept := _kept_rects()
+	var eyes: Array[Vector3] = []
+	var people := Vector3.INF
+	if has_stone:
+		for p in _near(Vector3(foot), WS.GREAT_WAKE_DISTANCE):
+			eyes.append(p.eye_position())
+		for eye in eyes:
+			people = (people if people.is_finite() else Vector3.ZERO) + eye / eyes.size()
 	for id: int in server.players: # jamais sur quelqu'un
 		var p: Vector3 = server.players[id].position
 		kept.append(_around(Vector2i(floori(p.x), floori(p.z)), int(WS.GREAT_PERCH_PEOPLE) - WS.GREAT_PERCH_HALF))
@@ -348,12 +355,12 @@ func wake(stone: Waystones.Stone) -> void:
 		var spot := {}
 		var up := 0.0
 		if has_stone:
-			spot = GreatSites.stage(shape, foot, free)
+			spot = GreatSites.stage(shape, foot, free, eyes)
 			if spot.is_empty():
 				spot = {"pos": Vector3(foot) + Vector3(0.5, WS.GREAT_HOVER_HIGH, 0.5), "lands": false}
 			up = GreatSites.rise(shape, foot, place.origin)
 		var ground := func(x: float, z: float) -> float: return shape.surface_height(floori(x), floori(z))
-		into.append(DragonWaking.compose(from, place.origin, yaw, spot, Vector3(foot) + Vector3(0.5, 0, 0.5), ground, up)),
+		into.append(DragonWaking.compose(from, place.origin, yaw, spot, Vector3(foot) + Vector3(0.5, 0, 0.5), ground, up, people)),
 		true, "Réveil du dragon")
 
 

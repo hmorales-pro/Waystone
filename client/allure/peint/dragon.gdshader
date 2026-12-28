@@ -81,19 +81,24 @@ void fragment() {
 		float bout = smoothstep(-0.52, -0.62, l.z);
 		float y = -0.45 + 0.46 * pow(clamp((l.z + 2.08) / 1.5, 0.0, 1.0), 0.85);
 		float trait = (1.0 - smoothstep(0.022, 0.045, abs(l.y - y))) * bout;
-		c = mix(c, PIERRE_OMBRE * 0.45, trait * 0.85);
+		c = mix(c, PIERRE_OMBRE * 0.45, trait * mix(0.85, 0.25, 1.0 - mousse_tombee));
 		float nez = 1.0 - smoothstep(0.045, 0.075, length((vec3(abs(l.x), l.y, l.z) - vec3(0.26, 0.05, -1.96)) * vec3(1.0, 1.3, 0.7)));
 		c = mix(c, PIERRE_OMBRE * 0.45, nez * 0.8);
 		c = mix(c, c * vec3(1.18, 1.10, 1.0), smoothstep(-1.0, -2.0, l.z) * 0.6);
 		mousse *= smoothstep(-1.25, -0.45, l.z + (g.g - 0.5) * 0.7);
 	}
+	// Tant qu'il dort, la mousse l'a presque tout couvert, museau et paupières compris : un rocher.
+	float songe = 1.0 - mousse_tombee;
+	if (genre == 0 || genre == 2 || genre == 4 || genre == 7) {
+		mousse = max(mousse, songe * smoothstep(-0.02, 0.26, haut * 0.55 + t.r * 0.45 + (g.a - 0.5) * 0.45 + songe * 0.12));
+	}
 	vec3 vert = mix(MOUSSE, MOUSSE_CLAIRE, smoothstep(0.30, 0.75, t.g * 0.5 + g.g * 0.35 + h.y * 0.18)) * (0.82 + g.b * 0.36);
-	c = mix(c, vert, mousse * 0.94);
-	pe_vert = mousse * 0.5;
-	pe_touche += mousse * (g.g - 0.45) * 0.25;
 	if (genre == 4) {
 		c = mix(PIERRE, VENTRE, 0.5) * (0.95 + g.g * 0.3);
 	}
+	c = mix(c, vert, mousse * 0.94);
+	pe_vert = mousse * 0.5;
+	pe_touche += mousse * (g.g - 0.45) * 0.25;
 	if (genre == 3) { // l'œil : sombre et doux, cerclé d'or
 		float r = length(dr_aux.xy);
 		float iris = smoothstep(0.60, 0.68, r) * (1.0 - smoothstep(0.86, 0.94, r));
