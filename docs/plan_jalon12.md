@@ -14,7 +14,7 @@ sait déjà, et rien de nouveau sur le réseau.**
 Ce qui suit l'emporte sur le reste du plan, écrit avant le radeau habité, les pierres de
 passage, l'arbre qui tombe, la nage et la terre ronde.
 
-- **Fait** : 102 sons calculés (`content/waystone/sons.json`, `client/sound/`), banque
+- **Fait** : 101 sons calculés (`content/waystone/sons.json`, `client/sound/`), banque
   gardée dans `user://cache/sons.bin`, bus, écran « Son » (menu et pause), pas, nage,
   plongée, se hisser, prendre et poser à terre comme à bord, l'arbre du premier coup à la
   chute, vent, feuillage, mer, nuit, sous l'eau, sous terre, feux, radeaux, pierres

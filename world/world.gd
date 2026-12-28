@@ -108,8 +108,11 @@ func apply_block_change(pos: Vector3i, block_id: int) -> void:
 		return
 	# D'abord le registre : si le chunk est en cours de génération dans un
 	# thread, il lira déjà la nouvelle valeur.
-	var before := get_block(pos)
-	edits.set_block(pos, block_id, shape.block_at(pos.x, pos.y, pos.z))
+	var origin := shape.block_at(pos.x, pos.y, pos.z) # une seule lecture : c'est ce qui coûte
+	var before := edits.get_block(pos)
+	if before < 0:
+		before = origin
+	edits.set_block(pos, block_id, origin)
 	var shown := Blocks.shown(block_id)
 	if is_block_loaded(pos):
 		_tool.set_voxel(pos, shown)
