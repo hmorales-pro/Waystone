@@ -238,6 +238,8 @@ var _text_leaving := false
 ## (l'embrasement après le fragment de la cinquième pierre, « Pendant ton
 ## absence… » à l'arrivée).
 var _text_queue: Array[PackedStringArray] = []
+## Pas avant cet instant (ms) : une pierre s'allume, on la regarde (let_it_light).
+var _text_queue_from := 0
 ## Corps du Passeur (jalon 10, Voyage) : jauges au-dessus de la barre, voile
 ## sombre d'une blessure, écran de l'évanouissement.
 var body_gauges: BodyGauges
@@ -931,6 +933,7 @@ func _build_text_card() -> void:
 func show_text_card(title: String, text: String) -> void:
 	print("[HUD] %s — %s" % [title, text])
 	text_cards_shown += 1
+	_text_queue.erase(PackedStringArray([title, text])) # relue avant d'être venue : une seule fois
 	_text_title.text = title
 	_text_body.text = text
 	_text_card.reset_size() # la feuille se refait à la taille du texte
@@ -964,6 +967,13 @@ func _fade_text_card(tween: Tween) -> void:
 func queue_text_card(title: String, text: String) -> void:
 	print("[HUD] (en attente) %s — %s" % [title, text])
 	_text_queue.append(PackedStringArray([title, text]))
+
+
+## Une pierre s'allume en `at` : si elle est sous les yeux du joueur, la carte de son fragment
+## lui laisse voir cela.
+func let_it_light(at: Vector3i) -> void:
+	if player != null and is_instance_valid(player) and Waystones.horizontal_distance(player.global_position, at) <= WS.WAYSTONE_WITNESS_DISTANCE:
+		_text_queue_from = Time.get_ticks_msec() + int(WS.CARD_AFTER_LIGHT * 1000.0)
 
 
 ## Dit `text` quand aucune carte de texte n'est à lire (elle prend toute
@@ -1009,7 +1019,7 @@ func queued_text_cards() -> Array[PackedStringArray]:
 
 
 func _update_text_queue(waiting: bool) -> void:
-	if waiting or _text_queue.is_empty() or _text_card.visible:
+	if waiting or _text_queue.is_empty() or _text_card.visible or Time.get_ticks_msec() < _text_queue_from:
 		return
 	var next: PackedStringArray = _text_queue.pop_front()
 	show_text_card(next[0], next[1])

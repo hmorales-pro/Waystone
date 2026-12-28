@@ -2791,6 +2791,7 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 		_failures += 1
 		push_error("9f : offrande refusée à %s (%s)" % [s.key, refusal])
 		return
+	game.hud._text_queue_from = 0 # la carte tout de suite, sans attendre que la pierre s'allume
 	if _wants(["9f_fragment_carte"]):
 		await _wait_text_card()
 		print("  9f : fragment %s, carte %s" % [s.fragment, game.hud.text_card()])

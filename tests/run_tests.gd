@@ -20729,6 +20729,10 @@ func _test_solo_waystone_offer() -> void:
 	check(player.inventory.get_count(id) == 2, "et son inventaire")
 	check(_count_notifications(WaystoneKeeper.LIT_SELF) >= 1 and _count_notifications(WaystoneKeeper.OFFER_LIT) >= 1,
 		"« Pierre de chemin rallumée. », puis « Cette pierre brûle déjà. »")
+	check(hud.text_cards_shown == cards and hud.queued_text_cards().size() == 1 and hud._text_queue_from > Time.get_ticks_msec()
+		and WS.CARD_AFTER_LIGHT > WS.IGNITE_SPIRAL_SECONDS, "la pierre s'allume d'abord, sans rien devant")
+	hud._text_queue_from = Time.get_ticks_msec()
+	await _frames(2)
 	check(hud.text_cards_shown == cards + 1 and hud.text_card().size() == 2
 		and hud.text_card()[0] == CarnetContent.name_of(Journal.FRAGMENTS, expected_fragment)
 		and hud.text_card()[1] == CarnetContent.text_of(Journal.FRAGMENTS, expected_fragment), "le fragment s'affiche en carte")
@@ -21003,6 +21007,7 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 	ks.relight(far.key, lea)
 	check(far.lit and lea.journal.has(Journal.FRAGMENTS, frag) and not sj.has(Journal.FRAGMENTS, frag)
 		and not sj.has(Journal.PIERRES, far.key), "à 33 blocs : rien dans son carnet")
+	hud._text_queue_from = 0 # la carte du témoin, sans attendre que la pierre s'allume
 	await _frames(3)
 	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
 		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
@@ -21013,6 +21018,7 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 ## après elle attend qu'elle soit lue.
 func _test_solo_text_card_pause() -> void:
 	var hud: Hud = _game.hud
+	hud._text_queue.clear() # rien d'autre à lire
 	hud.show_text_card("Entre deux pierres", "Une pierre seule ne sert à rien.")
 	hud.clear_notifications()
 	hud.notify_after_card("Après la carte.")
@@ -25726,6 +25732,7 @@ func _test_solo_mother() -> void:
 	check(_text_card_has(title, _game_const("MOTHER_LIT_TEXT")), "carte « %s » (affichée ou après la carte en cours)" % title)
 	# Une carte déjà affichée (le fragment de la cinquième pierre) n'est pas
 	# coupée : celle de l'embrasement suit.
+	hud._text_queue_from = 0 # le temps de voir une pierre s'allumer
 	if hud.text_card().is_empty() or hud.text_card()[0] != title:
 		hud._text_card.visible = false
 		await _frames(3)

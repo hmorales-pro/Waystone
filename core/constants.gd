@@ -1279,6 +1279,9 @@ const FRAGMENT_CARD_STILL_RADIUS := 0.25
 const FRAGMENT_CARD_STILL_TIME := 0.3
 ## Un message qui suit une carte de texte attend au moins ce temps (s).
 const NOTE_AFTER_CARD_DELAY := 1.0
+## Une pierre s'allume sous les yeux du joueur : les cartes de texte attendent tant de
+## secondes, le temps que la lueur monte (IGNITE_SPIRAL_SECONDS) et qu'il la voie.
+const CARD_AFTER_LIGHT := 2.5
 const FRAGMENT_CARD_TITLE_SIZE := 28
 const FRAGMENT_CARD_TEXT_SIZE := 20
 const FRAGMENT_CARD_WIDTH := 620.0

@@ -656,7 +656,8 @@ func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 ## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste et le carnet
 ## affiché se mettent à jour.
 ## Un fragment gravé (jalon 9) se lit sur une carte de texte, tout de suite
-## ou après celle qui est affichée (jamais coupée).
+## ou après celle qui est affichée (jamais coupée) ; à un rallumage, une fois la
+## pierre allumée (Hud.let_it_light).
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
@@ -739,6 +740,8 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
 		vein_field.wake(key)
+		if local_player != null:
+			hud.let_it_light(stone.pos)
 	# Une énigme résolue ne pose rien : pas de geste d'offrande.
 	if event == "lit" and local_player != null and not StoneRiddles.is_known(stone.riddle) \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
@@ -766,6 +769,8 @@ func receive_mother(state: Dictionary, event: String) -> void:
 	if event == "lit" and not was_lit and waystones.mother.lit:
 		if waystones.mother.placed:
 			waystone_beams.ignite(waystones.mother.heart())
+			if local_player != null:
+				hud.let_it_light(waystones.mother.pos)
 		if local_player != null:
 			hud.queue_text_card(MOTHER_LIT_TITLE, MOTHER_LIT_TEXT)
 	if local_player != null:
