@@ -136,6 +136,9 @@ void light() {
 		float t = nl + pe_touche;
 		// Là où l'ombre est tendre, sa limite aussi : une nappe, pas une tache.
 		float mol = max(tendre - 0.20, 0.0) * 0.8;
+#ifdef PE_DOS
+		mol = max(mol, pe_dos * 0.24); // de même un pan de terre qui se détourne du soleil
+#endif
 		float clair = smoothstep(-0.04 - mol, 0.26 + mol, t);
 		float plein = smoothstep(0.38, 0.80, t);
 #ifdef PE_DOS

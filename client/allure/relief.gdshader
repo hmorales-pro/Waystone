@@ -72,7 +72,7 @@ void fragment() {
 	c = mix(c, c * vec3(0.36, 0.38, 0.46), smoothstep(0.20, 0.75, suie + n * 0.5));
 
 	// Creusé ou posé par un joueur : la couleur du bloc, d'un bord que le bruit dentelle
-	// (0 dans le pré, 1 au milieu d'un trou ; une motte d'herbe posée reste verte).
+	// (0 dans le pré, 1 au milieu d'un trou et sur le flanc de ce qu'on pose).
 	c = mix(c, COLOR.rgb * (0.90 + 0.20 * moyen), divers.w < 0.004 ? 0.0 : smoothstep(0.38, 0.62, divers.w + n * 0.6));
 
 	c *= 1.0 + (fin - 0.5) * 0.12;

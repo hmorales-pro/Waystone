@@ -14,7 +14,7 @@ uniform vec3 neige : source_color = vec3(0.95, 0.96, 0.98);
 uniform vec3 boue : source_color = vec3(0.45, 0.38, 0.33);
 uniform vec3 argile : source_color = vec3(0.74, 0.70, 0.44);
 uniform vec3 terre_remuee : source_color = vec3(0.576, 0.467, 0.349); // Allure.TERRE
-uniform vec3 argile_remuee : source_color = vec3(0.576, 0.553, 0.502); // Allure.ARGILE
+uniform vec3 argile_remuee : source_color = vec3(0.678, 0.561, 0.502); // Allure.ARGILE
 uniform vec3 roche : source_color = vec3(0.790, 0.712, 0.650);
 uniform vec3 roche_sombre : source_color = vec3(0.510, 0.442, 0.448);
 uniform sampler2D carte : filter_linear, repeat_disable;
@@ -88,6 +88,7 @@ void fragment() {
 	float ourlet = 0.0;
 	float fond = 0.0;
 	float argile_ = divers.x;
+	float posee = step(0.5, divers.z) * step(divers.z, 0.95); // du sol posé (ReliefMesh.POSE), pas creusé
 	vec4 larges = vec4(0.5); // les grands coups de brosse d'une face remuée, puis les petits
 	vec4 fins = vec4(0.5);
 	vec3 marche = vec3(1.0);
@@ -113,12 +114,17 @@ void fragment() {
 		// biais (d'une face à l'autre, le bord ne se coupe jamais), presque rien par endroits.
 		// L'herbe tient sur le plat et pend un peu dans la paroi, jamais plus bas.
 		vec4 dents = textureLod(pinceau, monde.xz * 0.52 + monde.y * vec2(0.10, -0.08) + 0.71, max(loin - 1.2, 3.7));
-		float feston = ((dents.r - 0.5) * 0.44 + (dents.g - 0.40) * 0.26) * mix(0.25, 1.30, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.22;
-		feston = max(feston - max(feston, 0.0) * 0.80, -0.20) - 0.17 * smoothstep(0.70, 0.95, n.y); // ni pointe, ni îlot
-		float lisiere = dedans + feston * smoothstep(0.03, 0.38, dedans) * (1.0 - smoothstep(0.48, 0.64, dedans));
+		float feuille = ((dents.r - 0.5) * 0.44 + (dents.g - 0.40) * 0.26) * mix(0.25, 1.30, smoothstep(0.30, 0.62, t2.g)) + (t2.r - 0.5) * 0.22;
+		float feston = max(feuille - max(feuille, 0.0) * 0.80, -0.20) - 0.17 * smoothstep(0.70, 0.95, n.y); // ni pointe, ni îlot
+		// À plat, là où l'on a rebouché, rien ne guide l'herbe : elle revient de partout, en
+		// grandes dents, et mange les angles ; sans elles, on verrait des carrés.
+		float plat = smoothstep(0.90, 0.985, n.y);
+		float brins = (dents.g - 0.46) * 1.5 + (t2.g - 0.5) * 0.7 - 0.06;
+		feston = mix(feston, brins * (divers.z > 0.5 ? 1.0 : 0.45), plat); // hors du trou, des dents, pas des taches
+		float lisiere = dedans + feston * smoothstep(mix(0.03, 0.22, plat), mix(0.38, 0.32, plat), dedans) * (1.0 - smoothstep(mix(0.48, 0.70, plat), mix(0.64, 0.98, plat), dedans));
 		float net = clamp(fwidth(lisiere) * 0.8, 0.018, 0.25);
 		remue = smoothstep(0.5 - net, 0.5 + net, lisiere);
-		ourlet = remue * (1.0 - smoothstep(0.50, 0.72, lisiere)) * step(0.004, m.x);
+		ourlet = remue * (1.0 - smoothstep(0.50, 0.72, lisiere)) * step(0.004, m.x) * (1.0 - 0.6 * plat);
 		fond = clamp(UV.y - 0.5, 0.0, 1.0) * remue;
 		// Le dessus d'une marche est clair, sa face à l'ombre. Dans une volée arrondie, où tout
 		// penche pareil, c'est la hauteur qui le dit : un dessus tombe sur un bloc entier.
@@ -179,6 +185,8 @@ void fragment() {
 		laisse *= smoothstep(0.50, 0.66, t1.g * 0.55 + t0.r * 0.45);
 		laisse *= smoothstep(0.42, 0.60, texture(pinceau, monde.xz * 0.31).a * 0.65 + t2.g * 0.35);
 		clair = mix(clair, vec3(0.245, 0.170, 0.090), 0.55 * laisse * (1.0 - remue));
+		// Sous la surface, le sable est humide : un trou se voit de loin.
+		mouille = max(mouille, 0.42 * remue * step(0.95, divers.z) * smoothstep(0.45, 0.85, dedans));
 		clair = mix(clair, sable_mouille * (0.95 + (t1.g - 0.5) * 0.12), mouille);
 	}
 
@@ -242,6 +250,8 @@ void fragment() {
 			float touche = mix(smoothstep(0.28, 0.64, larges.g * 0.45 + larges.b * 0.20 + fins.g * 0.35), smoothstep(0.36, 0.56, larges.g * 0.72 + larges.r * 0.20 + fins.g * 0.08), marque);
 			vec3 eclat = pierre_c * vec3(0.96, 0.98, 0.98) * mix(mix(vec3(0.88, 0.85, 0.89), vec3(0.82, 0.78, 0.80), marque), mix(vec3(1.07, 1.05, 1.01), vec3(1.14, 1.10, 1.04), marque), touche);
 			eclat *= marche;
+			// Posée ailleurs que dans sa falaise, elle est grise, comme dans la main.
+			eclat = mix(eclat, dot(eclat, vec3(0.30, 0.55, 0.15)) * vec3(0.98, 1.00, 1.06), 0.80 * posee * smoothstep(0.40, 0.75, dedans));
 			eclat = mix(COLOR.rgb, eclat, max(smoothstep(0.06, 0.15, dot(COLOR.rgb, vec3(0.30, 0.55, 0.15))), min(m.x * 8.0, 1.0)));
 			pierre_c = mix(pierre_c, eclat, taille / max(pierre, 0.004));
 		}
@@ -343,7 +353,7 @@ void fragment() {
 	float creux = smoothstep(0.55, 1.0, UV.y) * (1.0 - masse) * (1.0 - remue);
 	c *= 1.0 - creux * 0.16;
 	// Au fond d'un trou, sous un plafond : l'ombre s'épaissit, et tire vers le prune.
-	c *= mix(vec3(1.0), mix(vec3(0.58, 0.48, 0.50), vec3(0.60, 0.53, 0.50), pierre), fond);
+	c *= mix(vec3(1.0), mix(vec3(0.72, 0.63, 0.64), vec3(0.72, 0.66, 0.63), pierre), fond);
 	// Pied des hautes herbes : plus profond.
 	c *= 1.0 - 0.12 * fh * dense * (1.0 - pierre) * (1.0 - foule);
 	ALBEDO = c;
@@ -378,6 +388,7 @@ void fragment() {
 		na.y = mix(n.y, clamp(n.y, -0.10, mix(0.35, 0.05, fond)), remue); // pe_ombre ne lit que la hauteur
 	}
 	vec3 amb = pe_ambiance(na, ALBEDO) * (1.0 - 0.14 * creux - 0.25 * fond);
+	amb *= 1.0 + 0.25 * smoothstep(0.10, 0.19, fond); // dans une galerie, on y voit : l'œil s'y fait
 	// Au pied de chacun, une ombre ronde et douce : il est posé, il ne flotte pas.
 	float pose = 0.0;
 	for (int i = 0; i < nombre_presences; i++) {

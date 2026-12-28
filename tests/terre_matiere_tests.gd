@@ -12,6 +12,7 @@ func _init(tests: Object) -> void:
 func run() -> void:
 	t._test("terre : chaque sommet d'un trou a sa matière", _test_dressed)
 	t._test("terre : dans une falaise, une paroi creusée reste de la roche", _test_cliff_stays_rock)
+	t._test("terre : une motte posée est en terre du pied au dessus, qui reste vert", _test_mound_matter)
 	t._test("terre : l'ombre vient avec la profondeur, jamais dans un trou d'un bloc", _test_shade)
 	t._test("terre : la peinture ne lit rien de plus pour un sol jamais touché", _test_paint_reads)
 
@@ -40,10 +41,14 @@ func _test_dressed() -> void:
 			var a := ReliefMesh._parts(m.cu0[i])
 			var b := ReliefMesh._parts(m.cu2[i])
 			over += int(a.r + a.g + a.b + a.a + b.r + b.g > 1.02)
-			if i % 3 == 2 or (m.cu2[i] >> 16) & 0xFF != 255:
+			if i % 3 == 2 or not ReliefMesh.is_worked(m.cu2[i]):
 				continue # le milieu d'une face a la matière de son bloc
 			var at := Vector3i((m.pos[i] * 512.0).round())
-			var matter := [m.cu0[i], m.cu2[i]]
+			# Ce qu'on a posé est en terre jusqu'au pied, quoi qu'il y ait dessous (_test_mound_matter).
+			var dug := m.cu2[i] & 0xFF0000 == ReliefMesh.CREUSE
+			var matter := [m.cu0[i], m.cu2[i] & 0xFFFF]
+			if dug and here.get_or_add([at], m.cu2[i]) != m.cu2[i]:
+				seams += 1
 			shared += int(here.has(at))
 			seams += int(here.get_or_add(at, matter) != matter)
 	t.check(short == 0, "%d tableaux du dessin trop courts ou trop longs" % short)
@@ -71,7 +76,7 @@ func _test_cliff_stays_rock() -> void:
 		var m := ReliefMesh.new()
 		m.build(shape, edits, key)
 		for i in m.pos.size():
-			if (m.cu2[i] >> 16) & 0xFF != 255:
+			if not ReliefMesh.is_worked(m.cu2[i]):
 				continue
 			var line := (roundi(m.pos[i].z) + 1) * m.c_ + roundi(m.pos[i].x) + 1
 			var skin := INF # la pente la plus douce des coins d'alentour
@@ -123,6 +128,45 @@ func _test_shade() -> void:
 	t.check(_worst_shade(shape, flat, -2) < 0.16, "une butte de deux blocs reste claire")
 
 
+## Un muret d'herbe : son flanc est en terre du pied jusque sous le dessus, sans quoi l'herbe
+## y monterait à chaque joint de deux blocs, et son dessus est vert. L'allure peinte
+## reconnaît ce qu'on a posé, à côté de ce qu'on a creusé.
+func _test_mound_matter() -> void:
+	ReliefMesh.prepare()
+	var shape := WorldShape.new(t.TEST_SEED)
+	var flat := _flat(shape)
+	var h := shape.surface_height(flat.x, flat.y)
+	for id: int in [Blocks.GRASS, Blocks.DIRT, Blocks.STONE]:
+		var edits := ChunkEdits.new()
+		for k in 3:
+			edits.set_block(Vector3i(flat.x + k - 1, h, flat.y), id, Blocks.AIR)
+		var m := ReliefMesh.new()
+		m.build(shape, edits, Vector2i(floori(flat.x / 16.0), floori(flat.y / 16.0)))
+		var low := 0
+		var green := 0
+		var top := 0
+		var bare := 0
+		var kinds := 0
+		for i in m.cells.size():
+			var code := m.cells[i]
+			if not ReliefMesh.is_worked(m.cu2[i * 3]):
+				continue
+			kinds += int(m.cu2[i * 3] & 0xFF0000 != ReliefMesh.POSE)
+			var side := code >> 16
+			for k in 3:
+				var earth := ((m.cu2[i * 3 + k] >> 24) & 0xFF) / 255.0
+				if side == ReliefMesh.UP and k == 2:
+					top += 1
+					bare += int(earth > 0.01)
+				elif side != ReliefMesh.UP and side != ReliefMesh.DOWN and m.pos[i * 3 + k].y < h + 0.30:
+					low += 1
+					green += int(earth < 0.79)
+		t.check(low > 60 and green == 0 and kinds == 0, "%s : %d sommets du flanc, %d où l'herbe remonterait ; %d faces prises pour un trou"
+			% [Blocks.get_display_name(id), low, green, kinds])
+		if id == Blocks.GRASS:
+			t.check(top > 10 and bare == 0, "le dessus d'une motte d'herbe : %d milieux, %d en terre" % [top, bare])
+
+
 ## La plus forte ombre d'un creux de `depth` blocs dans la colonne `at` (négatif : de la terre
 ## posée).
 func _worst_shade(shape: WorldShape, at: Vector2i, depth: int) -> float:
@@ -135,7 +179,7 @@ func _worst_shade(shape: WorldShape, at: Vector2i, depth: int) -> float:
 	m.build(shape, edits, Vector2i(floori(at.x / 16.0), floori(at.y / 16.0)))
 	var worst := 0.0
 	for i in m.pos.size():
-		if (m.cu2[i] >> 16) & 0xFF == 255:
+		if ReliefMesh.is_worked(m.cu2[i]):
 			worst = maxf(worst, m.uv[i].y - 0.5)
 	return worst
 

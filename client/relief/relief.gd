@@ -74,6 +74,10 @@ const TEINTES := Vector2(0.55, 1.75) # écart de teinte d'une facette à l'autre
 ## creusé), et ce qu'elle perd par bloc en s'éloignant de la veine, à plat et en
 ## hauteur. À deux colonnes, plus rien : un carré n'en lit pas davantage.
 const SUIE := 100
+## Et le genre d'une face creusée, d'une face de sol posé : la pierre que l'on pose est
+## grise, comme en main ; celle que l'on creuse a la couleur de sa falaise.
+const CREUSE := 255 << 16
+const POSE := 220 << 16
 const SUIE_PERTE := Vector2(0.5, 0.2)
 ## Cases à sec que la nappe d'eau couvre encore, là où le sol montré est sous la mer (_rive).
 const GREVE := 24
@@ -184,6 +188,11 @@ static func prepare() -> void:
 			Biomes.BEACH: QUART << 24}.get(b, 0))
 
 
+## Vrai si le genre de ce CUSTOM2 est celui d'une face creusée ou posée.
+static func is_worked(v: int) -> bool:
+	return v & 0xFF0000 >= POSE
+
+
 ## Les quatre octets d'un canal, de 0 à 1, et l'inverse.
 static func _parts(v: int) -> Color:
 	return Color((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0, ((v >> 24) & 0xFF) / 255.0)
@@ -243,7 +252,7 @@ func _tableaux_au_loin() -> Array:
 	if not ed.is_empty():
 		var parts := cu2.duplicate()
 		for i in parts.size():
-			if (parts[i] >> 16) & 0xFF == 0xFF:
+			if is_worked(parts[i]):
 				parts[i] &= ~0xFF0000
 		a[Mesh.ARRAY_CUSTOM2] = parts.to_byte_array()
 	return a
@@ -265,7 +274,7 @@ func tableaux_grappes() -> Array:
 	rien.resize(n)
 	a[Mesh.ARRAY_CUSTOM0] = rien.to_byte_array()
 	a[Mesh.ARRAY_CUSTOM1] = rien.to_byte_array()
-	rien.fill(255 << 16)
+	rien.fill(CREUSE)
 	a[Mesh.ARRAY_CUSTOM2] = rien.to_byte_array()
 	return a
 
@@ -445,7 +454,7 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 			uv.append(Vector2((1.0 - n_[coins[v]].y) * _fp[m], 0.5 + _ombre(points[v].y, coins[v], false)))
 			cu0.append(_octets(_f0[m]))
 			cu1.append(c1_[base])
-			cu2.append(_octets(_f2[m]) | (255 << 16) | (roundi(_fr[m] * 255.0) << 24))
+			cu2.append(_octets(_f2[m]) | (POSE if m & 1 else CREUSE) | (roundi(_fr[m] * 255.0) << 24))
 		return true
 	var na := n_[ip]
 	var nb := n_[iq]
@@ -480,12 +489,12 @@ func _tri(p: Vector3, q: Vector3, r: Vector3, ip: int, iq: int, ir: int, n: Vect
 
 ## Matière du bloc `bloc` creusé ou posé (`pose`), vu du côté `d` : [parts de CUSTOM0,
 ## parts de CUSTOM2, couleur, terre remuée, vrai si la pente d'origine y montre sa roche :
-## dans une falaise, la terre aussi a la couleur de la paroi]. Une motte d'herbe entamée
-## montre sa terre ; celle qu'on pose reste verte.
+## dans une falaise, la terre aussi a la couleur de la paroi]. L'herbe tient sur le dessus ;
+## une motte entamée ou posée montre sa terre de côté, comme dans la main.
 static func _matiere(bloc: int, d: int, pose: bool) -> Array:
 	match bloc:
 		Blocks.GRASS:
-			if pose or d == UP:
+			if d == UP:
 				return [_m0[bloc], _m2[bloc], _top_col[bloc], 0.0, false]
 			return [_m0[bloc], _m2[bloc], _side_col[Blocks.DIRT], TURF, true]
 		Blocks.DIRT:
@@ -545,7 +554,7 @@ func _dress_corner(r: int, line: int, held: bool, seen: bool) -> void:
 		d2_.append(_octets(_s2 * k) | c2_[line] & 0xFF0000 | roundi(_sn.r * k * 255.0) << 24)
 		dc_.append(_sc / _sn.a)
 		fn_[r] = fn_[r].normalized()
-		du_.append(Vector2((1.0 - n_[line].y) * (_sn.g + _sn.b) * k, 0.5 + _ombre(fp_[r].y, line, fw_[r] == SOFT_COVERED)
+		du_.append(Vector2((1.0 - n_[line].y) * (_sn.g + _sn.b) * k, 0.5 + _ombre(fp_[r].y, line, fw_[r] == SOFT_COVERED or fw_[r] == SOFT_VAULT)
 			+ _angle(r)))
 		dh_.append(1 if held else 0)
 	_s0 = Color(0, 0, 0, 0)
@@ -609,10 +618,18 @@ func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, 
 			m2 = _octets(_f2[m]) | roundi(_fr[m] * 255.0) << 24
 			c = _fc[m]
 		pente *= part * _fp[m]
-		genre = 255 << 16
+		genre = POSE if m & 1 else CREUSE
 	m2 |= genre
 	var m1 := _demi(_demi(c1_[lines[0]], c1_[lines[1]]), _demi(c1_[lines[2]], c1_[lines[3]]))
 	var um := Vector2(pente, creux * part)
+	# Le flanc de ce qu'on a posé est en terre jusqu'au pied : l'herbe pend de son dessus, elle
+	# n'y remonte pas d'en bas, à chaque joint et à chaque angle.
+	var haut := -INF
+	var bas := INF
+	if genre == POSE and code >> 16 != UP and code >> 16 != DOWN:
+		for k in fan:
+			haut = maxf(haut, fp_[k].y)
+			bas = minf(bas, fp_[k].y)
 	for k in used:
 		if k == MIDDLE:
 			nrm.append(nm)
@@ -627,7 +644,10 @@ func _dress_fan(used: PackedInt32Array, fan: PackedInt32Array, middle: Vector3, 
 			uv.append(du_[k])
 			cu0.append(d0_[k])
 			cu1.append(d1_[k])
-			cu2.append(d2_[k] | genre)
+			if haut - fp_[k].y > (haut - bas) * 0.25 and haut > bas:
+				cu2.append(d2_[k] & 0xFFFFFF | genre | 0xFF << 24)
+			else:
+				cu2.append(d2_[k] | genre)
 
 
 ## Contour de ce que le sol montre de la case `c` (repère du carré) : deux points
@@ -980,10 +1000,13 @@ static func _entre(poly: PackedVector3Array, bas: float, haut: float) -> PackedV
 ## escalier. Une cuvette de pré sans eau tout près reste à sec.
 func _rive(shape: WorldShape, lx: int, lz: int) -> bool:
 	var h := h_[(lz + MARGIN) * w + lx + MARGIN]
+	if edited_cols.has((lz + MARGIN) * w + lx + MARGIN):
+		# Du sol, d'origine ou posé dans l'eau : ses flancs s'arrondissent, la nappe d'à côté
+		# s'arrêterait avant eux.
+		return _nat[_id(lx, WS.SEA_LEVEL - 1, lz)] == 1 \
+			and (_touche_l_eau(lx, lz) or _top(lx, maxi(h, WS.SEA_LEVEL), lz).y < WS.SEA_LEVEL and _pres_de_l_eau(shape, lx, lz))
 	if h < WS.SEA_LEVEL:
 		return false
-	if edited_cols.has((lz + MARGIN) * w + lx + MARGIN):
-		return _top(lx, h, lz).y < WS.SEA_LEVEL and _pres_de_l_eau(shape, lx, lz)
 	for k in 4:
 		var cx := lx + (k & 1)
 		var cz := lz + (k >> 1)
@@ -1028,7 +1051,7 @@ func _eau(shape: WorldShape) -> void:
 		for lx in SIZE:
 			if _en_eau(lx, lz):
 				la[lz * SIZE + lx] = 1
-			elif _rive(shape, lx, lz) and not ed.has(Vector3i(x0 + lx, haut, z0 + lz)):
+			elif _rive(shape, lx, lz):
 				if _touche_un_trou(lx, lz):
 					_nappe_au_bord(lx, lz)
 				else:
@@ -1065,13 +1088,23 @@ static func _rangee(la: PackedByteArray, lx: int, lz: int, dx: int) -> bool:
 	return true
 
 
-## Vrai si la colonne (lx, lz) a de l'eau à découvert au ras de la mer.
+## Vrai si la colonne (lx, lz) a de l'eau à découvert au ras de la mer. Sous une motte
+## posée sur l'eau, il y en a aussi : ses angles arrondis laissent voir le dessous.
 func _en_eau(lx: int, lz: int) -> bool:
 	var haut := WS.SEA_LEVEL - 1
 	var i := (lz + MARGIN) * w + lx + MARGIN
 	if not edited_cols.has(i):
 		return h_[i] <= haut
-	return _id(lx, haut, lz) == Blocks.WATER and _opaque[_id(lx, haut + 1, lz)] == 0
+	var dessus := _id(lx, haut + 1, lz)
+	return _id(lx, haut, lz) == Blocks.WATER and (_opaque[dessus] == 0 or _nat[dessus] == 1)
+
+
+## Vrai si l'une des huit colonnes autour de (lx, lz) a de l'eau à découvert.
+func _touche_l_eau(lx: int, lz: int) -> bool:
+	for d in NEAR:
+		if d != Vector2i.ZERO and _en_eau(lx + d.x, lz + d.y):
+			return true
+	return false
 
 
 ## Vrai si un joueur a ouvert la colonne (lx, lz) au ras de la mer : un trou à sec, l'eau

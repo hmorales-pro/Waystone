@@ -671,7 +671,7 @@ func _formes() -> void:
 				var n: Vector3 = (p[2] - p[0]).cross(p[1] - p[0])
 				var a := n.length() * 0.5
 				n = n.normalized()
-				var neuf := (m.cu2[t * 3] >> 16) & 0xFF == 255
+				var neuf := ReliefMesh.is_worked(m.cu2[t * 3])
 				if neuf:
 					aire += a
 					droite += a if absf(n.y) < cos(deg_to_rad(RAIDE)) else 0.0

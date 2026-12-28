@@ -26933,7 +26933,7 @@ func _test_relief_hole_rim() -> void:
 		dug.build(shape, edits, k)
 		holes += 1
 		for t in dug.cells.size():
-			if dug.cells[t] >> 16 == ShownGround.UP or (dug.cu2[t * 3] >> 16) & 0xFF == 255:
+			if dug.cells[t] >> 16 == ShownGround.UP or ReliefMesh.is_worked(dug.cu2[t * 3]):
 				continue
 			rims += 1
 			for i in range(t * 3, t * 3 + 3):
@@ -26963,7 +26963,7 @@ func _test_relief_hole_rim() -> void:
 			var x := code & 15
 			var z := (code >> 4) & 15
 			var stir := dug.cu2[t * 3 + 2] >> 24 & 0xFF # au milieu de la face
-			if (dug.cu2[t * 3] >> 16) & 0xFF != 255:
+			if not ReliefMesh.is_worked(dug.cu2[t * 3]):
 				var far := x < 6 or x > 12 or z < 6 or z > 10
 				for i in range(t * 3, t * 3 + 3):
 					spread += int(far and dug.cu2[i] >> 24 & 0xFF != 0)

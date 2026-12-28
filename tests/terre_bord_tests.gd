@@ -26,6 +26,7 @@ func run() -> void:
 	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
 	t._test("terre : entre un ouvrage et le sol, pas un doigt d'écart", _test_no_gap)
 	t._test("terre : au bord d'un trou de la grève, l'eau s'arrête où s'arrête le sol", _test_shore_water)
+	t._test("terre : autour d'un tas posé dans l'eau, la mer est entière", _test_heap_water)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
 	t._test("terre : une souche dit à son pinceau où est son pied, seule ou rangée", _test_roots)
@@ -194,6 +195,50 @@ func _test_shore_water() -> void:
 	ReliefMesh._nappe = before
 	t.check(holes >= 10 and hanging == 0, "%d trous au bord de l'eau : %d points d'eau en l'air" % [holes, hanging])
 	t.check(wet > 100 and missing == 0, "le sable mouillé autour : %d points, %d sans eau" % [wet, missing])
+
+
+## Du sable posé au ras de la mer, à cheval sur la rive : autour de sa butte, dont les flancs
+## s'écartent des cases, le sol montré sous la mer a toujours de l'eau au-dessus.
+func _test_heap_water() -> void:
+	ReliefMesh.prepare()
+	var before := ReliefMesh._nappe
+	ReliefMesh._nappe = true
+	var heaps := 0
+	var wet := 0
+	var dry := 0
+	var where := []
+	for world_seed: int in [60606, 1234]:
+		var shape := WorldShape.new(world_seed)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		for i in 20000:
+			if heaps >= 40 * (1 + int(world_seed == 1234)):
+				break
+			var c := Vector2i(rng.randi_range(12, WS.WORLD_SIZE / ReliefMesh.SIZE - 12), rng.randi_range(12, WS.WORLD_SIZE / ReliefMesh.SIZE - 12)) * ReliefMesh.SIZE \
+				+ Vector2i(rng.randi_range(4, 10), rng.randi_range(4, 10))
+			var ground := range(4).map(func(k: int) -> int: return shape.surface_height(c.x + k % 2, c.y + k / 2))
+			if ground.max() != WS.SEA_LEVEL or ground.min() >= WS.SEA_LEVEL:
+				continue
+			heaps += 1
+			var works := range(4).map(func(k: int) -> Array: return [Vector3i(c.x + k % 2, WS.SEA_LEVEL, c.y + k / 2), Blocks.SAND])
+			var edits := ChunkEdits.new()
+			for m: Array in works:
+				edits.set_block(m[0], m[1], shape.block_at(m[0].x, m[0].y, m[0].z))
+			var relief := ReliefMesh.new()
+			relief.build(shape, edits, c / ReliefMesh.SIZE)
+			for k in 900:
+				var x := c.x - 1.0 + (k % 30 + 0.43) / 7.5 # jamais sur la diagonale d'une case
+				var z := c.y - 1.0 + (k / 30 + 0.61) / 7.5
+				var foot := relief.foothold(x, z, INF)
+				if foot == null or foot.y > WS.SEA_LEVEL - FILM:
+					continue
+				wet += 1
+				if not _under_water(relief, x - relief.x0, z - relief.z0):
+					dry += 1
+					if where.size() < 3:
+						where.append(Vector3(x, foot.y, z))
+	ReliefMesh._nappe = before
+	t.check(heaps == 80 and wet > 2000 and dry == 0, "%d tas : %d points du sol sous la mer, %d à sec %s" % [heaps, wet, dry, where])
 
 
 ## Dans le carré `key`, une case de sol au ras de la mer, à deux pas au moins du large, dont
