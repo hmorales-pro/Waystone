@@ -313,6 +313,13 @@ func _test_waits() -> void:
 	var chunk := ChunkEdits.chunk_of(foot + UP * 2)
 	world.edits.lock_chunk(chunk)
 	waits.call(Wait.LOCKED, "un chunk qu'on ne sait pas lire", func() -> void: world.edits._locked.erase(chunk))
+	# Celui du dessous, quand le pied est tout en bas du sien : la terre qui le porte y est.
+	var low := Vector4i(tree.x, tree.y, 5 * WS.CHUNK_SIZE, 5 * WS.CHUNK_SIZE + 4)
+	var under := ChunkEdits.chunk_of(trees_foot(low) + Vector3i.DOWN)
+	t.check(not server.tree_is_unread(low, 1), "tout se lit")
+	world.edits.lock_chunk(under)
+	t.check(server.tree_is_unread(low, 1) and not server.tree_is_unread(low), "le chunk sous son pied compte pour revenir, pas pour tomber")
+	world.edits._locked.erase(under)
 	# La souche prise, un jour, deux jours après, ou une fois mûre : plus rien, jamais.
 	for day in [2, 3, 4]:
 		_fell(server, tree, tom, day)
