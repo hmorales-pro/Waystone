@@ -32,6 +32,11 @@ extends RefCounted
 ## milieux de ses bords (_edge_middle) ; le sol d'à côté garde ses coins, et ses deux
 ## triangles par bloc. Tout cela ne dépend que des cases à deux colonnes au plus : deux
 ## fenêtres voisines donnent les mêmes points.
+##
+## Ce qui porte quelque chose ne s'affaisse pas : sous un feu, un totem ou un tronc, les
+## quatre coins de la case gardent leur place quand on creuse à côté (_carry), sinon il
+## serait en l'air. Un arbre d'origine tient ainsi son sol tant que son rondin du pied est
+## là, souche comprise (world/felling.gd).
 
 ## Colonnes lues de chaque côté de la fenêtre.
 const MARGIN := 2
@@ -55,9 +60,14 @@ const SOFT_DISH := Vector2(0.8, 0.8) # fond d'un seul bloc
 const SOFT_TOP := Vector2(0.65, 0.65) # sommet et étages d'une butte
 const SOFT_BOTTOM := Vector2(0.65, 0.65) # angle du fond, à deux blocs ou plus sous le sol
 const SOFT_SHAFT := Vector2(0.2, 0.2) # paroi sous terre
-const SOFT_COVERED := Vector2(0.38, 0.38) # sous un plafond : galerie, cave
+const SOFT_COVERED := Vector2(0.30, 0.30) # sous un plafond de terre : galerie, cave
+const SHORE := Vector2(0.1, 0.8) # blocs au-dessus de la mer : de la rive nette au sol doux
 const BULGE := 0.35 # ce qu'un milieu de face suit ses bords
-const STRAIGHT := 0.035 # blocs : un bord moins courbé que cela reste d'un seul trait
+## Un bord moins courbé que cela (blocs) reste d'un seul trait ; y : dans un puits ou une
+## galerie (douceur en plan plus petite que TIGHT), où le corps passe de justesse.
+const STRAIGHT := Vector2(0.08, 0.035)
+const TIGHT := 0.5
+const FLAT := 0.045 # blocs : une face moins bombée que cela n'a que deux triangles (_fan)
 ## Hauteur libre (blocs) jusqu'où un toit ou un plancher posé rend sa grille au
 ## sol naturel d'en face : au-delà, le décalage ne gêne plus personne.
 const ROOM := 4
@@ -110,15 +120,18 @@ static var _opaque := PackedByteArray()
 static var _hides := PackedByteArray()
 static var _solid := PackedByteArray()
 ## Les faces autour d'un coin, par masque des huit cases qui le touchent (1 : pleine) :
-## des suites de FACE entiers. Une face y est dite par ses trois autres coins (écarts de
-## clé, _key), son sens, sa case pleine et sa case vide (écarts, _cell) et son côté.
-const FACE := 7
+## des suites de FACE entiers. Une face y est dite par son numéro (écart, _sheet), son
+## sens, sa case pleine et sa case vide (écarts, _cell) et son côté.
+const FACE := 5
 static var _around: Array[PackedInt32Array] = []
-## Pareil autour d'un bord d'axe donné, par masque de ses quatre cases (axe * 16 +
-## masque) : son bord d'en face (écart de clé), son sens.
+## Pareil autour du bord d'axe donné qui part d'un coin, par axe puis par masque de ce
+## coin : le numéro de la face, son sens.
 static var _beside: Array[PackedInt32Array] = []
-## Bords de chaque face, dans l'ordre de RING : axe, puis coin du côté bas.
-static var _sides := []
+## Coins de chaque face, dans l'ordre de RING : écarts de clé (_key).
+static var _ring: Array[PackedInt32Array] = []
+## Bords de chaque face, dans le même ordre, par trois : axe, écart de clé du coin du côté
+## bas, 1 si c'est celui d'où part le tour.
+static var _sides: Array[PackedInt32Array] = []
 
 ## Coin de la fenêtre (monde), son côté, et colonnes et coins par rangée.
 var x0 := 0
@@ -142,6 +155,10 @@ var indoors_ := PackedByteArray()
 var dug_lo_ := PackedInt32Array()
 var dug_hi_ := PackedInt32Array()
 var snap := {}
+## Coins qui portent quelque chose (_key) : ils ne s'adoucissent pas. Et, par verticale, de
+## quel étage à quel autre ils portent sur le sol d'origine : là, ils restent sur la peau.
+var firm := {}
+var kept := {}
 ## Cases modifiées (_cell) : 1 si c'est du sol naturel. Ailleurs, la hauteur le dit.
 var full := {}
 var touched_ := PackedByteArray() # les colonnes qui en ont, rangées comme h_
@@ -154,13 +171,24 @@ var ed := {}
 var edited_cols := {}
 var cache := {}
 ## Points de la terre remuée : rang par clé, puis leur place, leur place de base, leur
-## douceur (_softness ; nulle : intact) et, pour l'affichage (`dressed`), leur normale.
+## douceur (_softness ; nulle : intact), les hauteurs de coins que la peau y réunit (_same)
+## et, pour l'affichage (`dressed`), leur normale.
 var rank := {}
 var fp_ := PackedVector3Array()
 var fb_ := PackedVector3Array()
 var fw_ := PackedVector2Array()
+var fs_ := PackedVector2Array()
 var fn_ := PackedVector3Array()
 var dressed := false
+## Les faces autour de ces points, avant adoucissement : rang par numéro (_sheet), puis leur
+## normale longue de leur aire (vers les grands indices), leur aire, leur milieu fois elle.
+var sheets := {}
+var an_ := PackedVector3Array()
+var aa_ := PackedFloat32Array()
+var am_ := PackedVector3Array()
+## Et les huit cases de chaque coin (_eight), par clé ; les cases sous un plafond (_covered).
+var eights := {}
+var covers := {}
 ## Triangles, dans le repère de la fenêtre (y : monde), rangés par colonne :
 ## ceux de la colonne c vont de starts[c] à starts[c + 1].
 var pos := PackedVector3Array()
@@ -193,6 +221,7 @@ const COVER := 5
 ## huit qui le touchent.
 const CELL_AT := (MARGIN - 1) | ((MARGIN - 1) << 5)
 const CORNER_CELL := CELL_AT - 1 - (1 << 5) - (1 << 10)
+const UNDER := 0x33 # les quatre cases d'en bas, dans le masque des huit d'un coin (_eight)
 ## Écarts de clé d'un pas de coin (_key) et de case (_cell) selon chaque axe.
 const KEY_STEP: Array[int] = [1, 1 << 10, 1 << 5]
 const CELL_STEP: Array[int] = [1, 1 << 10, 1 << 5]
@@ -208,34 +237,35 @@ static func _prepare_neighbours() -> void:
 					continue
 				var u := (ax + 1) % 3
 				var v := (ax + 2) % 3
-				var su := 1 if (i >> u) & 1 else -1
-				var sv := 1 if (i >> v) & 1 else -1
+				var corner_low := ((i >> u) & 1) * KEY_STEP[u] - KEY_STEP[u] + ((i >> v) & 1) * KEY_STEP[v] - KEY_STEP[v]
 				var low_full := (m >> i) & 1 == 1
 				var low := ((i & 1) - 1) * CELL_STEP[0] + (((i >> 1) & 1) - 1) * CELL_STEP[1] + ((i >> 2) - 1) * CELL_STEP[2]
-				l.append_array([su * KEY_STEP[u], sv * KEY_STEP[v], su * KEY_STEP[u] + sv * KEY_STEP[v],
-					su * sv * (1 if low_full else -1), low if low_full else low + CELL_STEP[ax],
+				l.append_array([corner_low * 4 + ax, 1 if low_full else -1, low if low_full else low + CELL_STEP[ax],
 					low + CELL_STEP[ax] if low_full else low, ax * 2 + (0 if low_full else 1)])
 		_around.append(l)
 	for ax in 3:
-		var u := (ax + 1) % 3
-		var v := (ax + 2) % 3
-		for m in 16:
+		for m in 256:
 			var l := PackedInt32Array()
-			for side in 2:
-				# Entre deux cases voisines selon u, la face s'étend selon v ; et l'inverse.
-				var a := side << 1
-				if (m >> a) & 1 != (m >> (a | 1)) & 1:
-					l.append_array([(2 * side - 1) * KEY_STEP[v], (1 - 2 * side) * (1 if (m >> a) & 1 else -1)])
-				if (m >> side) & 1 != (m >> (side | 2)) & 1:
-					l.append_array([(2 * side - 1) * KEY_STEP[u], (2 * side - 1) * (1 if (m >> side) & 1 else -1)])
+			for across: int in [(ax + 1) % 3, (ax + 2) % 3]: # l'axe que la face regarde
+				var along := 3 - ax - across
+				for side in 2:
+					var a := 1 << ax | side << along
+					var low_full := (m >> a) & 1
+					if low_full != (m >> (a | 1 << across)) & 1:
+						l.append_array([(side - 1) * KEY_STEP[along] * 4 + across, 1 if low_full else -1])
 			_beside.append(l)
 	for d in 6:
-		var list := []
+		var corners := PackedInt32Array()
+		var sides := PackedInt32Array()
 		for k in 4:
 			var a: Vector3i = RING[d][k]
 			var b: Vector3i = RING[d][(k + 1) % 4]
-			list.append([(b - a).abs().max_axis_index(), Vector3i(mini(a.x, b.x), mini(a.y, b.y), mini(a.z, b.z))])
-		_sides.append(list)
+			var low := Vector3i(mini(a.x, b.x), mini(a.y, b.y), mini(a.z, b.z))
+			corners.append(a.x * KEY_STEP[0] + a.y * KEY_STEP[1] + a.z * KEY_STEP[2])
+			sides.append_array([(b - a).abs().max_axis_index(),
+				low.x * KEY_STEP[0] + low.y * KEY_STEP[1] + low.z * KEY_STEP[2], int(low == a)])
+		_ring.append(corners)
+		_sides.append(sides)
 
 
 ## Vrai pour un bloc de sol naturel : montré et touché par sa surface déplacée,
@@ -282,8 +312,34 @@ func read(shape: WorldShape, edits: ChunkEdits, ox: int, oz: int, p_size: int, f
 	if edits != null:
 		touched_.resize(n)
 		ed = edits.collect_columns(Vector2i(x0 - far, z0 - far), Vector2i(x0 + size - 1 + far, z0 + size - 1 + far))
+		var trees := {} # leurs cellules, à une case d'une modification
 		for p: Vector3i in ed:
 			_read_edit(p, ed[p])
+			for k in 4:
+				trees[Vector2i(WorldFeatures.cell_of(p.x + (k & 1) * 2 - 1, WS.TREE_CELL),
+					WorldFeatures.cell_of(p.z + (k >> 1) * 2 - 1, WS.TREE_CELL))] = true
+		for cell: Vector2i in trees:
+			var t := WorldFeatures.tree_cell(shape, cell.x, cell.y)
+			if t != WorldFeatures.NONE and not ed.has(Vector3i(t.x, t.z, t.y)):
+				_carry(t.x - x0, t.z, t.y - z0)
+
+
+## Ce qui est posé dans la case (lx, y, lz) garde le sol naturel qui le porte : ses quatre
+## coins ne s'adoucissent pas et, si c'est le sol d'origine, restent sur sa peau.
+func _carry(lx: int, y: int, lz: int) -> void:
+	if lx < -MARGIN or lz < -MARGIN or lx >= size + MARGIN or lz >= size + MARGIN or _nat[_id(lx, y - 1, lz)] == 0:
+		return
+	var first := y == h_[(lz + MARGIN) * w + lx + MARGIN]
+	for k in 4:
+		var cx := lx + 1 + (k & 1)
+		var cz := lz + 1 + (k >> 1)
+		if cx < 0 or cz < 0 or cx >= c_ or cz >= c_:
+			continue
+		firm[cx | (cz << 5) | (y << 10)] = true
+		if first:
+			var i := cz * c_ + cx
+			var r: Vector2i = kept.get(i, Vector2i(y, y))
+			kept[i] = Vector2i(mini(r.x, y), maxi(r.y, y))
 
 
 func _place_corners() -> void:
@@ -344,6 +400,8 @@ func _read_edit(p: Vector3i, id: int) -> void:
 				var base := cx | (cz << 5)
 				stirred[base | (p.y << 10)] = true
 				stirred[base | ((p.y + 1) << 10)] = true
+	if _bears(id):
+		_carry(lx, p.y, lz)
 	# Un ouvrage deux colonnes plus loin tient encore un coin qui sert de voisin.
 	if _opaque[id] == 1 and _nat[id] == 0 or id == Blocks.GLASS:
 		for k in 8:
@@ -355,6 +413,12 @@ func _read_edit(p: Vector3i, id: int) -> void:
 			var k := (lz + dz + MARGIN) * w + lx + dx + MARGIN
 			var r: Vector2i = edited_cols.get(k, Vector2i(100000, -1))
 			edited_cols[k] = Vector2i(mini(r.x, p.y - 1), maxi(r.y, p.y + 1))
+
+
+## Vrai pour ce qui se pose sur le sol montré sans rien lui cacher : tronc, feu, lanterne,
+## établi, totem. Un ouvrage, lui, remet son sol sur la grille.
+static func _bears(id: int) -> bool:
+	return _solid[id] == 1 and _nat[id] == 0 and _opaque[id] == 0 and id != Blocks.GLASS and id != Blocks.LEAVES
 
 
 ## Vrai si le bloc posé à la hauteur `y` ferme une pièce avec le sol naturel :
@@ -393,20 +457,25 @@ func build_faces() -> void:
 
 func _edited_column(lx: int, lz: int, i: int) -> void:
 	var h := h_[i]
+	var own := touched_[i] == 1
 	var span: Vector2i = edited_cols[i]
 	var lo := mini(mini(h_[i - 1], h_[i + 1]), mini(h_[i - w], h_[i + w]))
+	var beside := PackedInt32Array([i + 1, i - 1, i, i, i + w, i - w])
 	for y in range(maxi(0, mini(mini(lo, h - 1), span.x)), maxi(h, span.y + 1)):
 		var id := _id(lx, y, lz)
 		if _nat[id] == 0:
 			continue
-		var pose := ed.has(Vector3i(x0 + lx, y, z0 + lz))
+		var pose := own and ed.has(Vector3i(x0 + lx, y, z0 + lz))
 		for d in 6:
 			var n := DIRS[d]
+			var j := beside[d]
+			if touched_[j] == 0 and y + n.y < h_[j]:
+				continue # une colonne intacte est pleine jusqu'à son sol
 			var o := _id(lx + n.x, y + n.y, lz + n.z) if y + n.y >= 0 else Blocks.STONE
 			if _nat[o] == 1 or _hides[o] == 1:
 				continue
 			# Peau d'origine : le bloc est naturel et la case l'était déjà ouverte.
-			_face(lx, y, lz, d, id, not pose and y + n.y >= h_[i + n.x + n.z * w])
+			_face(lx, y, lz, d, id, not pose and y + n.y >= h_[j])
 
 
 ## Le dessus d'une colonne intacte.
@@ -423,49 +492,51 @@ func _skin_face(lx: int, y: int, lz: int, id: int) -> void:
 ## Face `d` du bloc : `nature` si elle fait partie de la peau d'origine, sinon
 ## creusée ou posée.
 func _face(lx: int, y: int, lz: int, d: int, id: int, nature: bool) -> void:
-	var ring: Array = RING[d]
-	var r := PackedInt32Array()
+	var at := _key(lx, y, lz)
+	var r := _ring[d].duplicate()
+	var lines := PackedInt32Array([0, 0, 0, 0]) # leurs verticales
 	var soft := false
-	for o: Vector3i in ring:
-		var k := _coin(lx + o.x, y + o.y, lz + o.z)
-		r.append(k)
-		soft = soft or fw_[k].x > 0.0
+	var deep := true # tout entière sous la peau
+	for k in 4:
+		var key := at + r[k]
+		lines[k] = ((key >> 5) & 31) * c_ + (key & 31)
+		deep = deep and key >> 10 < lo_[lines[k]]
+		var p: int = rank.get(key, -1)
+		if p < 0:
+			p = _point(key)
+		r[k] = p
+		soft = soft or fw_[p].x > 0.0
 	var code := lx | (lz << 4) | (y << 8) | (d << 16)
-	var base := (lz + 1) * c_ + lx + 1
-	var o0: Vector3i = ring[0]
-	var o1: Vector3i = ring[1]
-	var o2: Vector3i = ring[2]
-	var o3: Vector3i = ring[3]
-	var i0 := base + o0.x + o0.z * c_
-	var i1 := base + o1.x + o1.z * c_
-	var i2 := base + o2.x + o2.z * c_
-	var i3 := base + o3.x + o3.z * c_
 	if not soft:
-		_quad(fp_[r[0]], fp_[r[1]], fp_[r[2]], fp_[r[3]], i0, i1, i2, i3, id, nature, code)
+		_quad(fp_[r[0]], fp_[r[1]], fp_[r[2]], fp_[r[3]], lines[0], lines[1], lines[2], lines[3], id, nature, code)
 		return
 	if r[0] == r[1] and r[2] == r[3] or r[1] == r[2] and r[3] == r[0]:
 		return # la peau couvre toute sa hauteur : rien qu'une ligne, même si elle se courbe
-	var fan := _outline(lx, y, lz, d, r)
-	if (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN \
-			and fan.size() == 4:
+	var fan := _outline(at, d, r)
+	if fan.size() == 4 and (fp_[r[2]] - fp_[r[0]]).cross(fp_[r[3]] - fp_[r[1]]).length_squared() < THIN * THIN:
 		return
-	_fan(fan, _middle(r, fan), PackedInt32Array([i0, i1, i2, i3]), id, nature, code)
+	_fan(fan, _middle(r, fan), lines, id, nature, code, nature or deep)
 
 
-## Tour d'une face remuée : les rangs de ses coins `r`, et des milieux de ses bords qui
-## se courbent.
-func _outline(lx: int, y: int, lz: int, d: int, r: PackedInt32Array) -> PackedInt32Array:
+## Tour d'une face remuée, de clé `at` et de côté `d` : les rangs de ses coins `r`, et des
+## milieux de ses bords qui se courbent.
+func _outline(at: int, d: int, r: PackedInt32Array) -> PackedInt32Array:
 	var out := PackedInt32Array()
+	var sides := _sides[d]
 	for k in 4:
-		out.append(r[k])
 		var a := r[k]
 		var b := r[(k + 1) & 3]
-		if a != b and (fw_[a].x > 0.0 or fw_[b].x > 0.0):
-			var side: Array = _sides[d][k]
-			var o: Vector3i = side[1]
-			var m := _edge_middle(side[0], lx + o.x, y + o.y, lz + o.z, mini(a, b), maxi(a, b))
-			if m >= 0:
-				out.append(m)
+		out.append(a)
+		if a == b or fw_[a].x == 0.0 and fw_[b].x == 0.0:
+			continue
+		var both := -((a << 20) | b) - 1 if a < b else -((b << 20) | a) - 1
+		var m: int = rank.get(both, -2)
+		if m == -2:
+			var low := sides[k * 3 + 2] == 1
+			m = _edge_middle(sides[k * 3], at + sides[k * 3 + 1], a if low else b, b if low else a)
+			rank[both] = m
+		if m >= 0:
+			out.append(m)
 	return out
 
 
@@ -495,10 +566,29 @@ func _quad(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, i0: int, i1: int,
 		_tri(p1, p2, p3, i1, i2, i3, n, id, nature, code)
 
 
-## Les triangles d'une face remuée, de tour `fan`, autour de son milieu. Le seul endroit où
-## ils se décident : ReliefMesh n'habille que leurs sommets (_dress_fan).
-func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int) -> void:
+## Les triangles d'une face remuée, de tour `fan`, autour de son milieu ; deux seulement si
+## elle est presque plate et `plain` : une face creusée ou posée qui touche la peau y change
+## de matière, il lui faut son milieu pour montrer la sienne. Le seul endroit où ils se
+## décident : ReliefMesh n'habille que leurs sommets (_dress_fan).
+func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc: int, nature: bool, code: int,
+		plain: bool) -> void:
 	var used := PackedInt32Array()
+	if plain and fan.size() == 4 and _is_flat(fan, middle):
+		# La même diagonale que _quad.
+		var k := int(absf(fp_[fan[0]].y - fp_[fan[2]].y) > absf(fp_[fan[1]].y - fp_[fan[3]].y))
+		for ends: Vector2i in [Vector2i(k + 1, k + 2), Vector2i(k + 2, (k + 3) & 3)]:
+			var p := fp_[fan[k]]
+			var q := fp_[fan[ends.x]]
+			var r := fp_[fan[ends.y]]
+			if (r - p).cross(q - p).length_squared() >= THIN_FAN * THIN_FAN:
+				pos.append(p)
+				pos.append(q)
+				pos.append(r)
+				cells.append(code)
+				used.append_array([fan[k], fan[ends.x], fan[ends.y]])
+		if dressed and not used.is_empty():
+			_dress_fan(used, fan, middle, lines, bloc, nature, code)
+		return
 	var a := fan[-1]
 	for b in fan:
 		if (middle - fp_[a]).cross(fp_[b] - fp_[a]).length_squared() >= THIN_FAN * THIN_FAN:
@@ -513,6 +603,15 @@ func _fan(fan: PackedInt32Array, middle: Vector3, lines: PackedInt32Array, bloc:
 		a = b
 	if not used.is_empty():
 		_dress_fan(used, fan, middle, lines, bloc, nature, code)
+
+
+## Vrai si une face à quatre points n'est bombée nulle part de FLAT : ni entre ses deux
+## diagonales, ni vers `middle`.
+func _is_flat(fan: PackedInt32Array, middle: Vector3) -> bool:
+	var one := fp_[fan[0]] + fp_[fan[2]]
+	var two := fp_[fan[1]] + fp_[fan[3]]
+	return (one - two).length_squared() < 16.0 * FLAT * FLAT \
+		and (middle - (one + two) * 0.25).length_squared() < FLAT * FLAT
 
 
 ## Un triangle de la surface (ReliefMesh y ajoute ce dont le dessin a besoin).
@@ -539,15 +638,20 @@ static func _cell(lx: int, y: int, lz: int) -> int:
 
 ## Vrai si la case (_cell) est du sol naturel, modifications comprises.
 func _is_full(cell: int) -> bool:
-	var e: int = full.get(cell, -1)
-	if e >= 0:
-		return e == 1
-	return cell >> 10 < h_[((cell >> 5) & 31) * w + (cell & 31)]
+	var i := ((cell >> 5) & 31) * w + (cell & 31)
+	if touched_[i] == 1:
+		var e: int = full.get(cell, -1)
+		if e >= 0:
+			return e == 1
+	return cell >> 10 < h_[i]
 
 
-## Masque des huit cases autour d'un coin, de la plus petite, `low` (_cell) : x, puis
-## y, puis z.
-func _eight(low: int) -> int:
+## Masque des huit cases autour du coin de clé `key` : x, puis y, puis z.
+func _eight(key: int) -> int:
+	var known: int = eights.get(key, -1)
+	if known >= 0:
+		return known
+	var low := key + CORNER_CELL
 	var at := ((low >> 5) & 31) * w + (low & 31)
 	var y := low >> 10
 	var m := 0
@@ -568,12 +672,58 @@ func _eight(low: int) -> int:
 			m |= 1 << bit
 		if over:
 			m |= 4 << bit
+	eights[key] = m
 	return m
+
+
+## Vrai si la case (_cell), ou celle du dessus, est ouverte sous du sol naturel.
+func _covered(cell: int) -> bool:
+	var known: int = covers.get(cell, -1)
+	if known >= 0:
+		return known == 1
+	var open := false
+	var out := false
+	for up in COVER:
+		var plein := _is_full(cell + (up << 10))
+		out = open and plein
+		open = open or not plein
+		if out or up == 1 and not open:
+			break
+	covers[cell] = int(out)
+	return out
+
+
+## Rang de la face de numéro `id` : quatre fois la clé de son coin du côté des petits
+## indices, plus l'axe qu'elle regarde.
+func _sheet(id: int) -> int:
+	var ax := id & 3
+	var u := KEY_STEP[(ax + 1) % 3]
+	var v := KEY_STEP[(ax + 2) % 3]
+	var key := id >> 2
+	var a := _base_at(key)
+	var b := _base_at(key + u)
+	var c := _base_at(key + u + v)
+	var d := _base_at(key + v)
+	var n := (c - a).cross(d - b) * 0.5
+	var area := n.length()
+	var r := aa_.size()
+	an_.append(n)
+	aa_.append(area)
+	am_.append((a + b + c + d) * (area * 0.25))
+	sheets[id] = r
+	return r
 
 
 ## Coin (cx, cy, cz) montré, dans le repère de la fenêtre (y : monde).
 func corner(cx: int, cy: int, cz: int) -> Vector3:
 	return _base(cx, cy, cz) if edited_cols.is_empty() else fp_[_coin(cx, cy, cz)]
+
+
+## Rang du coin montré (cx, cy, cz).
+func _coin(cx: int, cy: int, cz: int) -> int:
+	var key := _key(cx, cy, cz)
+	var r: int = rank.get(key, -1)
+	return r if r >= 0 else _point(key)
 
 
 ## Milieu du dessus du bloc (lx, y - 1, lz), puis plus bas et plus haut points de ce
@@ -591,7 +741,7 @@ func _top(lx: int, y: int, lz: int) -> Vector3:
 		var k := _coin(lx + o.x, y - 1 + o.y, lz + o.z)
 		r.append(k)
 		soft = soft or fw_[k].x > 0.0
-	var tour := _outline(lx, y - 1, lz, UP, r) if soft else r
+	var tour := _outline(_key(lx, y - 1, lz), UP, r) if soft else r
 	var middle := _middle(r, tour).y
 	var out := Vector3(middle, middle, middle)
 	for k in tour:
@@ -631,32 +781,46 @@ func _same(i: int, cx: int, cy: int, cz: int) -> Vector2i:
 		for y in range(lo, hi + 1):
 			if snap.has(Vector3i(x0 + cx, y, z0 + cz)):
 				return Vector2i(cy, cy)
-	var a := dug_lo_[i]
-	var b := dug_hi_[i]
-	if a > b:
+	if dug_lo_[i] > dug_hi_[i]:
 		return Vector2i(lo, hi)
-	var under := a if s_[i] >= a - WS.RELIEF_HALF_STEP else a - 1
-	if cy <= under:
-		return Vector2i(lo, under)
-	var over := maxi(b if s_[i] <= b - WS.RELIEF_HALF_STEP else b + 1, under + 1)
-	return Vector2i(over, hi) if cy >= over else Vector2i(cy, cy)
+	var here := _skin_y(i, cy)
+	var out := Vector2i(cy, cy)
+	while out.x > lo and _skin_y(i, out.x - 1) == here:
+		out.x -= 1
+	while out.y < hi and _skin_y(i, out.y + 1) == here:
+		out.y += 1
+	return out
 
 
-## Hauteur de la peau au coin de hauteur `cy` (de lo à hi) de la verticale `i`.
+## Hauteur de la peau au coin de hauteur `cy` (de lo à hi) de la verticale `i`. Elle monte
+## avec `cy`, jamais l'inverse : une face ne se retourne pas.
 func _skin_y(i: int, cy: int) -> float:
+	var s := s_[i]
 	var a := dug_lo_[i]
 	var b := dug_hi_[i]
 	if a > b:
-		return s_[i]
+		return s
+	var y := cy - WS.RELIEF_HALF_STEP
 	if cy < a:
-		return minf(s_[i], a - WS.RELIEF_HALF_STEP)
-	return cy - WS.RELIEF_HALF_STEP if cy <= b else maxf(s_[i], b - WS.RELIEF_HALF_STEP)
+		y = minf(s, a - WS.RELIEF_HALF_STEP)
+	elif cy > b:
+		y = maxf(s, b - WS.RELIEF_HALF_STEP)
+	if not kept.is_empty() and kept.has(i):
+		var r: Vector2i = kept[i]
+		if cy <= r.y:
+			y = minf(y, s)
+		if cy >= r.x:
+			y = maxf(y, s)
+	return y
 
 
-func _is_stirred(cx: int, cz: int, same: Vector2i) -> bool:
+## Vrai si l'une des hauteurs `same` de la verticale (cx, cz) est dans `of` (stirred, firm).
+static func _is_among(of: Dictionary, cx: int, cz: int, same: Vector2i) -> bool:
+	if of.is_empty():
+		return false
 	var key := _key(cx, 0, cz)
 	for y in range(same.x, same.y + 1):
-		if stirred.has(key | (y << 10)):
+		if of.has(key | (y << 10)):
 			return true
 	return false
 
@@ -672,7 +836,11 @@ func _base(cx: int, cy: int, cz: int) -> Vector3:
 		var lo := lo_[i]
 		var hi := hi_[i]
 		if cy >= lo and cy <= hi:
-			k = RIM_JITTER if not stirred.is_empty() and _is_stirred(cx, cz, _same(i, cx, cy, cz)) else 1.0
+			k = 1.0
+			if not stirred.is_empty():
+				var same := _same(i, cx, cy, cz)
+				if _is_among(stirred, cx, cz, same) and not (kept.has(i) and _is_among(firm, cx, cz, same)):
+					k = RIM_JITTER
 			y = _skin_y(i, cy)
 		elif cy > hi:
 			var d := _skin_y(i, hi) - hi
@@ -693,76 +861,81 @@ func _base_at(key: int) -> Vector3:
 	return v
 
 
-## Douceur du coin `key`, de la verticale `i` : en plan, en hauteur (SOFT_…).
-func _softness(key: int, i: int) -> Vector2:
+## Douceur du coin `key`, de la verticale `i`, dont les huit cases font `mask` (_eight) : en
+## plan, en hauteur (SOFT_…). Au bord de l'eau, rien : elle suit la grille.
+func _softness(key: int, i: int, mask: int) -> Vector2:
+	if s_[i] < WS.SEA_LEVEL + SHORE.y:
+		return _dry_softness(key, i, mask) * smoothstep(WS.SEA_LEVEL + SHORE.x, WS.SEA_LEVEL + SHORE.y, s_[i])
+	return _dry_softness(key, i, mask)
+
+
+func _dry_softness(key: int, i: int, mask: int) -> Vector2:
 	if indoors_[i] == 1:
-		return SOFT_COVERED
+		return Vector2.ZERO # à l'abri de ce qu'on a posé : la grille
 	var low := key + CORNER_CELL # la case d'en bas, du côté des petits indices
 	if maxi(hi_[i] - 1, roof) > low >> 10:
 		for b in 4:
 			var c := low + (b & 1) + ((b >> 1) << 5)
-			var open := false
-			for up in COVER:
-				var plein := _is_full(c + (up << 10))
-				if open and plein:
-					return SOFT_COVERED
-				open = open or not plein
-				if up == 1 and not open:
-					break
+			if touched_[((c >> 5) & 31) * w + (c & 31)] == 0:
+				continue # rien n'y a été creusé ni posé : pas de plafond
+			if _covered(c):
+				return SOFT_COVERED
 	var y := key >> 10
 	if y > hi_[i]:
 		return SOFT_TOP
 	if y >= lo_[i]:
 		return SOFT_RIM
-	for b in 4: # le fond, ou un angle entre deux parois
-		var c := low + (b & 1) + ((b >> 1) << 5)
-		if _is_full(c) and not _is_full(c + (1 << 10)):
-			return SOFT_DISH if y == lo_[i] - 1 else SOFT_BOTTOM
+	if mask & UNDER & ~(mask >> 2): # le fond, ou un angle entre deux parois
+		return SOFT_DISH if y == lo_[i] - 1 else SOFT_BOTTOM
 	return SOFT_SHAFT
 
 
-## Rang du coin montré (cx, cy, cz) : à sa place de base, ou, si un bloc changé le
+## Rang du coin montré de clé `at` (_key) : à sa place de base, ou, si un bloc changé le
 ## touche, vers le milieu des faces qui l'entourent, à proportion de leur aire (celles
-## que la pente referme ne comptent pas).
-func _coin(cx: int, cy: int, cz: int) -> int:
+## que la pente referme ne comptent pas). Les coins que la peau réunit n'en font qu'un.
+func _point(at: int) -> int:
+	var cx := (at & 31) - 1
+	var cy := at >> 10
+	var cz := ((at >> 5) & 31) - 1
 	var i := (cz + 1) * c_ + cx + 1
 	var same := _same(i, cx, cy, cz)
-	var key := _key(cx, same.x, cz)
-	var r: int = rank.get(key, -1)
-	if r >= 0:
-		return r
-	r = fp_.size()
-	rank[key] = r
+	var key := at + ((same.x - cy) << 10)
+	var r := fp_.size()
+	for y in range(same.y - same.x + 1):
+		rank[key + (y << 10)] = r
 	var base := _base_at(key)
 	var held := not snap.is_empty() and snap.has(Vector3i(x0 + cx, cy, z0 + cz))
-	var soft := _softness(key, i) if not held and _is_stirred(cx, cz, same) else Vector2.ZERO
+	var moved := not held and _is_among(stirred, cx, cz, same)
+	var mask := _eight(key)
+	var soft := _softness(key, i, mask) if moved and not _is_among(firm, cx, cz, same) else Vector2.ZERO
 	var place := base
 	var normal := Vector3.ZERO
-	var seen := soft.x > 0.0 or dressed and held
+	var seen := soft.x > 0.0 or dressed and (held or moved)
 	if seen:
 		var sum := Vector3.ZERO
 		var total := 0.0
-		for y in range(same.x, same.y + 1):
-			var at := key + ((y - same.x) << 10)
-			var faces := _around[_eight(at + CORNER_CELL)]
+		for y in range(same.y - same.x + 1):
+			at = key + (y << 10)
+			var faces := _around[mask if y == 0 else _eight(at)]
 			for f in range(0, faces.size(), FACE):
-				var pu := _base_at(at + faces[f])
-				var pv := _base_at(at + faces[f + 1])
-				var pw := _base_at(at + faces[f + 2])
-				var n := (pw - base).cross(pv - pu) * (0.5 * faces[f + 3])
-				var area := n.length()
+				var id := at * 4 + faces[f]
+				var s: int = sheets.get(id, -1)
+				if s < 0:
+					s = _sheet(id)
+				var area := aa_[s]
 				if area <= 0.0:
 					continue
-				sum += (base + pu + pv + pw) * (area * 0.25)
+				sum += am_[s]
 				total += area
-				normal += n
+				normal += an_[s] * faces[f + 1]
 				if dressed:
-					_see(at + CELL_AT + faces[f + 4], at + CELL_AT + faces[f + 5], faces[f + 6], area)
+					_see(at + CELL_AT + faces[f + 2], at + CELL_AT + faces[f + 3], faces[f + 4], area)
 		if total > THIN:
 			place = _toward(base, sum / total, soft)
 	fp_.append(place)
 	fb_.append(base)
 	fw_.append(soft)
+	fs_.append(Vector2(same))
 	if dressed:
 		fn_.append(normal)
 		_dress_corner(r, i, held, seen)
@@ -774,57 +947,39 @@ static func _toward(from: Vector3, to: Vector3, soft: Vector2) -> Vector3:
 	return from + (to - from) * Vector3(soft.x, soft.y, soft.x)
 
 
-## Rang du milieu montré du bord d'axe `ax` parti du coin (cx, cy, cz), entre les
-## points de rangs `a` et `b` : vers le milieu des faces qui s'y rejoignent, comme ses
-## deux bouts ; -1 s'il ne courbe pas le bord.
-func _edge_middle(ax: int, cx: int, cy: int, cz: int, a: int, b: int) -> int:
-	var both := -((a << 20) | b) - 1
-	var r: int = rank.get(both, -2)
-	if r >= -1:
-		return r
-	var from := cy
-	var to := cy
+## Rang du milieu montré du bord d'axe `ax` parti du coin de clé `low`, entre les points de
+## rangs `a` (ce coin) et `b` : vers le milieu des faces qui s'y rejoignent, comme ses deux
+## bouts ; -1 s'il ne courbe pas le bord.
+func _edge_middle(ax: int, low: int, a: int, b: int) -> int:
+	var from := low >> 10
+	var to := from
 	if ax != 1: # les hauteurs que la peau montre au même endroit
-		var i := (cz + 1) * c_ + cx + 1
-		var one := _same(i, cx, cy, cz)
-		var two := _same(i + (1 if ax == 0 else c_), cx + (1 if ax == 0 else 0), cy, cz + (1 if ax == 2 else 0))
-		from = maxi(one.x, two.x)
-		to = mini(one.y, two.y)
-	var along := KEY_STEP[ax]
-	var u := CELL_STEP[(ax + 1) % 3]
-	var v := CELL_STEP[(ax + 2) % 3]
+		from = int(maxf(fs_[a].x, fs_[b].x))
+		to = int(minf(fs_[a].y, fs_[b].y))
 	var sum := Vector3.ZERO
 	var total := 0.0
 	var normal := Vector3.ZERO
-	var pa := _base_at(_key(cx, from, cz))
-	var pb := _base_at(_key(cx, from, cz) + along)
-	var middle := (pa + pb) * 0.5
+	var middle := (fb_[a] + fb_[b]) * 0.5
 	for y in range(from, to + 1):
-		var at := _key(cx, y, cz)
-		var low := at + CELL_AT
-		var m := 0
-		for q in 4:
-			if _is_full(low + ((q & 1) - 1) * u + ((q >> 1) - 1) * v):
-				m |= 1 << q
-		var faces := _beside[ax * 16 + m]
+		var at := (low & 1023) | (y << 10)
+		var faces := _beside[ax * 256 + _eight(at)]
 		for f in range(0, faces.size(), 2):
-			var qa := _base_at(at + faces[f])
-			var qb := _base_at(at + faces[f] + along)
-			var n := (pb - pa + qb - qa).cross(qa + qb - pa - pb) * (0.25 * faces[f + 1])
-			var area := n.length()
-			sum += (pa + pb + qa + qb) * (area * 0.25)
-			total += area
-			normal += n
+			var id := at * 4 + faces[f]
+			var s: int = sheets.get(id, -1)
+			if s < 0:
+				s = _sheet(id)
+			sum += am_[s]
+			total += aa_[s]
+			normal += an_[s] * faces[f + 1]
 	var soft := (fw_[a] + fw_[b]) * 0.5
 	var place := _toward(middle, sum / total, soft) if total > THIN else middle
-	if place.distance_squared_to((fp_[a] + fp_[b]) * 0.5) < STRAIGHT * STRAIGHT:
-		rank[both] = -1
+	if place.distance_to((fp_[a] + fp_[b]) * 0.5) < (STRAIGHT.y if soft.x < TIGHT else STRAIGHT.x):
 		return -1
-	r = fp_.size()
-	rank[both] = r
+	var r := fp_.size()
 	fp_.append(place)
 	fb_.append(middle)
 	fw_.append(soft)
+	fs_.append(Vector2.ZERO)
 	if dressed:
 		fn_.append(normal)
 		_dress_side(r, a, b)
