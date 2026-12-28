@@ -248,47 +248,54 @@ static func _conifere(a: ArbreMesh, variante: int, loin: bool) -> void:
 		var u := float(k) / (etages - 1)
 		var y := lerpf(1.75, 7.1, pow(u, 0.92))
 		var r := lerpf(2.15, 0.42, pow(u, 0.85)) * g.randf_range(0.92, 1.08)
-		var hc := lerpf(1.35, 0.95, u)
-		# Cœur sombre de l'étage : une cloche.
-		var pans := 6 if loin else 9
-		var h0 := clampf((y - bas) / (haut - bas), 0.0, 1.0)
-		var sombre := Color(c.r * 0.72, c.g * 0.78, c.b * 0.88, 1.0)
-		for i in pans:
-			var t0 := TAU * i / pans
-			var t1 := TAU * (i + 1) / pans
-			var d0 := Vector3(cos(t0), 0, sin(t0))
-			var d1 := Vector3(cos(t1), 0, sin(t1))
-			for v: Array in [[Vector3(0, y + hc, 0), (d0 + d1 + Vector3.UP).normalized()], [Vector3(0, y - 0.12, 0) + d1 * r * 0.72, (d1 + Vector3.UP * 0.6).normalized()],
-					[Vector3(0, y - 0.12, 0) + d0 * r * 0.72, (d0 + Vector3.UP * 0.6).normalized()]]:
-				var v0: Vector3 = v[0]
-				if detail == HORIZON: # la cloche seule fait l'étage : plus large, plus haute
-					v0 = Vector3(v0.x * 1.36, v0.y + (0.55 if v0.y > y else -0.10), v0.z * 1.36)
-				a._sommet(v0, v[1], sombre if detail != HORIZON else c, Vector2(0.4, h0 * 0.8))
-		if detail == HORIZON:
-			continue
-		# Rameaux : palmes tombantes, la pointe relevée.
-		var nb := 5 if detail == OMBRE else maxi(5, int(lerpf(9, 5, u))) if loin else maxi(6, int(lerpf(13, 6, u)))
-		var tour := g.randf() * TAU
-		for i in nb:
-			var t := tour + TAU * (i + g.randf_range(-0.25, 0.25)) / nb
-			var d := Vector3(cos(t), 0, sin(t))
-			var cote := Vector3(-d.z, 0, d.x)
-			var l := r * g.randf_range(0.88, 1.14)
-			var w := r * g.randf_range(0.30, 0.42) * (1.25 if loin else 1.0)
-			var ton := g.randf_range(0.90, 1.14)
-			var cc := Color(c.r * ton, c.g * ton, c.b * ton, 1.0)
-			var o := Vector3(0, y + hc * 0.42, 0)
-			var m := Vector3(0, y + hc * 0.10, 0) + d * l * 0.55
-			var bout := Vector3(0, y - 0.26, 0) + d * l
-			var ga := m + cote * w + Vector3(0, -0.16, 0)
-			var dr := m - cote * w + Vector3(0, -0.16, 0)
-			var nh := (d * 0.75 + Vector3.UP).normalized()
-			for v: Array in [[o, nh], [ga, (nh + cote * 0.7).normalized()], [m, nh], [o, nh], [m, nh], [dr, (nh - cote * 0.7).normalized()],
-					[m, nh], [ga, (nh + cote * 0.7).normalized()], [bout, (d + Vector3.UP * 0.5).normalized()],
-					[m, nh], [bout, (d + Vector3.UP * 0.5).normalized()], [dr, (nh - cote * 0.7).normalized()]]:
-				var pt: Vector3 = v[0]
-				var ext := Vector2(pt.x, pt.z).length() / r
-				a._sommet(pt, v[1], cc, Vector2(0.55 * ext, clampf(h0 * 0.62 + ext * 0.42, 0.0, 1.0)))
+		_etage(a, c, u, y, r, lerpf(1.35, 0.95, u), bas, haut, loin)
+
+
+## Un étage de conifère, à `y`, de rayon `r` et haut de `hc`, d'un arbre qui va de `bas` à `haut` ;
+## `tombe` : de combien pendent ses rameaux ; `cime` : ce que sa cloche gagne à l'horizon.
+static func _etage(a: ArbreMesh, c: Color, u: float, y: float, r: float, hc: float, bas: float, haut: float, loin: bool, tombe := 1.0, cime := 0.55) -> void:
+	var g := a.rng
+	var detail: int = a.get_meta("detail")
+	# Cœur sombre de l'étage : une cloche.
+	var pans := 6 if loin else 9
+	var h0 := clampf((y - bas) / (haut - bas), 0.0, 1.0)
+	var sombre := Color(c.r * 0.72, c.g * 0.78, c.b * 0.88, 1.0)
+	for i in pans:
+		var t0 := TAU * i / pans
+		var t1 := TAU * (i + 1) / pans
+		var d0 := Vector3(cos(t0), 0, sin(t0))
+		var d1 := Vector3(cos(t1), 0, sin(t1))
+		for v: Array in [[Vector3(0, y + hc, 0), (d0 + d1 + Vector3.UP).normalized()], [Vector3(0, y - 0.12, 0) + d1 * r * 0.72, (d1 + Vector3.UP * 0.6).normalized()],
+				[Vector3(0, y - 0.12, 0) + d0 * r * 0.72, (d0 + Vector3.UP * 0.6).normalized()]]:
+			var v0: Vector3 = v[0]
+			if detail == HORIZON: # la cloche seule fait l'étage : plus large, plus haute
+				v0 = Vector3(v0.x * 1.36, v0.y + (cime if v0.y > y else -0.10), v0.z * 1.36)
+			a._sommet(v0, v[1], sombre if detail != HORIZON else c, Vector2(0.4, h0 * 0.8))
+	if detail == HORIZON:
+		return
+	# Rameaux : palmes tombantes, la pointe relevée.
+	var nb := 5 if detail == OMBRE else maxi(5, int(lerpf(9, 5, u))) if loin else maxi(6, int(lerpf(13, 6, u)))
+	var tour := g.randf() * TAU
+	for i in nb:
+		var t := tour + TAU * (i + g.randf_range(-0.25, 0.25)) / nb
+		var d := Vector3(cos(t), 0, sin(t))
+		var cote := Vector3(-d.z, 0, d.x)
+		var l := r * g.randf_range(0.88, 1.14)
+		var w := r * g.randf_range(0.30, 0.42) * (1.25 if loin else 1.0)
+		var ton := g.randf_range(0.90, 1.14)
+		var cc := Color(c.r * ton, c.g * ton, c.b * ton, 1.0)
+		var o := Vector3(0, y + hc * 0.42, 0)
+		var m := Vector3(0, y + hc * 0.10, 0) + d * l * 0.55
+		var bout := Vector3(0, y - 0.26 * tombe, 0) + d * l
+		var ga := m + cote * w + Vector3(0, -0.16 * tombe, 0)
+		var dr := m - cote * w + Vector3(0, -0.16 * tombe, 0)
+		var nh := (d * 0.75 + Vector3.UP).normalized()
+		for v: Array in [[o, nh], [ga, (nh + cote * 0.7).normalized()], [m, nh], [o, nh], [m, nh], [dr, (nh - cote * 0.7).normalized()],
+				[m, nh], [ga, (nh + cote * 0.7).normalized()], [bout, (d + Vector3.UP * 0.5).normalized()],
+				[m, nh], [bout, (d + Vector3.UP * 0.5).normalized()], [dr, (nh - cote * 0.7).normalized()]]:
+			var pt: Vector3 = v[0]
+			var ext := Vector2(pt.x, pt.z).length() / r
+			a._sommet(pt, v[1], cc, Vector2(0.55 * ext, clampf(h0 * 0.62 + ext * 0.42, 0.0, 1.0)))
 
 
 static func _saule(a: ArbreMesh, variante: int, loin: bool) -> void:
