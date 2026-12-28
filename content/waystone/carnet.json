@@ -343,7 +343,7 @@
 		"waystone:relight_stone": {
 			"name": "Rallumer une pierre",
 			"text": "Ce qu'elle attendait est venu, et la pierre se souvient.",
-			"hint": "Une pierre endormie attend une matière rapportée d'une autre contrée.",
+			"hint": "Une pierre endormie attend quelque chose : va tout près, elle te le dira.",
 			"log": "Compris ce qu'attendent les pierres de chemin."
 		},
 		"waystone:pass_stone": {
@@ -480,7 +480,7 @@
 			"name": "Pierre de chemin {de_contree}",
 			"text": "Une pierre levée, froide, couverte de spirales. Elle attend {amount} × {offrande}, rapportés d'ailleurs — on en trouve {lieu_offrande}.",
 			"text_lit": "Rallumée par {lit_by}, le jour {lit_day}. Sa lueur se voit de loin, la nuit.",
-			"text_riddle": "Une pierre levée, froide, couverte de spirales. Elle ne demande rien à porter. Sa gravure dit : « {gravure} »",
+			"text_riddle": "Une pierre levée, froide, couverte de spirales. Elle ne demande rien à porter. Sa gravure dit : {gravure}",
 			"hint": "Dans chaque contrée dort une pierre de chemin.",
 			"hint_region": "Quelque part {dans_contree}, une pierre dort.",
 			"hint_vein": "Un filon affleure {dans_contree}. Sa source dort encore.",
