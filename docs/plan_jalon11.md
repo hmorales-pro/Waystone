@@ -1280,7 +1280,7 @@ ne le retient pas : elle s'écarte, comme d'un bloc posé. Ni une pierre de pass
 souche : l'arrivée contourne le tronc.
 
 Ce que cela rapporte : *n* − 1 rondins (3 à 5) et 4 feuillages au plus par arbre, une fois tous les
-trois jours du monde, soit une heure de jeu, ou un peu plus d'une demi-heure en dormant toutes les nuits.
+trois jours du monde, soit une heure de jeu, ou une demi-heure environ en dormant toutes les nuits.
 Une forêt porte déjà un arbre sur quatre cases de cinq (six blocs sur six), qui en donnent autant tout de
 suite : garder ses souches n'enrichit pas, c'est le pays qui se referme derrière soi. Le glanage garde
 son plafond d'une journée.
@@ -1292,8 +1292,9 @@ qu'elle soit, ni dans la zone d'une pierre, ni si elle porte quelque chose ou ab
 quelqu'un : une couronne gardée exprès au-dessus d'un banc y reste.
 
 Mesuré (`_test_cost` de `tests/regrow_tests.gd`, machine partagée), un passage par seconde : 0,02 à
-0,03 ms quand rien n'est mûr, avec 0, 100 ou 2 000 souches ; 1,6 ms une seule fois, le jour où les
-2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 3 ms pour en rendre un.
+0,03 ms quand rien n'est mûr, avec 0, 100 ou 2 000 souches ; 1,4 à 2,8 ms une seule fois, le jour où
+les 2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 2,6 à 3 ms pour en rendre un
+(4,7 au pire), sans compter le dessin chez l'hôte.
 
 Pas faits, pour des livraisons à part : la houle, le fond de la mer et ses poissons.
 
