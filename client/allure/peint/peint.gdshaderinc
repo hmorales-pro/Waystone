@@ -24,6 +24,10 @@ varying vec4 pe_feuille; // lumière qui traverse (rgb), bordure de lumière (a 
 // partout un peu : une ombre reste chaude), et part de vert : sous une lumière
 // très dorée, l'herbe et les feuilles restent vertes au lieu de brunir.
 // PE_VARIE : la matière les règle elle-même, point par point.
+// PE_DOS : elle dit où l'ombre portée se tait (un pan qui tourne le dos à l'astre).
+#ifdef PE_DOS
+varying float pe_dos;
+#endif
 #ifdef PE_VARIE
 varying float pe_tendre;
 varying float pe_vert;
@@ -134,6 +138,9 @@ void light() {
 		float mol = max(tendre - 0.20, 0.0) * 0.8;
 		float clair = smoothstep(-0.04 - mol, 0.26 + mol, t);
 		float plein = smoothstep(0.38, 0.80, t);
+#ifdef PE_DOS
+		tendre = max(tendre, pe_dos * (1.0 - smoothstep(0.10, 0.45, nl))); // en pleine lumière, l'ombre reste
+#endif
 		float a = mix(ATTENUATION, 1.0, tendre);
 		vec3 d = l * clair * a * (0.80 + 0.20 * plein);
 		// Limite chaude, entre lumière et ombre.
