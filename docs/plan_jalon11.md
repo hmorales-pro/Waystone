@@ -900,10 +900,13 @@ Règle `waystone:waystone_travel`, **fausse dans les deux préréglages**.
 - Destinations : les pierres rallumées **de son propre carnet**. La Pierre-Mère suit la même règle ;
   sans bloc, elle n'est ni départ ni arrivée. Un nouveau venu ne profite pas des kilomètres des
   autres.
-- **Arrivée dans la zone protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la
-  plus proche de son pied dans le volume gardé (`Waystones.stone_guard`, `mother_guard`), pas dans
-  un radeau : personne n'y bâtit, donc personne ne la bouche. On regarde la pierre, un peu de côté
-  (`Player.STONE_LOOK_ASIDE`) : de face, à un pas, elle remplissait l'écran.
+- **Arrivée à quelques pas de la pierre** (`Passages.stone_foot`), devant l'une de ses deux grandes
+  faces, où courent ses veines : contre elle, elle remplissait l'écran. On cherche de
+  `WS.PASSAGE_STAND_BACK` blocs jusqu'à elle, sur un sol libre d'où l'on rejoint la pierre à pied,
+  hors de toute base, d'un radeau et d'un rocher de filon. En dernier recours, **dans la zone
+  protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la plus proche de son pied
+  dans le volume gardé (`Waystones.stone_guard`, `mother_guard`) : personne n'y bâtit, donc personne
+  ne la bouche. On regarde la pierre, un peu de côté (`Player.STONE_LOOK_ASIDE`).
 - Partir ferme la carte de texte qu'on relisait ; une autre carte attend que le voile se lève.
 - Option éteinte : rien ne change, au mot près.
 
@@ -1295,7 +1298,8 @@ ne prennent la place de rien.
 
 Le jeu coupé pendant qu'il enregistre ne laisse ni moitié d'arbre ni souche oubliée : ce qui est tombé ou
 revenu depuis la dernière sauvegarde est marqué dans `world.json` (une troisième valeur dans son entrée de
-`felled`) jusqu'à ce que ses blocs soient écrits, et la réouverture finit le geste. Une version d'avant garde
+`felled`) jusqu'à ce que ses blocs soient écrits, et la réouverture finit le geste. Une pierre rallumée ou
+une base fondée, qui écrit les blocs entre deux sauvegardes, passe par le même chemin. Une version d'avant garde
 une entrée marquée telle quelle, sans la comprendre.
 
 Tous ses blocs d'origine reviennent d'un coup, et plus rien n'en est gardé dans la sauvegarde. Une bête

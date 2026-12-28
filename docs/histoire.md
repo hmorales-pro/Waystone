@@ -33,6 +33,10 @@ aucune** (chaque contrée a d'autres pierres à offrande) ; une pierre déjà tr
 garde son offrande ; une énigme devenue impossible (base, chantier) s'efface et
 l'offrande revient.
 
+Un indice de plus se gagne en revenant : après s'être éloigné, ou la nuit tombée, ou le
+jour levé (`WS.RIDDLE_AWAY`). Relire sans bouger redit la même chose. En forêt, prendre du
+bois près des daguets ne les fait pas partir ; bâtir ou creuser parmi eux, si.
+
 | Contrée | Énigme | État |
 |---|---|---|
 | Marais | La nuit, un chemin de mousse luisante de l'eau jusqu'au pied de la pierre | faite (`core/stone_riddles.gd`) |
