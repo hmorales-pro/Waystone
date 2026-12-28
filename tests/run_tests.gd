@@ -162,6 +162,7 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
 	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/stone_travel_tests.gd", "res://tests/passage_look_tests.gd",
 	"res://tests/swim_tests.gd", "res://tests/riddle_tests.gd",
+	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
@@ -18551,6 +18552,11 @@ func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT, beasts := 
 	return player
 
 
+## Ce que fait un clic sur ce bouton, son petit bruit à part.
+func _acts(b: Button) -> Array:
+	return b.pressed.get_connections().filter(func(c: Dictionary) -> bool: return not (c["callable"] as Callable).get_object() is UiSounds)
+
+
 func _stop_game() -> void:
 	if _game != null and is_instance_valid(_game):
 		_game.server.save_all()
@@ -18878,7 +18884,7 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.replace("\u00a0", " ") == text)
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
-		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
+		and _acts(buttons[0]).size() > 0, "problème : « Quitter » marche malgré la pause")
 	node.free()
 	# Quand on peut jouer quand même : le premier bouton rend la partie.
 	node = script.new()
@@ -22678,7 +22684,7 @@ func _test_menu_pages() -> void:
 	var list: Control = menu.get_node("%WorldList")
 	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
 		and list.get_child(1).world == "Test menu un" and list.get_child(1).note.text.ends_with("Balade"), "la liste des mondes, avec leurs règles")
-	check((list.get_child(1).open_button as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+	check(_acts(list.get_child(1).open_button).size() == 1, "un clic en ouvre un")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(home.visible and not others.visible, "Échap revient à la première page")
@@ -27974,7 +27980,7 @@ func _test_image_panel() -> void:
 	var button: Button = menu.get_node("%ImageButton")
 	var panel: ImagePanel = menu.get_node("ImagePanel")
 	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
-	check(corner == ["Version", "KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+	check(corner == ["Version", "KeysButton", "ImageButton", "SoundButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
 		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
 	var version: Label = menu.get_node("%Corner/Version")
 	check(version.text == "Version %s" % ProjectSettings.get_setting("application/config/version") and version.visible, "la version du jeu se lit au menu")

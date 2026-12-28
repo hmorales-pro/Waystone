@@ -38,7 +38,7 @@ const POSE := 25
 ## Dernières images d'une pose, dessinées en entier (reflet du ciel compris).
 const IMAGES_3D := 6
 const MENUS := ["menu", "menu_monde", "menu_choix", "menu_mondes", "menu_plusieurs", "passeur", "menu_touches",
-	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main", "image_mesure", "image_compte_rendu"]
+	"essai", "essai_dit", "essai_juste", "image", "image_essai", "image_main", "image_mesure", "image_compte_rendu", "son"]
 const MONDES := preload("res://tools/ecrans_mondes.gd")
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
@@ -158,6 +158,12 @@ func _image() -> void:
 			menu.free()
 	DirAccess.remove_absolute(ImageReport.path)
 	ImageReport.path = WS.IMAGE_REPORT_FILE
+	if _veut("son"):
+		var menu := await _menu(NEUF)
+		menu.sound_panel.open()
+		await _poser(POSE)
+		await _photo("son")
+		menu.free()
 
 
 ## Un compte rendu gardé, qui donne le plus long des conseils.

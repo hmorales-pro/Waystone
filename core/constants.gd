@@ -2049,13 +2049,14 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   relief a la même portée dans les trois réglages : au-delà il n'y a que la
 ##   mer, on verrait un trou) ;
 ## - tree_lod_distance : au-delà (blocs), un arbre entier prend sa version
-##   lointaine, à moins de triangles.
+##   lointaine, à moins de triangles ;
+## - sound_voices : sons placés dans le pays entendus à la fois.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-	"relief_jobs", "relief_per_frame", "tree_lod_distance"]
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2065,7 +2066,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
-		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0,
+		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2076,7 +2077,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
-		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0,
+		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2087,7 +2088,7 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
-		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
+		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
@@ -3033,3 +3034,41 @@ const PASSAGE_BOAT_SECONDS := 1.2
 ## vasque à moins de PASSAGE_JUMP_TO d'une autre.
 const PASSAGE_JUMP_FROM := 8.0
 const PASSAGE_JUMP_TO := 4.0
+
+# --- Son (jalon 12) : client seul, aucune règle de jeu n'en dépend ---------------------
+
+## Pas de celui qui marche, et de celui qui court (blocs entre deux pas à l'oreille), et
+## brasses : un pied sur deux, une brasse sur deux de ce qu'on lui voit faire. Tous, cela
+## ferait plus de quatre pas par seconde.
+const SOUND_STEP_WALK := AVATAR_STRIDE_WALK
+const SOUND_STEP_RUN := AVATAR_STRIDE_RUN
+const SOUND_STROKE := AVATAR_STRIDE_SWIM * 2.0
+## Pas entendus autour de soi (blocs) : autres joueurs.
+const SOUND_STEP_DISTANCE := 18.0
+## Vitesse de chute (blocs/s) à partir de laquelle se poser s'entend, et tomber à l'eau
+## éclabousse.
+const SOUND_LAND_SPEED := 4.0
+const SOUND_SPLASH_SPEED := 5.0
+## Le même son au même endroit ne se redit pas avant (ms) : un bouton gardé, un écho.
+const SOUND_SAME_MS := 45
+## Fondu des ambiances (secondes pour l'essentiel du chemin).
+const SOUND_BED_FADE := 2.5
+## Jusqu'où l'on cherche la mer autour de soi (blocs).
+const SOUND_SHORE_DISTANCE := 40.0
+## Feux de camp entendus à la fois, et leur portée.
+const SOUND_FIRES_MAX := 3
+const SOUND_FIRE_DISTANCE := 20
+## Pierres de chemin entendues à la fois ; une pierre rallumée s'entend jusque-là, une
+## endormie jusqu'où l'on peut la trouver (WAYSTONE_FOUND_DISTANCE).
+const SOUND_STONES_MAX := 3
+const SOUND_STONE_DISTANCE := 44.0
+## Ce que chaque pierre rallumée du monde ajoute à toutes (dB au plus, et combien il en
+## faut pour l'essentiel).
+const SOUND_STONE_GROWTH_DB := 4.0
+const SOUND_STONE_GROWTH_COUNT := 8.0
+## Bêtes : secondes entre deux appels d'une même bête (de, à), et entre deux appels de
+## tout le voisinage.
+const SOUND_VOICE_EVERY := Vector2(35.0, 90.0)
+const SOUND_VOICE_GAP := 9.0
+## Un arbre qui tombe touche le sol après (secondes, voir ArbreChute).
+const SOUND_TREE_LANDS := 1.8

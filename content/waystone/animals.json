@@ -15,6 +15,7 @@
 			"size": [0.7, 1.45, 1.5],
 			"gift": {"item": "waystone:shed_antler", "n": 1, "days": 3},
 			"likes": ["waystone:berries"],
+			"voice": "waystone:voice.moss_deer",
 			"body": "waystone:quadruped",
 			"look": {
 				"coat": "#8a5a3a", "belly": "#d9c2a0", "accent": "#5f8a4a",
@@ -36,6 +37,8 @@
 			"size": [0.55, 1.0, 0.9],
 			"gift": {"item": "waystone:egg", "n": 1, "days": 1},
 			"likes": ["waystone:seeds"],
+			"voice": "waystone:voice.bustard",
+			"rustle": "waystone:rustle.wings",
 			"body": "waystone:walker_bird",
 			"look": {
 				"coat": "#b08a5a", "belly": "#efe3c8", "accent": "#6b4a2e",
@@ -57,6 +60,7 @@
 			"size": [0.35, 0.3, 0.4],
 			"gift": null,
 			"likes": ["waystone:mushroom"],
+			"voice": "waystone:voice.glow_frog",
 			"body": "waystone:hopper",
 			"look": {
 				"coat": "#4f8a5c", "belly": "#cfe3b0", "accent": "#a8e86a",
@@ -79,6 +83,7 @@
 			"size": [0.6, 1.1, 1.1],
 			"gift": {"item": "waystone:fleece", "n": 1, "days": 2},
 			"likes": ["waystone:seeds"],
+			"voice": "waystone:voice.crest_goat",
 			"body": "waystone:quadruped",
 			"look": {
 				"coat": "#d8d2c4", "belly": "#efe9dc", "accent": "#6e6458",
@@ -100,6 +105,7 @@
 			"size": [0.5, 0.3, 0.4],
 			"gift": {"item": "waystone:crab_shell", "n": 1, "days": 2},
 			"likes": ["waystone:berries"],
+			"voice": "waystone:voice.sand_crab",
 			"body": "waystone:crawler",
 			"look": {
 				"coat": "#d9864a", "belly": "#f0c9a0", "accent": "#8a5a34",
@@ -121,6 +127,8 @@
 			"size": [0.4, 0.5, 0.6],
 			"gift": {"item": "waystone:feather", "n": 1, "days": 1},
 			"likes": ["waystone:seeds"],
+			"voice": "waystone:voice.tern",
+			"rustle": "waystone:rustle.wings",
 			"body": "waystone:walker_bird",
 			"look": {
 				"coat": "#eeeee8", "belly": "#fbfbf7", "accent": "#2f3034",
@@ -142,6 +150,8 @@
 			"size": [0.45, 0.55, 0.55],
 			"gift": {"item": "waystone:feather", "n": 1, "days": 2},
 			"likes": ["waystone:seeds"],
+			"voice": "waystone:voice.ptarmigan",
+			"rustle": "waystone:rustle.wings",
 			"body": "waystone:walker_bird",
 			"look": {
 				"coat": "#e9e4d8", "belly": "#fbfaf6", "accent": "#7a5a3a",
@@ -163,6 +173,7 @@
 			"size": [0.6, 0.6, 1.6],
 			"gift": null,
 			"likes": [],
+			"voice": "waystone:voice.porpoise",
 			"body": "waystone:swimmer",
 			"look": {
 				"coat": "#5a6e7e", "belly": "#c9d3da", "accent": "#3a4a56",

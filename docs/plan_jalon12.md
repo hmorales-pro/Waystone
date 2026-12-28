@@ -9,6 +9,26 @@ En une phrase : **un catalogue de sons en données, des sons calculés par du co
 au premier lancement, un seul nœud côté client qui les joue d'après ce que le jeu
 sait déjà, et rien de nouveau sur le réseau.**
 
+## État : le socle est fait, première écoute en cours
+
+Ce qui suit l'emporte sur le reste du plan, écrit avant le radeau habité, les pierres de
+passage, l'arbre qui tombe, la nage et la terre ronde.
+
+- **Fait** : 101 sons calculés (`content/waystone/sons.json`, `client/sound/`), banque
+  gardée dans `user://cache/sons.bin`, bus, écran « Son » (menu et pause), pas, nage,
+  plongée, se hisser, prendre et poser à terre comme à bord, l'arbre du premier coup à la
+  chute, vent, feuillage, mer, nuit, sous l'eau, sous terre, feux, radeaux, pierres
+  endormies, rallumées et leur allumage, voix des bêtes, carnet, sac, photo.
+- **Autrement que prévu** : aucun son n'est envoyé ni décidé par le serveur (protocole
+  inchangé) ; un pas sur deux de ceux des jambes (`WS.SOUND_STEP_WALK`), sinon plus de
+  quatre par seconde ; les bêtes n'appellent que dans leurs heures ; `tools/ecoute.gd` remplace
+  `tools/sound_sheet.gd` et enregistre le vrai jeu, sans carte son.
+- **Pas fait** : occlusion par les murs (§3.4), écho des grottes, sous-titres des sons
+  (§4.10), lucioles des pierres endormies (§4.11), musique (§4.12), essai réseau propre au
+  son (§6.5). Le coût n'est pas mesuré sur un vrai Mac.
+- **Reste à la personne** : deux écoutes. Les niveaux ont été réglés sur des mesures ;
+  seul son avis dit si c'est doux.
+
 Décisions déjà prises que ce plan respecte :
 
 - le serveur décide des règles, le client affiche ; un son est de l'affichage ;
