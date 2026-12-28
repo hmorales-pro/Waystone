@@ -103,6 +103,7 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 func _ready() -> void:
 	ScreenScale.install(get_window())
+	GameCursor.install(get_window())
 	ImageKeeper.install(get_window())
 	ImageReport.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -141,6 +142,7 @@ func _ready() -> void:
 	for pair: Array in [[%BaladeCard, balade_choice], [%VoyageCard, voyage_choice]]:
 		var card: Control = pair[0]
 		var choice: CheckBox = pair[1]
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		card.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT \
 					and not choice.disabled:
