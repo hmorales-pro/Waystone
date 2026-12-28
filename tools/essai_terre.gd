@@ -27,6 +27,7 @@ const LIEUX := {
 	"falaise": [Vector3i(619, 99, 722), Vector2i(0, 1)], # un gisement affleure
 	"plage": [Vector3i(762, 64, 1168), Vector2i(1, 0)], # l'eau commence trois blocs devant
 	"neige": [Vector3i(548, 125, 542), Vector2i(0, -1)], # il n'y en a que sur des sommets raides
+	"arbre": [Vector3i(765, 71, 1256), Vector2i(1, 0)], # le pied d'un arbre seul, sur du plat ; il tombe devant
 }
 
 ## nom -> [lieu, ce qui change, œil, visée, ce que l'on regarde, repère de visée].
@@ -56,12 +57,16 @@ const SCENES := {
 	"k_maison": ["pre", "_maison", Vector4(-2.6, 9, -4.6, 1.7), Vector3(0.0, 0.0, 1.0), "une maison sur un sol creusé"],
 	"k_maison_dedans": ["pre", "_maison", Vector4(-0.9, 0, 1.1, 1.5), Vector3(0.9, -1.5, 2.9), "la même, du dedans"],
 	"k_totem": ["pre", "_totem", Vector4(3.0, 9, -0.7, 2.0), Vector3(0.0, -1.0, 0.0), "un totem au bord d'un trou, une lanterne au fond"],
+	"k_arbre": ["arbre", "_au_pied", Vector4(3.6, 9, -1.4, 1.7), Vector3(0.0, -0.2, 0.7), "un arbre, un trou de deux de fond contre son pied"],
+	"k_arbre_abattu": ["arbre", "_abattu", Vector4(6.4, 9, -0.6, 2.2), Vector3(0.0, 0.0, 2.6), "le même, abattu : il se couche en travers du trou"],
+	"k_arbre_souche": ["arbre", "_souche", Vector4(3.0, 9, -1.2, 1.7), Vector3(0.0, -0.3, 0.7), "ce qu'il en reste : une souche au bord d'un trou"],
 	"l_partout": ["grand", "_partout", Vector4(3.0, 9, -20.0, 6.0), Vector3(0.0, -0.5, 0.0), "vingt trous, vus de 20 blocs"],
 	"m_vise_bord": ["pre", "_fosse_1", Vector4(0.6, 9, -4.0, 1.6), Vector3(0.9, -0.5, -1.75), "le bloc visé au bord d'une fosse", true],
 	"m_vise_paroi": ["pre", "_fosse_2", Vector4(0.6, 9, -2.9, 1.6), Vector3(0.0, -1.2, 1.6), "le bloc visé dans la paroi", true],
 }
 const ATTENTE_MS := 1000 # la carte des hauteurs et le décor se refont après un délai
 const TROP_LONG_MS := 90000
+const APRES_CHOC := 0.35 # secondes : l'arbre abattu est couché, ses feuilles y sont encore
 const TROUS := 20
 const RAYON_TROUS := 8
 ## Planche : largeur d'une vignette, colonnes quand il n'y a qu'un dossier.
@@ -84,6 +89,7 @@ var player: Player
 var _o := Vector3i.ZERO
 var _devant := Vector2i(0, 1)
 var _changes: Array[Vector3i] = [] # cases touchées par la scène en cours
+var _chute: ArbreChute # l'arbre qu'elle fait tomber : il attend la photo pour bouger
 
 
 func _initialize() -> void:
@@ -323,6 +329,36 @@ func _totem() -> void:
 	_pose(0, _haut(0, 0), 0, Blocks.LANTERN)
 
 
+## Contre le pied de l'arbre, du côté où il tombera : deux de large, deux de long, deux de fond.
+func _au_pied() -> void:
+	for b in range(1, 3):
+		for a in 2:
+			_ote(a, b, 2)
+
+
+## Abattu comme par des coups de main : ses rondins, du plus haut jusqu'au pied, puis ses
+## feuilles (Felling). Rend l'arbre juste avant le dernier coup, comme le serveur.
+func _souche() -> Felling:
+	_au_pied()
+	var t := Felling.tree_at(world.shape, _o)
+	for y in range(t.w - 1, t.z + 1, -1):
+		_pose(0, y - _o.y, 0, Blocks.AIR)
+	var avant := Felling.read(world.shape, world.edits, t)
+	_pose(0, 1, 0, Blocks.AIR)
+	for p in avant.leaves:
+		_changes.append(p)
+		world.apply_block_change(p, Blocks.AIR)
+	return avant
+
+
+func _abattu() -> void:
+	var avant := _souche()
+	if game == null or game.forest == null:
+		return # en cubes, il disparaît
+	_chute = game.forest.tomber(avant, posmod(roundi(Vector2(_devant).angle() * Felling.WAYS / TAU), Felling.WAYS))
+	_chute.set_process(false)
+
+
 ## Deux joueurs ont creusé partout : vingt trous d'un à quatre blocs, un à deux de fond.
 func _partout() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -364,6 +400,8 @@ func _photo(nom: String) -> void:
 	var vers := _point(visee)
 	_placer(oeil, vers)
 	await _attendre(vers, Time.get_ticks_msec())
+	while _chute != null and _chute.parti and (_chute._choc < 0.0 or _chute.temps - _chute._choc < APRES_CHOC):
+		_chute.avancer(1.0 / 60.0)
 	var vise: bool = s.size() > 5 and s[5]
 	if vise:
 		player.interaction.process_mode = Node.PROCESS_MODE_INHERIT
@@ -433,6 +471,9 @@ func _verifier(nom: String) -> void:
 
 ## Tout redevient comme avant : le bloc d'origine efface la modification.
 func _remettre() -> void:
+	if _chute != null:
+		_chute.queue_free()
+		_chute = null
 	for p in _changes:
 		world.apply_block_change(p, world.shape.block_at(p.x, p.y, p.z))
 	_changes.clear()
