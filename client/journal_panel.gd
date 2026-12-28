@@ -1432,7 +1432,7 @@ func get_detail_texts() -> PackedStringArray:
 
 func _collect_texts(node: Node, out: PackedStringArray) -> void:
 	for c in node.get_children():
-		if c.is_queued_for_deletion():
+		if c.is_queued_for_deletion() or c in _ribbons and not c.visible:
 			continue
 		if c is Label and c.visible:
 			out.append(c.text)

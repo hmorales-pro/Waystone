@@ -21663,8 +21663,8 @@ func _test_journal_stones_tab() -> void:
 	var tab := JournalPanel.Tab.STONES
 	check(JournalPanel.TAB_NAMES[tab] == "Pierres" and JournalPanel.TAB_CATEGORIES[tab] == Journal.PIERRES
 		and JournalPanel.TAB_NAMES[JournalPanel.Tab.BEASTS] == "Bêtes" and JournalPanel.TAB_CATEGORIES[JournalPanel.Tab.BEASTS] == Journal.BETES
-		and JournalPanel.TAB_NAMES == (["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Voyages"] as Array[String])
-		and JournalPanel.TAB_COLOR_KEYS.size() == 6 and JournalPanel.TAB_CATEGORIES.size() == 6, "six onglets, « Bêtes » avant « Voyages »")
+		and JournalPanel.TAB_NAMES == (["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Créatures", "Voyages"] as Array[String])
+		and JournalPanel.TAB_COLOR_KEYS.size() == 7 and JournalPanel.TAB_CATEGORIES.size() == 7, "sept onglets, « Bêtes », « Créatures » puis « Voyages »")
 	# Monde sans pierres : rien à remplir.
 	check(JournalPanel.page_entries(tab, Journal.new(), false).is_empty()
 		and JournalPanel.page_entries(tab, Journal.new(), false, Waystones.from_network(null)).is_empty(),
