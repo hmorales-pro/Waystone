@@ -18549,6 +18549,11 @@ func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT, beasts := 
 	return player
 
 
+## Ce que fait un clic sur ce bouton, son petit bruit à part.
+func _acts(b: Button) -> Array:
+	return b.pressed.get_connections().filter(func(c: Dictionary) -> bool: return not (c["callable"] as Callable).get_object() is UiSounds)
+
+
 func _stop_game() -> void:
 	if _game != null and is_instance_valid(_game):
 		_game.server.save_all()
@@ -18876,7 +18881,7 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.replace("\u00a0", " ") == text)
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
-		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
+		and _acts(buttons[0]).size() > 0, "problème : « Quitter » marche malgré la pause")
 	node.free()
 	# Quand on peut jouer quand même : le premier bouton rend la partie.
 	node = script.new()
@@ -22676,7 +22681,7 @@ func _test_menu_pages() -> void:
 	var list: Control = menu.get_node("%WorldList")
 	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
 		and list.get_child(1).world == "Test menu un" and list.get_child(1).note.text.ends_with("Balade"), "la liste des mondes, avec leurs règles")
-	check((list.get_child(1).open_button as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+	check(_acts(list.get_child(1).open_button).size() == 1, "un clic en ouvre un")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(home.visible and not others.visible, "Échap revient à la première page")
