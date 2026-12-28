@@ -81,8 +81,11 @@ const WORLDGEN_VERSION := 2
 ## 38 : passer d'une base à l'autre, request_passage, receive_base_visited et
 ## world_info["passages"] ;
 ## 39 : un arbre qu'on coupe, receive_tree_struck et receive_tree_fell ; le souffle dans
-## receive_body).
-const PROTOCOL_VERSION := 39
+## receive_body ;
+## 40 : aucun message nouveau, mais une règle que le joueur devine et que le serveur
+## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
+## versions qui la liraient autrement laisseraient des rondins fantômes).
+const PROTOCOL_VERSION := 40
 
 # --- Ids de blocs -------------------------------------------------------------
 

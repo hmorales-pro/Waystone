@@ -308,6 +308,19 @@ func _check_far(shape: WorldShape) -> void:
 	for i in 3:
 		edits.set_block(at + UP * (i + 1), Blocks.PLANKS, Blocks.AIR)
 	t.check(not Felling._hangs(shape, edits, at), "plus grand encore : ce n'est plus à une feuille que cela pend")
+	# Un trou n'est pas du sol : ce qui est au-dessus ne tient à rien.
+	var spot := Vector3i(tree.x + 3, shape.column(tree.x + 3, tree.y).x, tree.y)
+	edits = ChunkEdits.new()
+	for d: Vector3i in [Vector3i.ZERO, DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+		for up in 4: # ce qui monte à côté aussi, sur une pente
+			var p := spot + d + UP * up
+			if p.y < shape.column(p.x, p.z).x:
+				edits.set_block(p, Blocks.AIR, shape.block_at(p.x, p.y, p.z))
+	edits.set_block(spot, Blocks.PLANKS, Blocks.AIR)
+	t.check(Felling._hangs(shape, edits, spot), "le sol creusé dessous : il ne tient plus")
+	# Ce qui pend, vu une première fois, n'est jamais pris pour quelque chose qui tient.
+	var held := {}
+	t.check(Felling._hangs(shape, edits, spot, held) and held.is_empty() and Felling._hangs(shape, edits, spot, held), "demandé deux fois : la même réponse")
 
 
 func _test_way() -> void:
