@@ -228,10 +228,12 @@ func _compute_veins() -> void:
 	for key: String in keys:
 		stones.append((state.stones[key] as Waystones.Stone).pos)
 	var all := VeinSites.all_rocks(_world().shape, stones, WaystoneSites.spawn_column(server.spawn_point))
+	var veins := {}
 	for k in keys.size():
 		if not (all[k] as Array).is_empty():
-			state.veins[keys[k]] = all[k]
+			veins[keys[k]] = all[k]
 			(state.stones[keys[k]] as Waystones.Stone).veined = true
+	state.veins = veins
 
 
 ## Vrai si le rocher `r` (de state.veins) se montre (VeinRocks.shows : la même
@@ -267,6 +269,8 @@ func bases_changed() -> void:
 
 
 func _on_block_changed(cell: Vector3i, _id: int) -> void:
+	if not state.is_by_vein(cell): # presque toujours ; un arbre rendu change cinquante blocs
+		return
 	for key: String in state.veins:
 		var s: Waystones.Stone = state.stones[key]
 		if Waystones.hint_of(s) != Waystones.Hint.VEIN:

@@ -225,7 +225,12 @@ var mother: Mother = Mother.new()
 ## Rochers des filons : clé de la pierre -> [{"pos", "heading", "rank"}, …]
 ## (VeinRocks). Calculés par le serveur à l'ouverture et envoyés aux joueurs,
 ## qui ne les calculent jamais ; jamais sauvegardés.
-var veins := {}
+## Toujours remplacé en entier, jamais complété : is_by_vein s'y fie.
+var veins := {}:
+	set(value):
+		veins = value
+		_vein_columns = VeinRocks.columns_of(value)
+var _vein_columns := {} # VeinRocks.columns_of
 ## Numéro du prochain fragment (le k-ième rallumage du monde reçoit le k-ième).
 var next_fragment_index := 1
 ## Champs inconnus du fichier : réécrits tels quels.
@@ -429,10 +434,12 @@ static func from_network(v: Variant) -> Waystones:
 		w.mother = _mother_from_network(md)
 	var vd: Variant = (v as Dictionary).get("veins")
 	if vd is Dictionary:
+		var veins_read := {}
 		for key: Variant in vd:
 			var rocks := VeinRocks.unpack(vd[key])
 			if w.stones.has(key) and not rocks.is_empty():
-				w.veins[key] = rocks
+				veins_read[key] = rocks
+		w.veins = veins_read
 	return w
 
 
@@ -619,6 +626,12 @@ func guards() -> Array:
 	if mother != null and mother.placed:
 		out.append(mother_guard(mother.pos, mother.ground))
 	return out
+
+
+## Faux si le bloc `cell` ne peut montrer ni cacher aucun rocher (VeinRocks.depends_on) : à
+## demander avant de les parcourir, à chaque bloc qui change.
+func is_by_vein(cell: Vector3i) -> bool:
+	return _vein_columns.has(Vector2i(cell.x, cell.z))
 
 
 ## Colonnes des zones protégées (x, z), pour le refus d'un totem.

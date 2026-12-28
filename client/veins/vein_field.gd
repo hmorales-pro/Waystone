@@ -147,6 +147,8 @@ func _on_block_changed(pos: Vector3i, _id: int) -> void:
 	for column: Vector2i in nodes:
 		if maxi(absi(pos.x - column.x), absi(pos.z - column.y)) <= SETTLE_REACH:
 			_unsettled[column] = true
+	if not waystones.is_by_vein(pos):
+		return
 	for key: String in waystones.veins:
 		for r: Dictionary in waystones.veins[key]:
 			if VeinRocks.depends_on(r, pos):

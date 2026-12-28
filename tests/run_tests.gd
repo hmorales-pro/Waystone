@@ -2504,6 +2504,17 @@ func _test_vein_rocks() -> void:
 	var back := VeinRocks.unpack(packed)
 	check(packed.size() == 2 * VeinRocks.PACKED_SIZE and back.size() == 2 and back[1]["pos"] == Vector3i(130, 71, 190)
 		and back[0]["heading"] == 63 and back[1]["rank"] == 3, "liste envoyée puis relue")
+	# Un bloc qui change loin d'eux n'en fait relire aucun ; près d'eux, aucun n'est oublié.
+	var near := Waystones.new()
+	near.veins = {"waystone:stone.1_1": [list[0]], "waystone:stone.3_5": [list[1]]}
+	var missed := 0
+	for r: Dictionary in list:
+		for x in range(-4, 5):
+			for y in range(-3, 4):
+				for z in range(-4, 5):
+					var cell: Vector3i = r["pos"] + Vector3i(x, y, z)
+					missed += int(VeinRocks.depends_on(r, cell) and not near.is_by_vein(cell))
+	check(missed == 0 and not near.is_by_vein(Vector3i(110, 70, 200)) and not Waystones.new().is_by_vein(Vector3i.ZERO), "les colonnes de leurs rochers, et elles seules")
 	check(VeinRocks.unpack(null).is_empty() and VeinRocks.unpack([1, 2, 3, 4, 5]).is_empty()
 		and VeinRocks.unpack(PackedInt32Array([1, 2, 3])).is_empty(), "liste mal formée : aucun rocher")
 	var pos := Vector3i(100, 70, 200)

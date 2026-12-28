@@ -162,6 +162,8 @@ func _revoir(n: Node3D) -> void:
 
 func _on_block_changed(pos: Vector3i, _id: int) -> void:
 	for k: Vector2i in _faits:
+		if k != ARRIVEE and maxf(absf(pos.x - (k.x + 0.5) * CASE), absf(pos.z - (k.y + 0.5) * CASE)) > CASE:
+			continue # bien plus loin que ses trouvailles : à chaque bloc qui change, cela compte
 		for o: Node3D in (_faits[k] as Node).get_children():
 			if Vector2(o.position.x - pos.x - 0.5, o.position.z - pos.z - 0.5).length() < float(o.get_meta("rayon")) + 1.5:
 				_revoir(_faits[k])
