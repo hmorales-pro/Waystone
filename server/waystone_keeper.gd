@@ -144,7 +144,7 @@ func setup() -> void:
 		# son retour. Pas dans un monde d'une version plus récente de la pose.
 		if state.layout_version <= WS.WAYSTONE_LAYOUT_VERSION:
 			check_mother(true)
-		_assign_riddle()
+		_assign_riddles()
 	elif data != null or save.has_file(WorldSave.WAYSTONES_FILE):
 		status = Status.UNREADABLE
 		if data != null:
@@ -166,7 +166,7 @@ func setup() -> void:
 		state = Waystones.new()
 		status = Status.ACTIVE
 		_lay_out(server.rules().waystones_enabled())
-		_assign_riddle()
+		_assign_riddles()
 	var rects: Array[Rect2i] = []
 	if state != null:
 		rects = state.guard_rects()
@@ -742,33 +742,99 @@ func _reconcile_discoveries() -> bool:
 
 # --- Énigmes ------------------------------------------------------------------------
 
-## Donne le chemin de lueur à une pierre du marais, une fois par monde : parmi
-## celles qui dorment et ont une eau à portée, une pas encore trouvée, la plus
-## proche de l'arrivée. Aucune ne convient : pas d'énigme, toutes gardent leur
-## offrande (la Pierre-Mère n'en dépend donc jamais).
-func _assign_riddle() -> void:
+## Donne chaque énigme à une pierre, une fois par monde. Aucune pierre ne
+## convient : pas d'énigme, toutes gardent leur offrande (la Pierre-Mère n'en
+## dépend donc jamais).
+func _assign_riddles() -> void:
 	if not server.rules().waystones_enabled() or state.layout_version > WS.WAYSTONE_LAYOUT_VERSION:
 		return
+	_assign(StoneRiddles.MOSS_PATH, Biomes.MARSH, _moss_rank)
+	if server.rules().animals_enabled():
+		_assign(StoneRiddles.DEER_FOLLOWS, Biomes.FOREST, _deer_rank)
 	for key: String in state.stones:
-		if not (state.stones[key] as Waystones.Stone).riddle.is_empty():
+		var s: Waystones.Stone = state.stones[key]
+		if s.riddle == StoneRiddles.DEER_FOLLOWS:
+			s.riddle_off = not server.rules().animals_enabled()
+
+
+## La pierre endormie du biome `biome` que `rank` préfère (le plus petit ; INF :
+## ne convient pas), de préférence pas encore trouvée, reçoit `riddle`.
+func _assign(riddle: String, biome: int, rank: Callable) -> void:
+	for key: String in state.stones:
+		if (state.stones[key] as Waystones.Stone).riddle == riddle:
 			return
-	var marsh := WaystoneSites.biome_key(Biomes.MARSH)
+	var wanted := WaystoneSites.biome_key(biome)
 	var best: Waystones.Stone = null
 	var best_rank := INF
 	var keys := state.stones.keys()
 	keys.sort()
 	for key: String in keys:
 		var s: Waystones.Stone = state.stones[key]
-		if s.lit or s.biome != marsh or not _water_in_range(s.pos) \
-				or StoneRiddles.moss_path(_world().get_block, s.pos):
+		if s.lit or s.biome != wanted or not s.riddle.is_empty():
 			continue
-		var rank := Waystones.horizontal_distance(server.spawn_point, s.pos) + (WS.WORLD_SIZE if s.found else 0)
-		if rank < best_rank:
+		var r: float = rank.call(s)
+		if r < INF and s.found:
+			r += WS.WORLD_SIZE
+		if r < best_rank:
 			best = s
-			best_rank = rank
+			best_rank = r
 	if best != null:
-		best.riddle = StoneRiddles.MOSS_PATH
+		best.riddle = riddle
 		store_file()
+
+
+func _moss_rank(s: Waystones.Stone) -> float:
+	if not _water_in_range(s.pos) or StoneRiddles.moss_path(_world().get_block, s.pos):
+		return INF
+	return Waystones.horizontal_distance(server.spawn_point, s.pos)
+
+
+## Surtout la proximité d'un troupeau de daguets, un peu celle de l'arrivée.
+func _deer_rank(s: Waystones.Stone) -> float:
+	var herd := deer_herd(s.pos)
+	if herd.is_empty() or not _walkable(herd["anchor"], s.pos):
+		return INF
+	var anchor: Vector3i = herd["anchor"]
+	return Waystones.horizontal_distance(Vector3(anchor), s.pos) \
+		+ 0.25 * Waystones.horizontal_distance(server.spawn_point, s.pos)
+
+
+## Vrai si une bête peut aller tout droit de `from` jusqu'auprès de `to`, sur le
+## relief de la seed : les bêtes ne cherchent pas leur chemin, une marche trop
+## haute ou de l'eau les arrête.
+func _walkable(from: Vector3i, to: Vector3i) -> bool:
+	var shape := _world().shape
+	var a := Vector2(from.x + 0.5, from.z + 0.5)
+	var b := Vector2(to.x + 0.5, to.z + 0.5)
+	var steps := ceili(maxf(a.distance_to(b) - WS.RIDDLE_BEAST_NEAR, 0.0))
+	var at := Vector2i(a.floor())
+	var height := shape.surface_height(at.x, at.y)
+	for i in range(1, steps + 1):
+		var cell := Vector2i(a.move_toward(b, float(i)).floor())
+		var next := shape.surface_height(cell.x, cell.y)
+		if next < WS.SEA_LEVEL or next - height > WS.ANIMAL_MAX_STEP_UP or height - next > WS.ANIMAL_MAX_DROP:
+			return false
+		height = next
+	return true
+
+
+## Le troupeau de daguets (celui de la seed) le plus proche de `pos`, à
+## WS.RIDDLE_HERD_MAX blocs ou moins ; {} sans.
+func deer_herd(pos: Vector3i) -> Dictionary:
+	var best := {}
+	var best_d := WS.RIDDLE_HERD_MAX
+	var home := HerdSites.cell_of(pos.x, pos.z)
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			var herd := HerdSites.ordinary_herd(_world().shape, server.spawn_point, home + Vector2i(x, z), null,
+				func(anchor: Vector3i) -> bool: return not state.guard_contains(anchor))
+			if herd.is_empty() or herd["species"] != StoneRiddles.DEER:
+				continue
+			var d := Waystones.horizontal_distance(Vector3(herd["anchor"]), pos)
+			if d <= best_d:
+				best = herd
+				best_d = d
+	return best
 
 
 ## Vrai si l'eau la plus proche de `pos` (celle de la seed) est ni trop près, ni
@@ -785,28 +851,40 @@ func _water_in_range(pos: Vector3i) -> bool:
 	return near >= WS.RIDDLE_WATER_MIN and near <= r
 
 
-## Ce que la pierre à énigme répond à `p` : le jour, qu'elle attend la nuit ; la
-## nuit, sa gravure, puis des indices plus clairs à chaque retour.
-func _riddle_word(p: ServerPlayer) -> String:
-	var read: int = _riddle_reads.get(p.key, 0)
-	if read > 0 and not NightRest.is_night(server.world_time):
+## Ce que la pierre à énigme répond à `p` : sa gravure, puis des indices plus
+## clairs à chaque retour. Le chemin de lueur, de jour, dit d'attendre la nuit.
+func _riddle_word(p: ServerPlayer, riddle: String) -> String:
+	var id := p.key + " " + riddle
+	var read: int = _riddle_reads.get(id, 0)
+	if read > 0 and riddle == StoneRiddles.MOSS_PATH and not NightRest.is_night(server.world_time):
 		return StoneRiddles.NOT_NIGHT
-	_riddle_reads[p.key] = read + 1
-	return StoneRiddles.WORDS[mini(read, StoneRiddles.WORDS.size() - 1)]
+	_riddle_reads[id] = read + 1
+	var words: Array = StoneRiddles.WORDS[riddle]
+	return words[mini(read, words.size() - 1)]
 
 
-## La nuit, l'énigme résolue près de `p` rallume la pierre à son nom.
+## L'énigme résolue près de `p` rallume la pierre à son nom.
 func _check_riddles(p: ServerPlayer) -> void:
-	if not NightRest.is_night(server.world_time):
-		return
 	for key: String in state.stones:
 		var s: Waystones.Stone = state.stones[key]
 		if s.lit or not Waystones.has_riddle(s) \
-				or Waystones.horizontal_distance(p.position, s.pos) > WS.WAYSTONE_WITNESS_DISTANCE:
+				or Waystones.horizontal_distance(p.position, s.pos) > WS.WAYSTONE_WITNESS_DISTANCE \
+				or not _solved(s, p):
 			continue
-		if StoneRiddles.moss_path(_world().get_block, s.pos):
-			relight(key, p)
-			server.save.store_player(p.key, p.to_dict())
+		relight(key, p)
+		server.save.store_player(p.key, p.to_dict())
+
+
+func _solved(s: Waystones.Stone, p: ServerPlayer) -> bool:
+	match s.riddle:
+		StoneRiddles.MOSS_PATH:
+			return NightRest.is_night(server.world_time) and StoneRiddles.moss_path(_world().get_block, s.pos)
+		StoneRiddles.DEER_FOLLOWS:
+			var at := Vector3(s.pos) + Vector3(0.5, 0.0, 0.5)
+			for b in server.animal_keeper.beasts_near(at, WS.RIDDLE_BEAST_NEAR):
+				if b.herd.def["key"] == StoneRiddles.DEER and AnimalKeeper.follows(b, p.key):
+					return true
+	return false
 
 
 # --- Sauvegarde et réseau -----------------------------------------------------------
@@ -1073,7 +1151,7 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 	if not _top_dormant(s):
 		return OFFER_CONFLICT
 	if Waystones.has_riddle(s):
-		return _riddle_word(p)
+		return _riddle_word(p, s.riddle)
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return OFFER_UNKNOWN

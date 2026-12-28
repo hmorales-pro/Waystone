@@ -86,7 +86,8 @@ const WORLDGEN_VERSION := 2
 ## tranche (Felling : un toit qui touche ses feuilles ne retient plus un arbre) : deux
 ## versions qui la liraient autrement laisseraient des rondins fantômes).
 ## 41 : pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs).
-const PROTOCOL_VERSION := 41
+## 42 : l'énigme du compagnon (forêt).
+const PROTOCOL_VERSION := 42
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1231,6 +1232,12 @@ const RIDDLE_FOOT_BELOW := 2
 const RIDDLE_REACH := 24
 const RIDDLE_WATER_MIN := 4
 const RIDDLE_WATER_MAX := 16
+## Le compagnon (forêt) : la pierre choisie a un troupeau de daguets à
+## RIDDLE_HERD_MAX blocs ou moins de son ancre (un daguet nourri va jusqu'à
+## deux fois sa laisse : 28 ; au-delà d'une trentaine de blocs, le relief
+## l'arrête souvent) ; il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
+const RIDDLE_HERD_MAX := 32.0
+const RIDDLE_BEAST_NEAR := 8.0
 ## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
 ## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
 ## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de

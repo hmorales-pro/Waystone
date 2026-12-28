@@ -480,7 +480,7 @@
 			"name": "Pierre de chemin {de_contree}",
 			"text": "Une pierre levée, froide, couverte de spirales. Elle attend {amount} × {offrande}, rapportés d'ailleurs — on en trouve {lieu_offrande}.",
 			"text_lit": "Rallumée par {lit_by}, le jour {lit_day}. Sa lueur se voit de loin, la nuit.",
-			"text_riddle": "Une pierre levée, froide, couverte de spirales. Elle ne demande rien à porter. Sa gravure dit : « L'eau dort, la mousse veille. La nuit, mène-moi sa lueur. »",
+			"text_riddle": "Une pierre levée, froide, couverte de spirales. Elle ne demande rien à porter. Sa gravure dit : « {gravure} »",
 			"hint": "Dans chaque contrée dort une pierre de chemin.",
 			"hint_region": "Quelque part {dans_contree}, une pierre dort.",
 			"hint_vein": "Un filon affleure {dans_contree}. Sa source dort encore.",

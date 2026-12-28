@@ -62,6 +62,9 @@ class Stone:
 	var fragment := ""
 	## Énigme qui remplace l'offrande (core/stone_riddles.gd), "" sinon.
 	var riddle := ""
+	## Vrai si ce monde ne permet pas son énigme (pas de bêtes) : elle prend son
+	## offrande. Posé par le serveur à l'ouverture, jamais sauvegardé.
+	var riddle_off := false
 	## Rocher par où commence son filon (Vector3i), que le cercle entoure à la
 	## révélation ; null : cercle autour de la pierre (mondes d'avant les
 	## filons, filon sans rocher visible).
@@ -158,7 +161,7 @@ class Stone:
 			"offering": offering_id if offering_id >= 0 else Blocks.UNKNOWN, "amount": amount,
 			"zone": zone, "revealed": revealed, "found": found, "found_by": found_by,
 			"found_day": found_day, "lit": lit, "lit_by": lit_by, "lit_day": lit_day,
-			"fragment": fragment, "riddle": riddle, "hint": Waystones.hint_of(self), "radius": radius,
+			"fragment": fragment, "riddle": "" if riddle_off else riddle, "hint": Waystones.hint_of(self), "radius": radius,
 			"seen": _seen_to_network(),
 		}
 
@@ -874,7 +877,7 @@ const OFFERING_UNKNOWN_TEXT := "Cette pierre attend une offrande d'une autre ver
 
 ## Champs des gabarits des textes d'une pierre (content/waystone/carnet.json,
 ## « pierres ») : remplis à l'affichage par fill(), jamais des touches.
-const TEMPLATE_FIELDS: Array[String] = ["de_contree", "offrande", "amount", "lieu_offrande", "lit_by", "lit_day"]
+const TEMPLATE_FIELDS: Array[String] = ["de_contree", "offrande", "amount", "lieu_offrande", "lit_by", "lit_day", "gravure"]
 
 
 ## Blocs d'une pierre de chemin ou de la Pierre-Mère (socle, haut, cœur).
@@ -931,7 +934,7 @@ static func ready_piste(s: Stone) -> String:
 ## Vrai si la pierre se rallume par une énigme que ce jeu connaît, pas par une
 ## offrande.
 static func has_riddle(s: Stone) -> bool:
-	return StoneRiddles.is_known(s.riddle)
+	return not s.riddle_off and StoneRiddles.is_known(s.riddle)
 
 
 ## Id du bloc demandé par la pierre (-1 : offrande inconnue de ce jeu).
@@ -943,7 +946,7 @@ static func offering_id(s: Stone) -> int:
 ## Un gabarit rempli pour une pierre que ce jeu ne connaît pas (absente de
 ## la liste reçue : pack, autre version).
 const UNKNOWN_STONE_FIELDS := {"de_contree": "lointaine", "offrande": "une offrande", "amount": "",
-	"lieu_offrande": "ailleurs", "lit_by": "quelqu'un", "lit_day": "?"}
+	"lieu_offrande": "ailleurs", "lit_by": "quelqu'un", "lit_day": "?", "gravure": "…"}
 
 
 ## Un gabarit du carnet rempli pour la pierre `s` (TEMPLATE_FIELDS ; `s`
@@ -959,6 +962,7 @@ static func fill(text: String, s: Stone) -> String:
 		"lieu_offrande": where_found(id) if id >= 0 else "ailleurs",
 		"lit_by": s.lit_by,
 		"lit_day": s.lit_day,
+		"gravure": StoneRiddles.GRAVURES.get(s.riddle, ""),
 	})
 
 

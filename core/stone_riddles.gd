@@ -8,22 +8,39 @@ extends RefCounted
 ## (les huit cases autour, un bloc de dénivelé au plus) vont du pied de la
 ## pierre jusqu'à l'eau.
 
-## Clé gardée dans waystones.json (champ « riddle » d'une pierre). Une clé
+## Clés gardées dans waystones.json (champ « riddle » d'une pierre). Une clé
 ## inconnue de ce jeu y reste, et la pierre prend alors son offrande.
 const MOSS_PATH := "waystone:riddle.moss_path"
+## Le compagnon (forêt) : un daguet moussu nourri suit qui le mène à la pierre.
+const DEER_FOLLOWS := "waystone:riddle.deer_follows"
+const DEER := "waystone:moss_deer"
 
 const NOT_NIGHT := "La pierre dort profondément. Sa gravure parle de la nuit."
-## Ce que dit la gravure, puis deux indices de plus en plus clairs, à qui
-## revient la lire.
-const WORDS: Array[String] = [
-	"Sur la pierre : « L'eau dort, la mousse veille. La nuit, mène-moi sa lueur. »",
-	"Sous la première ligne : « De l'eau jusqu'à mon pied, sans un pas dans le noir. »",
-	"La nuit, pose des mousses luisantes qui se touchent, du bord de l'eau jusqu'au pied de la pierre.",
-]
+## Ce que dit la gravure de chaque énigme, puis deux indices de plus en plus
+## clairs, à qui revient la lire.
+const WORDS := {
+	MOSS_PATH: [
+		"Sur la pierre : « L'eau dort, la mousse veille. La nuit, mène-moi sa lueur. »",
+		"Sous la première ligne : « De l'eau jusqu'à mon pied, sans un pas dans le noir. »",
+		"La nuit, pose des mousses luisantes qui se touchent, du bord de l'eau jusqu'au pied de la pierre.",
+	],
+	DEER_FOLLOWS: [
+		"Sur la pierre : « Je n'écoute plus les pas seuls. Amène-moi la forêt. »",
+		"Sous la première ligne : « Qu'un front couvert de mousse marche derrière toi. »",
+		"Donne des baies à un daguet moussu, puis viens jusqu'à la pierre sans le perdre.",
+	],
+}
+## La gravure seule, pour le carnet.
+const GRAVURES := {
+	MOSS_PATH: "L'eau dort, la mousse veille. La nuit, mène-moi sa lueur.",
+	DEER_FOLLOWS: "Je n'écoute plus les pas seuls. Amène-moi la forêt.",
+}
+## Ce que la carte dit qu'elle attend.
+const WAITS := {MOSS_PATH: "une lueur, la nuit", DEER_FOLLOWS: "un compagnon"}
 
 
 static func is_known(riddle: String) -> bool:
-	return riddle == MOSS_PATH
+	return WORDS.has(riddle)
 
 
 ## Vrai si un chemin de mousse luisante relie le pied de la pierre (socle en

@@ -9670,12 +9670,12 @@ var _ws_world: World
 ## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
 ## pierres se fait dans start(). Sans bêtes, sauf `beasts` (réglage de
 ## session, jamais écrit dans le monde de test).
-func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false) -> GameServer:
+func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false, seed_value := TEST_SEED) -> GameServer:
 	_ws_world = World.new()
 	_ws_server = GameServer.new()
 	_ws_server.world = _ws_world
 	root.add_child(_ws_server)
-	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body, _beast_overrides(beasts)) != OK:
+	if _ws_server.start(TEST_WORLD, seed_value, preset, without_body, _beast_overrides(beasts)) != OK:
 		check(false, "démarrage du serveur de test")
 	return _ws_server
 
@@ -20401,7 +20401,7 @@ func _test_solo_waystone_offer() -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = ks.state.stones[key]
-		if c.lit or c.found or Waystones.offering_id(c) < 0:
+		if c.lit or c.found or Waystones.offering_id(c) < 0 or Waystones.has_riddle(c):
 			continue
 		if s == null or Waystones.horizontal_distance(sp.position, c.pos) < Waystones.horizontal_distance(sp.position, s.pos):
 			s = c
@@ -25406,7 +25406,12 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.piste_key() == "waystone:piste.waystones" and not hud.is_piste_finishing(), "la Pierre-Mère vue : pas encore")
-	all_done["entries"][Journal.PIERRES]["waystone:stone.4_4"] = {"day": 1}
+	# Une pierre à offrande : celles à énigme ne donnent pas de piste.
+	var offered: Array = _game.waystones.stones.keys().filter(func(k: String) -> bool:
+		var c: Waystones.Stone = _game.waystones.stones[k]
+		return k != WS.MOTHER_KEY and not c.lit and not Waystones.has_riddle(c))
+	offered.sort()
+	all_done["entries"][Journal.PIERRES][offered[0]] = {"day": 1}
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
@@ -25417,7 +25422,7 @@ func _test_solo_journal_panel() -> void:
 		await _frames(3)
 	await piste_struck.call()
 	# Tant qu'elle attend son offrande, c'est d'elle qu'on parle.
-	var asleep: Waystones.Stone = _game.waystones.stones["waystone:stone.4_4"]
+	var asleep: Waystones.Stone = _game.waystones.stones[offered[0]]
 	check(hud.piste_key().begins_with(asleep.key) and hud.piste_text().contains(Blocks.get_display_name(Waystones.offering_id(asleep))),
 		"la pierre trouvée passe avant (%s : %s)" % [hud.piste_key(), hud.piste_text()])
 	asleep.lit = true

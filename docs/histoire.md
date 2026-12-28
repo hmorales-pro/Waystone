@@ -1,7 +1,7 @@
 # L'histoire des Passeurs
 
 Proposition du 28 décembre 2026. Décidé : ton doux (celui des fragments), et une
-énigme **remplace** l'offrande de sa pierre. Fait : l'énigme du marais. Tout le
+énigme **remplace** l'offrande de sa pierre. Faites : les énigmes du marais et de la forêt. Tout le
 reste est à relire avant d'être construit.
 
 ## La question
@@ -34,7 +34,7 @@ aucune** (chaque contrée a d'autres pierres à offrande).
 | Contrée | Énigme | État |
 |---|---|---|
 | Marais | La nuit, un chemin de mousse luisante de l'eau jusqu'au pied de la pierre | faite (`core/stone_riddles.gd`) |
-| Forêt | Une bête nourrie vous suit jusqu'à la pierre | à faire |
+| Forêt | Un daguet moussu nourri (des baies) vous suit jusqu'à la pierre | faite ; seulement si des daguets vivent à 32 blocs ou moins |
 | Plaine | Orienter des pierres dressées selon le vent | à faire |
 | Montagne | À l'aube, poser un bloc là où tombe l'ombre | à faire |
 | Plage | Accoster en radeau avec un feu à bord | à faire |
