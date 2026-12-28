@@ -1,8 +1,8 @@
 # Plan du jalon 11 — transports avancés
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
-b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
-qui touche un arbre, 41 pour la terre remuée, 42 pour l'arbre qui repousse, en construction). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+b1.1 à b1.7, protocole 38), et deux livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
+qui touche un arbre, 41 pour la terre remuée, 42 pour l'arbre qui repousse). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -1209,7 +1209,7 @@ juste après le jalon 10 et **avant a2** (`ordonnancement.md` §4).
 
 `SAVE_FORMAT_VERSION` et `WORLDGEN_VERSION` ne changent pas.
 
-### 4.8 Retours de jeu : l'arbre tombe, on sort de l'eau (fait, protocoles 39 et 40)
+### 4.8 Retours de jeu : l'arbre tombe et repousse, on sort de l'eau (fait, protocoles 39, 40 et 42)
 
 Demandé après avoir joué : un arbre qu'on casse changeait d'un coup de dessin ; de l'eau, le saut ne
 suffisait pas pour remonter à bord, et l'on finissait sur E ; rien ne disait le souffle.
@@ -1261,6 +1261,12 @@ les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À
 Sa souche laissée, un arbre abattu revient : des tiges le lendemain, un jeune arbre le jour d'après,
 l'arbre entier le troisième. Prendre la souche, c'est dire non. Les arbres abattus par les versions déjà
 en ligne repoussent aussi : leur jour était noté.
+
+Ce qu'on en voit (`client/allure/repousses.gd`) n'est qu'un dessin : on le traverse, et c'est la souche que
+l'on vise. Le jeune arbre a sa propre forme, jamais celle de l'arbre en petit. À `WS.GROVE_GROW_NEAR`
+blocs ou moins, l'arbre rendu grandit en deux secondes ; plus loin, il est là. Le serveur est au matin dès que
+la nuit se met à filer : l'arbre rendu à ce moment-là attend à l'écran que le jour soit levé, sinon qui dort
+ne le verrait jamais grandir. En cubes : la souche, puis l'arbre.
 
 Le jour venu, il attend tant que l'une de ces lignes est vraie (la première dit pourquoi), puis il revient :
 
