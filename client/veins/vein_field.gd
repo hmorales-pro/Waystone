@@ -38,6 +38,10 @@ const SINK := 0.06
 const LEAN := 0.7
 ## Demi-longueur et demi-largeur où la pente se mesure (blocs).
 const PROBE := Vector2(1.3, 0.8)
+## Ce qu'il descend de plus au bord d'un trou (blocs, au plus : au-delà, sa veine ne se
+## lirait plus), et de combien de blocs un sol changé à côté de lui le fait bouger.
+const SINK_MOST := 0.45
+const SETTLE_REACH := 4
 ## Rochers créés par image au plus ; blocs marchés avant de revoir la liste ;
 ## marge avant d'effacer un rocher au loin.
 const BUILDS_PER_FRAME := 2
@@ -57,6 +61,8 @@ var nodes := {}
 ## Pierres en train d'éveiller leur filon : clé -> début (Time.get_ticks_msec).
 var _waking := {}
 var _todo: Array[Dictionary] = []
+## Rochers affichés dont le sol voisin vient de changer : colonne -> vrai.
+var _unsettled := {}
 var _seen_from := Vector3.INF
 var _night := -1.0
 
@@ -138,6 +144,9 @@ func refresh() -> void:
 func _on_block_changed(pos: Vector3i, _id: int) -> void:
 	if waystones == null:
 		return
+	for column: Vector2i in nodes:
+		if maxi(absi(pos.x - column.x), absi(pos.z - column.y)) <= SETTLE_REACH:
+			_unsettled[column] = true
 	for key: String in waystones.veins:
 		for r: Dictionary in waystones.veins[key]:
 			if VeinRocks.depends_on(r, pos):
@@ -151,6 +160,11 @@ func _process(_delta: float) -> void:
 	if player.global_position.distance_to(_seen_from) >= MOVE_STEP:
 		_seen_from = player.global_position
 		_review()
+	for column: Vector2i in _unsettled:
+		if nodes.has(column):
+			var r: Dictionary = (nodes[column] as Node3D).get_meta("rock")
+			(nodes[column] as Node3D).transform = placement(world, r["pos"], r["heading"])
+	_unsettled.clear()
 	for i in mini(BUILDS_PER_FRAME, _todo.size()):
 		_build(_todo.pop_front())
 	if not _waking.is_empty():
@@ -285,7 +299,9 @@ static func _hull(form: int) -> ConvexPolygonShape3D:
 
 
 ## Place d'un rocher sur le sol montré : au milieu de sa colonne, tourné vers la
-## source (cap `heading`), couché sur une partie de la pente.
+## source (cap `heading`), couché sur une partie de la pente, enfoncé jusqu'au plus
+## bas du sol que l'on a creusé sous lui. Rien que du dessin : qu'il se montre ou non ne
+## se juge que par VeinRocks.shows.
 static func placement(w: World, pos: Vector3i, heading: int) -> Transform3D:
 	var at := Vector2(pos.x + 0.5, pos.z + 0.5)
 	var forward := Vector2.from_angle(VeinSites.heading_angle(heading))
@@ -295,7 +311,35 @@ static func placement(w: World, pos: Vector3i, heading: int) -> Transform3D:
 	var x := Vector3(forward.x * PROBE.x * 2.0, ahead * LEAN, forward.y * PROBE.x * 2.0).normalized()
 	var z := Vector3(side.x * PROBE.y * 2.0, across * LEAN, side.y * PROBE.y * 2.0).normalized()
 	var y := z.cross(x).normalized()
-	return Transform3D(Basis(x, y, x.cross(y).normalized()), Vector3(at.x, _ground(w, at, pos.y) - SINK, at.y))
+	var out := Transform3D(Basis(x, y, x.cross(y).normalized()), Vector3(at.x, _ground(w, at, pos.y), at.y))
+	out.origin.y -= SINK + _settling(w, out)
+	return out
+
+
+## Ce que descend un rocher posé en `t` pour que le sol le touche aussi aux deux bouts et
+## des deux côtés, là où l'on a creusé. Sur un sol intact, et sur les cubes, rien : il y
+## garde sa place.
+static func _settling(w: World, t: Transform3D) -> float:
+	var deep := 0.0
+	if w.relief != null:
+		for d: Vector3 in [Vector3(PROBE.x, 0, 0), Vector3(-PROBE.x, 0, 0), Vector3(0, 0, PROBE.y), Vector3(0, 0, -PROBE.y)]:
+			var p := t * d
+			if not _dug(w, floori(p.x), floori(p.z)):
+				continue
+			var c := Vector3i(floori(p.x), w.shape.surface_height(floori(p.x), floori(p.z)), floori(p.z))
+			while c.y > t.origin.y - 3.0 and w.get_block(c + Vector3i.DOWN) == Blocks.AIR:
+				c.y -= 1
+			deep = maxf(deep, p.y - w.feet_y(p.x, p.z, c.y))
+	return minf(deep, SINK_MOST)
+
+
+## Vrai si l'on a creusé la colonne (x, z) ou l'une de ses voisines, dont la lèvre l'atteint.
+static func _dug(w: World, x: int, z: int) -> bool:
+	for k in 9:
+		var c := Vector2i(x + k % 3 - 1, z + k / 3 - 1)
+		if w.get_block(Vector3i(c.x, w.shape.surface_height(c.x, c.y) - 1, c.y)) == Blocks.AIR:
+			return true
+	return false
 
 
 ## Sol montré en `at`, près de la hauteur `y` ; celle d'à côté compte si une marche

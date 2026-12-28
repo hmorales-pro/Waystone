@@ -4,6 +4,7 @@ shader_type spatial;
 render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #define PE_VERT 0.5
 #include "res://client/allure/peint/peint.gdshaderinc"
+#include "res://client/allure/peint/motte.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform float portee = 46.0;
 uniform float grande = 0.0; // 1 : grandes fleurs, en bouquets (INSTANCE_CUSTOM.x : le bouquet ; 2 : plantée à la main)
@@ -15,6 +16,7 @@ void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	vec3 r = VERTEX - o;
 	vec4 k = textureLod(carte, (o.xz - peint_carte.xy) / peint_carte.z, 0.0);
+	pe_motte(k);
 	vec4 h = INSTANCE_CUSTOM;
 	float e = pe_eveil(o);
 	float n = textureLod(pinceau, o.xz * 0.017 + 0.23, 0.0).r;
@@ -28,7 +30,7 @@ void vertex() {
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	float s = la * (1.0 - smoothstep(portee * 0.74, portee, d)) * mix(0.75, 1.25, h.y) * mix(1.0, 0.82, grande);
 	float tige = mix(mix(0.13, 0.30, h.z), mix(0.52, 0.92, h.z), grande);
-	vec3 p = vec3(o.x, k.r + PE_MER - 0.02, o.z);
+	vec3 p = vec3(o.x, mix(k.r + PE_MER, o.y, plantee) - 0.02, o.z); // plantée : à sa place, au ras du sol montré
 	float y = r.y / max(length(MODEL_MATRIX[1].xyz), 0.001);
 	float tete = step(0.25, UV.x);
 	p.xz += r.xz * s;

@@ -9,12 +9,19 @@ const PAS_LARGE := 8 # blocs par point de la carte du monde entier
 const OYATS_LARGE := 7.0 # largeur du haut de plage que les oyats gagnent
 const OYATS_SEC := 1.9 # hauteur au-dessus de la mer où le sable reste sec
 const APLANI_MAX := 2 # blocs ôtés au sommet sans que l'herbe s'en aille
-## Terre remuée : l'herbe d'à côté s'éclaircit jusqu'à la lèvre d'un trou, ou au pied d'une
-## butte, et pas plus loin (densité négative : elle s'annule avant le milieu) ; elle suit
-## la pente que le sol montré y prend (hauteur d'un bloc, de milieu à milieu).
-const REMUE := -0.7
-const PENTE_REMUEE := 0.95
-const SUR_MOTTE := 0.75 # densité sur une motte d'herbe posée
+## Terre remuée : l'herbe d'à côté s'éclaircit et s'arrête où commence la lèvre d'un trou,
+## qui recule sous elle, ou le pied d'une butte (densité négative : elle s'annule à un
+## tiers de bloc de son milieu) ; jusque-là, elle suit ce que le sol montré descend ou
+## monte (blocs, ramenés au milieu de la case remuée).
+const REMUE := -2.0
+const PENTE_TROU := 0.35
+const PENTE_BUTTE := 0.45
+## Une motte d'herbe posée garde ses brins, un bloc plus haut que ceux d'autour, et rien
+## sur ses flancs : la carte n'a qu'un point par bloc, c'est herbe.gdshader qui coupe entre
+## les deux (pe_motte ; au-delà de 1, ce n'est plus une densité).
+const SUR_MOTTE := 5.0
+const HAUT_MOTTE := 0.95
+const MOTTES_LUES := 300 # dans une pente, celles dont on lit le vrai dessus (un tiers de ms chacune)
 const AU_MUR := 0.25 # densité de l'herbe dans la case d'un mur
 const MARAIS := 0.75 # densité des îlots d'herbe sur la boue
 const RIVAGE_MAX := 60.0 # au-delà, c'est le large
@@ -89,11 +96,16 @@ func _retoucher(p: Vector3i) -> bool:
 	if c.g <= 0.0 or absf(float(p.y) - WS.SEA_LEVEL - c.r) > 1.6:
 		return false # rien n'y pousse, ou le bloc est loin du dessus
 	var pente := 0.0
+	var dense := REMUE
 	if world.get_block(p) == Blocks.AIR:
-		pente = -PENTE_REMUEE
+		pente = -PENTE_TROU
 	elif ShownGround.is_relief(world.get_block(p)):
-		pente = PENTE_REMUEE
-	_image.set_pixel(x, z, Color(c.r + pente, REMUE, c.b, c.a))
+		pente = PENTE_BUTTE
+		if world.get_block(p) == Blocks.GRASS:
+			var y := world.shown_floor(p.x + 0.5, p.z + 0.5, p.y + 1.6)
+			pente = HAUT_MOTTE if is_nan(y) else y - WS.SEA_LEVEL - c.r
+			dense = SUR_MOTTE
+	_image.set_pixel(x, z, Color(c.r + pente, dense, c.b, c.a))
 	return true
 
 
@@ -223,6 +235,13 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 		var pose: int = ed.get(Vector3i(co.x, h, co.y), Blocks.AIR)
 		if ote == 0 and ShownGround.is_relief(pose):
 			buttes[co] = SUR_MOTTE if pose == Blocks.GRASS and not murs.has(co) else REMUE
+	# Dans une pente, la case creusée ne porte plus le pré d'en bas : elle n'y monte plus.
+	var tenu := v.duplicate()
+	for co: Vector2i in nues:
+		var k := (co.y - o.y + 1) * n + co.x - o.x + 1
+		if k >= n and k < n * n - n:
+			var bas := minf(minf(v[k - 1], v[k + 1]), minf(v[k - n], v[k + n]))
+			tenu[k] = minf(v[k], maxf(maxf(bas, v[k] - APLANI_MAX), WS.SEA_LEVEL + 1.0))
 	var pres := PackedFloat32Array() # distance à l'herbe
 	var rive := PackedFloat32Array() # distance à la terre
 	pres.resize(n * n)
@@ -238,6 +257,7 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 	nappes.fractal_octaves = 2
 	var data := PackedFloat32Array()
 	data.resize(COTE * COTE * 4)
+	var lues := 0 # mottes
 	var j := 0
 	for z in COTE:
 		for x in COTE:
@@ -246,8 +266,8 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 			var a := (z + 1) * n + x + 1
 			var hx := v[a]
 			if x < COTE - 1 and z < COTE - 1:
-				hx = (v[a] * 4.0 + (v[a - 1] + v[a + 1] + v[a - n] + v[a + n]) * 2.0
-					+ v[a - n - 1] + v[a - n + 1] + v[a + n - 1] + v[a + n + 1]) / 16.0
+				hx = (tenu[a] * 4.0 + (tenu[a - 1] + tenu[a + 1] + tenu[a - n] + tenu[a + n]) * 2.0
+					+ tenu[a - n - 1] + tenu[a - n + 1] + tenu[a + n - 1] + tenu[a + n + 1]) / 16.0
 			var c := cols[a]
 			var dense := 0.0
 			var p := Vector2i(o.x + x, o.y + z)
@@ -260,10 +280,15 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 				if not bati.is_empty():
 					if buttes.has(p):
 						dense = buttes[p]
-						bosse = PENTE_REMUEE
+						bosse = HAUT_MOTTE if dense > 0.0 else PENTE_BUTTE
+						if dense > 0.0 and lues < MOTTES_LUES and _penche(v, a, n):
+							# Dans une pente, son dessus n'est pas à un bloc du pré.
+							var y := ShownGround.floor_at(s, e, p.x + 0.5, p.y + 0.5, c.x + 1.6)
+							bosse = HAUT_MOTTE if is_nan(y) else y - hx + 0.5
+							lues += 1
 					elif nues.has(p):
 						dense = REMUE
-						bosse = -PENTE_REMUEE
+						bosse = -PENTE_TROU
 					elif bati.has(p):
 						# Au pied d'un mur, quelques brins montent jusqu'aux planches ; plus
 						# serrés, ils perceraient le plancher.
@@ -276,6 +301,8 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 			elif c.z == Blocks.MUD and not bati.has(p) and hx - WS.SEA_LEVEL > 0.6:
 				# Marais : des îlots de laîches, la boue nue entre eux.
 				dense = MARAIS * smoothstep(-0.10, 0.22, nappes.get_noise_2d(p.x * 0.8, p.y * 0.8))
+			elif nues.has(p):
+				dense = REMUE # le pré d'à côté s'arrête là aussi
 			var dune := -rive[a]
 			if c.z == Blocks.SAND and hx - WS.SEA_LEVEL > OYATS_SEC and not bati.has(p):
 				# Oyats : par bouquets, de plus en plus serrés vers la prairie.
@@ -299,6 +326,16 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 	out["image"] = img
 
 
+## Ce que l'herbe lit d'un point `c` de la carte : (densité, hauteur), comme pe_motte
+## (motte.gdshaderinc). Pour les essais.
+static func brin(c: Color) -> Vector2:
+	if c.g <= 1.0:
+		return Vector2(c.g, c.r)
+	var m := clampf((c.g - 1.0) / (SUR_MOTTE - 1.0), 0.0, 1.0)
+	var dessus := 1.0 if m >= 0.5 else 0.0
+	return Vector2(-1.0 if m > 0.20 and m < 0.68 else lerpf(1.0, 0.9, dessus), c.r + (dessus - m) * HAUT_MOTTE - dessus * (1.0 - m) * 0.3)
+
+
 ## Blocs ôtés à la colonne `co` depuis son dessus (hauteur `h`), sans en sauter
 ## un : une galerie qui passe dessous laisse le pré intact.
 static func creuse(ed: Dictionary, co: Vector2i, h: int) -> int:
@@ -306,6 +343,14 @@ static func creuse(ed: Dictionary, co: Vector2i, h: int) -> int:
 	while n <= APLANI_MAX and ed.get(Vector3i(co.x, h - 1 - n, co.y), -1) == Blocks.AIR:
 		n += 1
 	return n
+
+
+## Vrai si le sol d'origine penche autour du point `a` de la grille `v`, large de `n`.
+static func _penche(v: PackedFloat32Array, a: int, n: int) -> bool:
+	for k: int in [a - 1, a + 1, a - n, a + n]:
+		if k >= 0 and k < v.size() and absf(v[k] - v[a]) > 0.3:
+			return true
+	return false
 
 
 static func _au_bord(bati: Dictionary, p: Vector2i) -> bool:

@@ -5,6 +5,7 @@ shader_type spatial;
 render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #define PE_VERT 0.85
 #include "res://client/allure/peint/peint.gdshaderinc"
+#include "res://client/allure/peint/motte.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
@@ -26,6 +27,7 @@ void vertex() {
 	vec3 pied = o + mat3(MODEL_MATRIX) * vec3(UV2.x, 0.0, UV2.y);
 	vec3 r = VERTEX - pied;
 	vec4 k = textureLod(carte, (pied.xz - peint_carte.xy) / peint_carte.z, 0.0);
+	pe_motte(k);
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	vec4 h = INSTANCE_CUSTOM;
 

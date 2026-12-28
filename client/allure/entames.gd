@@ -50,6 +50,7 @@ func _init(p_foret: ForetView) -> void:
 
 func _ready() -> void:
 	copeaux = Copeaux.new(foret.allure.matiere_chute())
+	copeaux.sol_sous = _sol_sous
 	add_child(copeaux)
 
 
@@ -415,6 +416,12 @@ func _semer(c: Vector2i, t: Vector4i, cote: int) -> void:
 	copeaux.effeuiller(Vector3(o.x, t.w - 0.4, o.z), 2.1, FEUILLES_PAR_COUP, d.feuille, pose[2], (pose[1] as Transform3D).origin.y)
 
 
+## Le sol que l'on touche juste sous `p` (ou un peu au-dessus), pour ce qui y retombe.
+func _sol_sous(p: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.6, p + Vector3.DOWN * 12.0, ReliefView.AIM_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+
 func dessin(cle: int, rang: int) -> DessinArbre:
 	var nom := cle * 4 + rang
 	if not _dessins.has(nom):
@@ -502,6 +509,8 @@ static func preparer(f: Felling, pose: Array, cote: int, dessins: Dictionary, om
 				else ArbreTaille.bois(d[rang], la, k, garde, rang == ForetView.PRES))
 		else:
 			out["bois"].append(ArbreTaille.bois_en_morceaux(d[rang], la, morceaux))
+		if f.logs[0]:
+			(out["bois"][-1] as ArbreTaille).enraciner()
 	var parties := centres(f.gone, o)
 	var restent := centres(f.leaves, o)
 	var faces: PackedVector3Array = (out["bois"][0] as ArbreTaille).pos.duplicate()
@@ -572,6 +581,7 @@ static func preparer_chute(f: Felling, pose: Array, cote: int, dessins: Dictiona
 		out["charniere"] = Vector3(0, maxf(m[0][0], 0.0) if not m.is_empty() else 1.0, 0)
 	if not f.gone.is_empty():
 		out["feuilles"] = ArbreTaille.feuilles(pres, la, centres(f.gone, o), centres(f.leaves, o))
+	out["envergures"] = ArbreChute.envergure(out, pres)
 
 
 # --- Montrer (fil principal) ----------------------------------------------------------------
@@ -786,6 +796,7 @@ static func ranger(liste: Array, dessins: Dictionary, centre: Vector3, out: Dict
 				out["plages"][x[0]] = []
 			out["plages"][x[0]].append(Vector2i(tout.pos.size(), b.pos.size()))
 			tout.ajouter(b, o - centre)
+			tout.enraciner(o - centre)
 			if rang == ForetView.PRES:
 				var v := TriangleMesh.new()
 				v.create_from_faces(b.pos)

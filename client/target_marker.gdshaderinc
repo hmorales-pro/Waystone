@@ -21,12 +21,18 @@ const float WASH = 2.0; // là où l'on pose
 varying flat float width;
 varying flat vec2 kind; // longueur, sorte
 varying vec3 at;
+#ifdef BEHIND
+varying flat float turned; // 1 : sa face tourne le dos à l'œil (TargetMarker.build : sides)
+#endif
 
 void vertex() {
 	kind = UV2;
 	at = VERTEX; // du bloc, pas du monde : le grain ne coule pas sur un radeau qui avance
 	vec3 p = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 to_eye = normalize(-p);
+#ifdef BEHIND
+	turned = COLOR.a * step(dot(mat3(MODELVIEW_MATRIX) * (COLOR.rgb * 2.0 - 1.0), to_eye), 0.02);
+#endif
 	width = half_width;
 	if (kind.y < WASH - 0.5) {
 		float pixel = 2.0 * max(-p.z, 0.05) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
@@ -40,6 +46,11 @@ void vertex() {
 }
 
 void fragment() {
+#ifdef BEHIND
+	if (turned > 0.5) {
+		discard;
+	}
+#endif
 	float light = mix(1.0, 0.62, allure_heure.z);
 	// Le grain de la craie et du lavis.
 	float grain = fract(sin(dot(floor(at * 38.0), vec3(12.99, 78.23, 37.72))) * 43758.5);
