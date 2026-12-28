@@ -27,6 +27,9 @@ const GAME_SCENE := "res://scenes/game.tscn"
 ## true, 0.93). Absente (projet pas réimporté), un dégradé en tient lieu.
 const LANDSCAPE := "res://client/menu/paysage.webp"
 const LANDSCAPE_MAX_BYTES := 400_000
+## Ce qui l'anime (eau, radeau, nuages, feu, oiseaux). Ses endroits sont ceux de
+## l'image : la refaire demande de les replacer.
+const LANDSCAPE_LIFE := preload("res://client/menu/paysage.gdshader")
 ## La feuille : largeur, place laissée à gauche, au plus dans une petite fenêtre.
 const CARD_WIDTH := 480.0
 const LEFT_MARGIN := 72.0
@@ -100,6 +103,7 @@ var _chosen_rules: String = WS.RULES_DEFAULT
 
 func _ready() -> void:
 	ScreenScale.install(get_window())
+	GameCursor.install(get_window())
 	ImageKeeper.install(get_window())
 	ImageReport.install(get_window())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -138,6 +142,7 @@ func _ready() -> void:
 	for pair: Array in [[%BaladeCard, balade_choice], [%VoyageCard, voyage_choice]]:
 		var card: Control = pair[0]
 		var choice: CheckBox = pair[1]
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		card.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT \
 					and not choice.disabled:
@@ -249,6 +254,9 @@ func _on_page_turned() -> void:
 func _dress() -> void:
 	if ResourceLoader.exists(LANDSCAPE):
 		%Landscape.texture = load(LANDSCAPE)
+		var life := ShaderMaterial.new()
+		life.shader = LANDSCAPE_LIFE
+		%Landscape.material = life
 	else:
 		%Landscape.texture = UiStyle.wash(UiStyle.SEA_TOP, UiStyle.SEA_BOTTOM)
 	%Card.custom_minimum_size.x = CARD_WIDTH
