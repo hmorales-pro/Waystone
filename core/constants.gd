@@ -2025,6 +2025,8 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   d'accueil (ANIMAL_WELCOME_MAX + ANIMAL_WELCOME_LEASH) ;
 ## - animal_lod_distance : au-delà (blocs, de la caméra), une bête passe à sa
 ##   version simple, d'une seule pièce figée ;
+## - great_distance, great_lod_distance : jusqu'où une grande créature se dessine, et
+##   au-delà de quoi (sauf pendant son réveil) elle passe à sa version simple ;
 ## - animal_shadow_distance : seules les bêtes plus proches (blocs) projettent
 ##   leur ombre (0 : aucune) ; jamais plus loin que animal_lod_distance ;
 ## - animal_near_max : au plus ce nombre de bêtes animées en détail à la fois,
@@ -2040,7 +2042,7 @@ const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_sma
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-	"relief_jobs", "relief_per_frame", "tree_lod_distance"]
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "great_distance", "great_lod_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2051,6 +2053,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0,
+		"great_distance": 600.0, "great_lod_distance": 32.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2062,6 +2065,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0,
+		"great_distance": 1000.0, "great_lod_distance": 48.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2073,6 +2077,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
+		"great_distance": 1200.0, "great_lod_distance": 64.0,
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
@@ -3063,6 +3068,30 @@ const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}
 const GREAT_ROUTE_POINTS_MAX := 512
 ## On ne creuse pas à moins de tant de blocs sous un corps posé.
 const GREAT_KEEP_BELOW := 3
+## Réveil du dragon : de combien il s'élève au moins au-dessus de son nid, distance au
+## sol en vol, rayon de son tour autour de la pierre.
+const GREAT_WAKE_RISE := 16.0
+const GREAT_WAKE_RISE_MOST := 52.0
+const GREAT_WAKE_CLEAR := 9.0
+const GREAT_WAKE_TOUR := 40.0
+## Il fait jour pour lui entre ces deux parts du jour (6 h 30 à 17 h 30).
+const GREAT_DAY_FROM := 6.5 / 24.0
+const GREAT_DAY_TO := 17.5 / 24.0
+## À cette distance de sa pierre rallumée, un joueur le réveille ; à celle-ci, on l'entend
+## remuer ; de celle-ci, il voit les gens et les regarde.
+const GREAT_WAKE_DISTANCE := 48.0
+const GREAT_HEARD_DISTANCE := 96.0
+const GREAT_LOOK_DISTANCE := 64.0
+## Il attend au plus ce temps qu'on se tourne vers lui, au moins celui-là une fois posé ;
+## on le regarde quand il est à moins de cet angle du milieu de l'écran.
+const GREAT_OPEN_WAIT := 9.0
+const GREAT_OPEN_LEAST := 1.8
+const GREAT_OPEN_ANGLE := 0.75
+## Secondes entre deux regards du serveur ; place gardée autour de chacun quand il se pose.
+const GREAT_CHECK := 0.25
+const GREAT_PERCH_PEOPLE := 9.0
+## Jours sans personne, pierre rallumée, au bout desquels il se réveille seul.
+const GREAT_ALONE_DAYS := 3
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
 ## rejoint, écart (secondes) au-delà duquel elle saute.
 const GREAT_CLOCK_INTERVAL := 5.0

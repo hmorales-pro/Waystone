@@ -1,0 +1,140 @@
+class_name DragonNest
+extends RefCounted
+## Le dragon endormi à son nid, dans le monde : la seule réponse, chez le serveur comme
+## chez les joueurs, pour marcher dessus, le viser, refuser un coup de pioche ou un bloc,
+## tenir une base à distance (docs/plan_creatures.md §5.4). Un relevé de son dos
+## (DragonBody.top) au pas de STEP, fait une fois : `lay` peut tourner dans un fil.
+
+const HALF := 7.0
+const STEP := 0.25
+const SIDE := 57 # points par côté : 2 x HALF / STEP + 1
+## Ce qui dépasse de moins du sol ne porte ni n'arrête rien.
+const LEAST := 0.02
+const RAY_STEP := 0.12
+
+var place := Transform3D.IDENTITY
+var body: DragonBody
+var _tops := PackedFloat32Array()
+var _floors := PackedFloat32Array()
+var _inverse := Transform3D.IDENTITY
+
+
+## `floor_at` : Callable(x, z) du monde -> hauteur du sol montré. Sur le fil principal.
+static func make(p_place: Transform3D, floor_at: Callable) -> DragonNest:
+	var n := DragonNest.new()
+	n.place = p_place
+	n._inverse = p_place.affine_inverse()
+	n._floors.resize(SIDE * SIDE)
+	# Le sol se lit un point sur deux, le reste entre eux : il est uni à cette échelle.
+	for pass_ in 2:
+		for i in SIDE * SIDE:
+			var a := i % SIDE
+			var b := i / SIDE
+			var coarse := a % 2 == 0 and b % 2 == 0
+			if coarse and pass_ == 0:
+				var p := p_place * Vector3(a * STEP - HALF, 0, b * STEP - HALF)
+				var y: float = floor_at.call(p.x, p.z)
+				n._floors[i] = (y if is_finite(y) else p_place.origin.y) - p_place.origin.y
+			elif not coarse and pass_ == 1:
+				var a0 := a - a % 2
+				var b0 := b - b % 2
+				n._floors[i] = (n._floors[b0 * SIDE + a0] + n._floors[(b0 + b % 2 * 2) * SIDE + a0 + a % 2 * 2]) * 0.5
+	n.body = DragonBody.asleep(n.ground)
+	return n
+
+
+## Relève le dos ; ne lit que ce que `make` a gardé.
+func lay() -> DragonNest:
+	var tops := PackedFloat32Array()
+	tops.resize(SIDE * SIDE)
+	for i in SIDE * SIDE:
+		var t := body.top((i % SIDE) * STEP - HALF, (i / SIDE) * STEP - HALF)
+		tops[i] = maxf(t, _floors[i] - 0.3) # à côté de lui : sous le sol
+	_tops = tops
+	return self
+
+
+func is_laid() -> bool:
+	return not _tops.is_empty()
+
+
+static func _read(a: PackedFloat32Array, x: float, z: float) -> float:
+	var u := clampf((x + HALF) / STEP, 0.0, SIDE - 1.001)
+	var v := clampf((z + HALF) / STEP, 0.0, SIDE - 1.001)
+	var i := int(u)
+	var j := int(v)
+	var k := j * SIDE + i
+	u -= i
+	v -= j
+	# Les deux triangles de la case, comme dans `faces`.
+	if u + v <= 1.0:
+		return a[k] + (a[k + 1] - a[k]) * u + (a[k + SIDE] - a[k]) * v
+	return a[k + SIDE + 1] + (a[k + SIDE] - a[k + SIDE + 1]) * (1.0 - u) + (a[k + 1] - a[k + SIDE + 1]) * (1.0 - v)
+
+
+## Sol sous lui, dans son repère.
+func ground(x: float, z: float) -> float:
+	return _read(_floors, x, z)
+
+
+## Hauteur (monde) de son dos au point (x, z), -INF à côté de lui.
+func top_at(x: float, z: float) -> float:
+	var l := _inverse * Vector3(x, place.origin.y, z)
+	if _tops.is_empty() or absf(l.x) >= HALF or absf(l.z) >= HALF:
+		return -INF
+	var t := _read(_tops, l.x, l.z)
+	return place.origin.y + t if t > ground(l.x, l.z) + LEAST else -INF
+
+
+## Le bloc `cell` est-il à lui : dans son corps, ou jusqu'à WS.GREAT_KEEP_BELOW blocs sous
+## le sol qui le porte ?
+func keeps(cell: Vector3i) -> bool:
+	var top := -INF
+	for d: Vector2 in [Vector2(0.5, 0.5), Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+		top = maxf(top, top_at(cell.x + d.x, cell.z + d.y))
+	if top <= cell.y:
+		return false
+	var l := _inverse * Vector3(cell.x + 0.5, place.origin.y, cell.z + 0.5)
+	return cell.y + 1.0 > place.origin.y + ground(l.x, l.z) - WS.GREAT_KEEP_BELOW
+
+
+## Distance de `from` au corps le long de `dir` (unitaire), INF s'il n'est pas touché avant
+## `length`.
+func ray(from: Vector3, dir: Vector3, length: float) -> float:
+	if from.distance_to(place.origin) > length + HALF * 1.5 + 4.0:
+		return INF
+	var d := 0.0
+	while d <= length:
+		var p := from + dir * d
+		if p.y < top_at(p.x, p.z):
+			return d
+		d += RAY_STEP
+	return INF
+
+
+## Colonnes qu'il couvre : aucune base ne les prend.
+func columns() -> Rect2i:
+	var at := Vector2i(floori(place.origin.x), floori(place.origin.z))
+	return Rect2i(at - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
+
+
+## Triangles du dos, dans son repère, pour que le Passeur marche dessus.
+func faces() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for j in SIDE - 1:
+		for i in SIDE - 1:
+			var k := j * SIDE + i
+			var over := false
+			for c: int in [k, k + 1, k + SIDE, k + SIDE + 1]:
+				over = over or _tops[c] > _floors[c]
+			if over:
+				var a := _point(k)
+				var b := _point(k + 1)
+				var c := _point(k + SIDE)
+				var d := _point(k + SIDE + 1)
+				out.append_array([a, b, c, b, d, c])
+	return out
+
+
+func _point(k: int) -> Vector3:
+	return Vector3((k % SIDE) * STEP - HALF, _tops[k], (k / SIDE) * STEP - HALF)

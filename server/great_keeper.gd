@@ -5,8 +5,9 @@ extends Node
 ## propose leurs lieux (GreatSites, dans un fil : une seconde environ), le serveur les
 ## retient une fois, great_beasts.json fait foi ensuite. Ni bloc, ni relief.
 ##
-## Pour l'instant (étape G1) : le dragon dort à son nid, la tortue à son mouillage, le géant
-## n'est pas là, et ce qu'un joueur leur demande est lu puis laissé sans effet.
+## Pour l'instant (étape G3) : le dragon dort à son nid, se réveille une fois (DragonWaking)
+## puis y reste couché, les yeux ouverts ; la tortue est à son mouillage, le géant n'est pas
+## là, et ce qu'un joueur leur demande est lu puis laissé sans effet.
 
 enum Status {
 	## État tenu et sauvegardé.
@@ -32,7 +33,26 @@ var saved := {}
 ## qui n'est pas là n'y est pas.
 var doing := {}
 
+## Le dos du dragon à son nid (null : il n'y est pas), et son réveil en cours.
+var nest: DragonNest
+var waking: DragonWaking
+
+## Ce que fait un bloc refusé (GameServer._EXPLAINED_PREFIXES).
+const WARM_REFUSAL := "ce rocher est tiède"
+const LYING_REFUSAL := "le dragon est couché là"
+const NEAR_REFUSAL := "trop près d'un rocher qui respire"
+const BREATH_TEXT := "Quelque chose respire, tout près d'ici."
+const STIR_TEXT := "Quelque chose remue, tout près d'ici."
+const NIGHT_TEXT := "Quelque chose remue dans son sommeil. Reviens au jour."
+const BEHIND_TEXT := "Un souffle tiède, tout près de toi. Retourne-toi."
+const PUT_DOWN_TEXT := "Le rocher s'étire. Il te repose doucement à terre."
+
 var _extra := {}
+var _composing := -1
+var _composed: Array[DragonWaking] = []
+var _wake_from := 0.0
+var _since_check := 0.0
+var _said := {} # ce qui n'est dit qu'une fois par partie : [clé du joueur, texte]
 var _task := -1
 var _found := {}
 var _since_told := 0.0
@@ -69,6 +89,10 @@ func setup(bases_unreadable: bool) -> void:
 
 func _exit_tree() -> void:
 	_finish_task()
+	if _composing >= 0:
+		WorkerThreadPool.wait_for_task_completion(_composing)
+	if _laying >= 0:
+		WorkerThreadPool.wait_for_task_completion(_laying)
 
 
 # --- Leurs lieux ----------------------------------------------------------------------
@@ -178,8 +202,234 @@ func _begin() -> void:
 
 
 func _rest(key: String, at: Vector3) -> void:
-	doing[key] = {"activity": GreatRoute.Activity.ASLEEP, "passengers": [],
+	var awake := key == GreatBeasts.DRAGON and is_awake()
+	doing[key] = {"activity": GreatRoute.Activity.REST if awake else GreatRoute.Activity.ASLEEP, "passengers": [],
 		"route": GreatRoute.standing(at, GreatSites.facing(server.world.shape, Vector2i(floori(at.x), floori(at.z))))}
+	if key == GreatBeasts.DRAGON:
+		_lie_down()
+
+
+# --- Le dragon à son nid -----------------------------------------------------------------
+
+var _laying := -1
+
+
+## Relève son dos, là où il est couché ; ses colonnes sont à lui, couché ou non.
+func _lie_down() -> void:
+	var route: GreatRoute = doing[GreatBeasts.DRAGON]["route"]
+	var place := route.transform_at(clock)
+	nest = nest_at(server.world, place)
+	server.bases.kept_columns = nest.columns()
+	_laying = WorkerThreadPool.add_task(nest.lay, false, "Dos du dragon")
+
+
+## Le même chez le serveur et chez les joueurs.
+static func nest_at(world: World, place: Transform3D) -> DragonNest:
+	var high := place.origin.y + WS.GREAT_NEST_TOP
+	return DragonNest.make(place, func(x: float, z: float) -> float: return world.shown_floor(x, z, high))
+
+
+## A-t-il déjà ouvert les yeux dans ce monde ?
+func is_awake() -> bool:
+	return SaveData.int_of(_dragon().get("awake_day")) > 0
+
+
+func _dragon() -> Dictionary:
+	var d: Variant = saved.get(GreatBeasts.DRAGON)
+	return d if d is Dictionary else {}
+
+
+## Couché là, il porte, il arrête, il refuse.
+func _is_lying() -> bool:
+	return nest != null and waking == null and nest.is_laid()
+
+
+## Pourquoi le bloc `cell` ne se prend ni ne se pose à cause de lui ; "" : il ne gêne pas.
+func build_refusal(cell: Vector3i) -> String:
+	if not _is_lying() or not nest.keeps(cell):
+		return ""
+	return LYING_REFUSAL if is_awake() else WARM_REFUSAL
+
+
+## Hauteur de son dos sous l'un des `points` (pieds d'un joueur), à `reach` au plus sous
+## `feet` ; -INF : rien.
+func back_under(points: Array, feet: float, reach: float) -> float:
+	var out := -INF
+	if _is_lying():
+		for p: Vector2 in points:
+			var y := nest.top_at(p.x, p.y)
+			if y <= feet + WS.BODY_EDGE_SINK and feet - y <= reach:
+				out = maxf(out, y)
+	return out
+
+
+static func is_day(world_time: float) -> bool:
+	var phase := DayCycle.phase(world_time)
+	return phase >= WS.GREAT_DAY_FROM and phase <= WS.GREAT_DAY_TO
+
+
+## Pied de sa pierre, ou null : il n'en a pas, ou ce monde n'en a plus.
+func _stone() -> Waystones.Stone:
+	var state := server.waystone_keeper.state
+	if state == null or not server.waystone_keeper.is_active():
+		return null
+	return state.stones.get(str(_dragon().get("stone", "")))
+
+
+func _near(at: Vector3, distance: float) -> Array[ServerPlayer]:
+	var out: Array[ServerPlayer] = []
+	var ids := server.players.keys()
+	ids.sort()
+	for id: int in ids:
+		var p: ServerPlayer = server.players[id]
+		if p.arrived and Vector2(p.position.x - at.x, p.position.z - at.z).length() <= distance:
+			out.append(p)
+	return out
+
+
+func _say(p: ServerPlayer, text: String, once := true) -> void:
+	if once:
+		if _said.has([p.key, text]):
+			return
+		_said[[p.key, text]] = true
+	server.game.receive_message.rpc_id(p.peer_id, text)
+
+
+# --- Son réveil --------------------------------------------------------------------------
+
+## Une seule condition : sa pierre est rallumée, il fait jour, quelqu'un est près d'elle.
+## Sans pierre (monde sans pierres), quelqu'un près de lui.
+func _watch_sleep() -> void:
+	var at: Vector3 = nest.place.origin
+	var stone := _stone()
+	var middle := at if stone == null else Vector3(stone.pos) + Vector3(0.5, 0, 0.5)
+	var near := _near(middle, WS.GREAT_WAKE_DISTANCE)
+	if stone != null and not stone.lit:
+		for p in near:
+			if not p.great.has("breath"):
+				p.great["breath"] = true
+				_say(p, BREATH_TEXT)
+		return
+	var day := DayCycle.day_number(server.world_time)
+	var d := _dragon()
+	if SaveData.int_of(d.get("lit_day")) <= 0:
+		d["lit_day"] = day
+		store_file()
+	if not is_day(server.world_time):
+		for p in near:
+			_say(p, NIGHT_TEXT)
+	elif not near.is_empty():
+		wake(stone)
+	elif stone != null and day >= SaveData.int_of(d["lit_day"]) + WS.GREAT_ALONE_DAYS:
+		_open_eyes([]) # personne n'est venu : il se réveille sans témoin
+		_rest(GreatBeasts.DRAGON, at)
+		_tell(GreatBeasts.DRAGON)
+
+
+## Compose la scène dans un fil : elle a dix secondes devant elle avant qu'il remue.
+func wake(stone: Waystones.Stone) -> void:
+	if _composing >= 0 or waking != null or nest == null:
+		return
+	_wake_from = clock
+	var shape := server.world.shape
+	var place := nest.place
+	var yaw := place.basis.get_euler().y
+	var has_stone := stone != null
+	var foot := stone.pos if has_stone else Vector3i.ZERO
+	var kept := _kept_rects()
+	for id: int in server.players: # jamais sur quelqu'un
+		var p: Vector3 = server.players[id].position
+		kept.append(_around(Vector2i(floori(p.x), floori(p.z)), int(WS.GREAT_PERCH_PEOPLE) - WS.GREAT_PERCH_HALF))
+	var free := is_free.bind(kept, server.world.edits)
+	var from := clock
+	var into := _composed
+	into.clear()
+	_composing = WorkerThreadPool.add_task(func() -> void:
+		var spot := {}
+		var up := 0.0
+		if has_stone:
+			spot = GreatSites.stage(shape, foot, free)
+			if spot.is_empty():
+				spot = {"pos": Vector3(foot) + Vector3(0.5, WS.GREAT_HOVER_HIGH, 0.5), "lands": false}
+			up = GreatSites.rise(shape, foot, place.origin)
+		var ground := func(x: float, z: float) -> float: return shape.surface_height(floori(x), floori(z))
+		into.append(DragonWaking.compose(from, place.origin, yaw, spot, Vector3(foot) + Vector3(0.5, 0, 0.5), ground, up)),
+		true, "Réveil du dragon")
+
+
+func _watch_waking() -> void:
+	if waking == null:
+		if _composing < 0 or not WorkerThreadPool.is_task_completed(_composing):
+			return
+		WorkerThreadPool.wait_for_task_completion(_composing)
+		_composing = -1
+		waking = _composed.pop_back()
+		waking.start = maxf(_wake_from, clock - DragonWaking.STIR + 0.5)
+		doing[GreatBeasts.DRAGON]["activity"] = GreatRoute.Activity.WAKING
+		_tell(GreatBeasts.DRAGON)
+		return
+	var t := clock - waking.start
+	if t >= DragonWaking.STIR and not _said.has("stir"):
+		_said["stir"] = true
+		_put_down_riders()
+		var heard := _near(waking.stage, WS.GREAT_HEARD_DISTANCE)
+		for p in _near(waking.nest, WS.GREAT_HEARD_DISTANCE):
+			if not heard.has(p):
+				heard.append(p)
+		for p in heard:
+			_say(p, STIR_TEXT)
+	if not is_finite(waking.opened):
+		var since := t - waking.landed()
+		if since < WS.GREAT_OPEN_LEAST:
+			return
+		var near := _near(waking.stage, WS.GREAT_LOOK_DISTANCE)
+		var away := near.filter(func(p: ServerPlayer) -> bool: return not _looks_at(p, waking.stage + Vector3.UP * WS.GREAT_NEST_TOP))
+		for p: ServerPlayer in away:
+			_say(p, BEHIND_TEXT)
+		if away.is_empty() or since >= WS.GREAT_OPEN_WAIT:
+			_open_eyes(near)
+	elif t >= waking.ends():
+		waking = null
+		_rest(GreatBeasts.DRAGON, nest.place.origin)
+		_tell(GreatBeasts.DRAGON)
+
+
+## Il ouvre les yeux : c'est fait, une fois pour toutes, et c'est écrit tout de suite.
+func _open_eyes(near: Array[ServerPlayer]) -> void:
+	_dragon()["awake_day"] = maxi(DayCycle.day_number(server.world_time), 1)
+	store_file()
+	if waking == null:
+		return
+	waking.opened = clock + 0.3
+	waking.watch.clear()
+	for p in near:
+		waking.watch.append(p.peer_id)
+		server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.DRAGON)
+	_tell(GreatBeasts.DRAGON)
+
+
+static func _looks_at(p: ServerPlayer, at: Vector3) -> bool:
+	var ahead := Basis(Vector3.UP, p.yaw) * Basis(Vector3.RIGHT, p.pitch) * Vector3.FORWARD
+	return ahead.angle_to(at - p.eye_position()) <= WS.GREAT_OPEN_ANGLE
+
+
+## Qui se tient sur lui se retrouve au sol, à côté : ni chute, ni forces perdues.
+func _put_down_riders() -> void:
+	for p in _near(nest.place.origin, DragonNest.HALF * 1.5):
+		var top := nest.top_at(p.position.x, p.position.z)
+		if absf(p.position.y - top) > 3.0:
+			continue
+		var out := p.position - nest.place.origin
+		out.y = 0.0
+		out = (out if out.length() > 0.5 else Vector3.RIGHT).normalized() * (DragonNest.HALF + 2.5)
+		var to := nest.place.origin + out
+		var cell := Vector3i(floori(to.x), server.world.shape.surface_height(floori(to.x), floori(to.z)), floori(to.z))
+		var stand: Variant = Standing.nearest(cell, server.world.get_block,
+			func(c: Vector3i) -> bool: return not nest.columns().has_point(Vector2i(c.x, c.z)))
+		if stand == null:
+			continue
+		server.put_player_at(p, Vector3(stand) + Vector3(0.5, 0, 0.5))
+		_say(p, PUT_DOWN_TEXT, false)
 
 
 ## Liste de `count` entiers du champ `field` de `key`, dans le monde ; sinon null.
@@ -206,6 +456,13 @@ func _physics_process(delta: float) -> void:
 	if _since_told >= WS.GREAT_CLOCK_INTERVAL:
 		_since_told = 0.0
 		_send({"clock": clock})
+	_since_check += delta
+	if _since_check >= WS.GREAT_CHECK and nest != null:
+		_since_check = 0.0
+		if _composing >= 0 or waking != null:
+			_watch_waking()
+		elif not is_awake():
+			_watch_sleep()
 
 
 ## Change ce que fait `key`, et le dit à chacun.
@@ -227,7 +484,8 @@ func _send(state: Dictionary) -> void:
 ## Une créature, telle qu'elle part (receive_great).
 func entry(key: String) -> Dictionary:
 	var d: Dictionary = doing[key]
-	return {"key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
+	var scene: Variant = waking.to_network() if key == GreatBeasts.DRAGON and waking != null else null
+	return {"scene": scene, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
 		"passengers": d["passengers"]}
 
 

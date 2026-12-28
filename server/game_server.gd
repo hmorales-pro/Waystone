@@ -1108,7 +1108,8 @@ func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: in
 ## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
-	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage"]
+	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage",
+	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL]
 const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 
@@ -1762,6 +1763,12 @@ func _move_player_to(p: ServerPlayer, place: Vector3, raft: VehicleManager.RaftD
 	p.last_move_ms = now
 
 
+## Pose `p` à terre en `place`, et le lui dit.
+func put_player_at(p: ServerPlayer, place: Vector3) -> void:
+	_move_player_to(p, place)
+	game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
+
+
 ## Ramène `p` chez lui, sans rien lui envoyer d'autre que la barre lâchée et, s'il ne
 ## peut plus rentrer à bord, ce qui l'explique. Chez lui : à bord du radeau dont il a fait
 ## son chez-soi, où qu'il soit et même s'il avance, sinon à sa base, sinon (pas de base,
@@ -2014,6 +2021,10 @@ func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Bo
 	var shown := _shown_support(pos, reach)
 	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
 	var support := shown if on_shown else grid
+	if great_keeper != null: # la mousse du dragon endormi porte, et amortit tout
+		var back := great_keeper.back_under(_foot_points(pos), pos.y, reach)
+		if back > -INF and (support == null or back > support.floor_y):
+			return Body.Support.new(minf(back, pos.y), 1.0)
 	if falling and support != null and support.natural:
 		support.passing = not _touches_shown_floor(pos)
 	return support
@@ -2363,6 +2374,8 @@ func break_refusal(p: ServerPlayer, pos: Vector3i) -> String:
 	# Zone protégée d'une pierre de chemin d'abord : la pierre reste à tous,
 	# même dans une base fondée autour par une version plus ancienne.
 	refusal = waystone_keeper.build_refusal(pos)
+	if refusal.is_empty() and great_keeper != null:
+		refusal = great_keeper.build_refusal(pos)
 	if refusal.is_empty():
 		refusal = bases.build_refusal(p.key, pos)
 	if refusal.is_empty() and not Blocks.is_unlimited(current) and not p.inventory.can_add(Blocks.drop_of(current)):
@@ -2419,6 +2432,8 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 		else:
 			# Zone protégée d'une pierre de chemin (totem compris), puis la base.
 			refusal = waystone_keeper.build_refusal(pos)
+			if refusal.is_empty() and great_keeper != null:
+				refusal = great_keeper.build_refusal(pos)
 			if refusal.is_empty():
 				refusal = bases.creation_refusal(p, pos) if block_id == Blocks.TOTEM else bases.build_refusal(p.key, pos)
 			if refusal.is_empty() and Blocks.is_passage(block_id):

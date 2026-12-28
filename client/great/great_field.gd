@@ -1,12 +1,30 @@
 class_name GreatField
 extends Node3D
 ## Les grandes créatures chez un joueur : ce que le serveur en dit (receive_great), et où
-## elles sont à l'instant, d'après leur itinéraire et leur horloge (GreatRoute). N'existe
-## que si le serveur en a (world_info["great"]). Rien ne s'en dessine encore (étape G3).
+## elles sont à l'instant, d'après leur itinéraire ou leur scène et leur horloge. N'existe
+## que si le serveur en a (world_info["great"]). Seul le dragon se dessine (DragonActor) ;
+## la tortue et le géant viendront.
 
+## Couche de la visée du dragon couché : à part, comme celle des rochers des filons.
+const BODY_LAYER := 1
+const TAKE_TEXT := "Ce rocher est tiède."
+const LYING_TEXT := "Il dort à moitié. Laisse-le, il est bien là."
+
+var world: World
+var player: Player
+## Joueurs affichés (numéro -> RemotePlayer), pour qu'il les regarde.
+var others := {}
+var sky: SkyController
 var clock := GreatRoute.Clock.new()
-## Clé -> {"activity", "route": GreatRoute, "passengers"}.
+## Clé -> {"activity", "route": GreatRoute, "passengers", "scene": DragonWaking ou null}.
 var beasts := {}
+## Le dragon couché : son dos, relevé dans un fil, et le corps qu'il oppose.
+var nest: DragonNest
+var actor: DragonActor
+
+var _body: StaticBody3D
+var _laying := -1
+var _preparing := -1
 
 
 func setup(info: Dictionary) -> void:
@@ -14,6 +32,12 @@ func setup(info: Dictionary) -> void:
 	for state: Variant in info.get("beasts", []):
 		if state is Dictionary:
 			receive(state)
+
+
+func _exit_tree() -> void:
+	for task: int in [_laying, _preparing]:
+		if task >= 0:
+			WorkerThreadPool.wait_for_task_completion(task)
 
 
 ## Un message : une créature et l'heure, ou l'heure seule.
@@ -27,7 +51,8 @@ func receive(state: Dictionary) -> void:
 		beasts.erase(key)
 		return
 	var on: Variant = state.get("passengers")
-	beasts[key] = {"activity": GreatRoute.activity_of(state.get("activity")), "route": route, "passengers": on if on is Array else []}
+	beasts[key] = {"activity": GreatRoute.activity_of(state.get("activity")), "route": route, "passengers": on if on is Array else [],
+		"scene": DragonWaking.from_network(state.get("scene"))}
 
 
 func _set_clock(v: Variant) -> void:
@@ -37,8 +62,100 @@ func _set_clock(v: Variant) -> void:
 
 func _process(delta: float) -> void:
 	clock.step(delta)
+	if world == null or player == null or not beasts.has(GreatBeasts.DRAGON):
+		return
+	_keep_nest()
+	_keep_actor()
+	if actor != null:
+		actor.play(clock.time, delta)
 
 
 ## Où est `key` en ce moment ; null si elle n'est pas là.
 func place(key: String) -> Variant:
-	return (beasts[key]["route"] as GreatRoute).transform_at(clock.time) if beasts.has(key) else null
+	if not beasts.has(key):
+		return null
+	var scene: DragonWaking = beasts[key]["scene"]
+	return scene.transform_at(clock.time) if scene != null else (beasts[key]["route"] as GreatRoute).transform_at(clock.time)
+
+
+# --- Le dragon ---------------------------------------------------------------------------
+
+## Dort-il encore, ou est-il seulement couché ?
+func is_awake() -> bool:
+	return beasts.has(GreatBeasts.DRAGON) and beasts[GreatBeasts.DRAGON]["activity"] != GreatRoute.Activity.ASLEEP
+
+
+## Couché à son nid : il porte, il arrête, il se vise.
+func is_lying() -> bool:
+	if nest == null or _body == null or not beasts.has(GreatBeasts.DRAGON):
+		return false
+	var scene: DragonWaking = beasts[GreatBeasts.DRAGON]["scene"]
+	return scene == null or clock.time - scene.start < DragonWaking.STIR
+
+
+## Colonnes qu'aucune base ne prend (Player.totem_refusal).
+func kept_columns() -> Rect2i:
+	if not beasts.has(GreatBeasts.DRAGON):
+		return Rect2i()
+	var at: Vector3 = (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0]
+	return Rect2i(Vector2i(floori(at.x), floori(at.z)) - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
+
+
+## Le bloc `cell` est-il gardé par son corps ? Le serveur refuserait.
+func keeps(cell: Vector3i) -> bool:
+	return is_lying() and nest.keeps(cell)
+
+
+## Distance du dragon couché sur le rayon de visée, INF s'il n'y est pas.
+func aim(from: Vector3, dir: Vector3, length: float) -> float:
+	return nest.ray(from, dir.normalized(), length) if is_lying() else INF
+
+
+## On l'a touché : une oreille bouge, et c'est tout.
+func touch() -> void:
+	if actor != null:
+		actor.flick()
+
+
+func touch_text() -> String:
+	return LYING_TEXT if is_awake() else TAKE_TEXT
+
+
+## Le relevé de son dos se fait à l'approche, son corps dès qu'il est prêt.
+func _keep_nest() -> void:
+	var at: Vector3 = (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0]
+	if nest == null:
+		if Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length() > _view() or not world.is_ready_for_play():
+			return
+		nest = GreatKeeper.nest_at(world, (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).transform_at(clock.time))
+		_laying = WorkerThreadPool.add_task(nest.lay, true, "Dos du dragon")
+	elif _laying >= 0 and WorkerThreadPool.is_task_completed(_laying):
+		WorkerThreadPool.wait_for_task_completion(_laying)
+		_laying = -1
+		_body = StaticBody3D.new()
+		_body.collision_layer = BODY_LAYER
+		_body.collision_mask = 0
+		var hull := ConcavePolygonShape3D.new()
+		hull.set_faces(nest.faces())
+		var shape := CollisionShape3D.new()
+		shape.shape = hull
+		_body.add_child(shape)
+		_body.transform = nest.place
+		add_child(_body)
+	if _body != null:
+		_body.process_mode = Node.PROCESS_MODE_INHERIT if is_lying() else Node.PROCESS_MODE_DISABLED
+
+
+func _view() -> float:
+	return VisualSettings.get_value("great_distance")
+
+
+func _keep_actor() -> void:
+	if actor != null or nest == null:
+		return
+	if _preparing < 0:
+		_preparing = WorkerThreadPool.add_task(DragonView.prepare.bind(VisualSettings.quality()), true, "Corps du dragon")
+	elif WorkerThreadPool.is_task_completed(_preparing):
+		actor = DragonActor.new()
+		actor.field = self
+		add_child(actor)

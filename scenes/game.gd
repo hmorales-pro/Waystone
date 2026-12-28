@@ -361,8 +361,13 @@ func receive_world_info(info: Dictionary) -> void:
 	if info.get("great") is Dictionary:
 		great_field = GreatField.new()
 		great_field.name = "GreatField"
+		great_field.world = world
+		great_field.player = local_player
+		great_field.others = remote_players
+		great_field.sky = sky
 		add_child(great_field)
 		great_field.setup(info["great"])
+		local_player.great_field = great_field
 	if animal_field.enabled:
 		AnimalIcons.warm_up()
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.

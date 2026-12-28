@@ -98,6 +98,10 @@ var glean: Variant = null
 ## Présents reçus des bêtes (AnimalGifts) ; aucun champ « animal_gifts » écrit
 ## tant qu'il n'y en a pas.
 var animal_gifts := AnimalGifts.new()
+## Ce que les grandes créatures lui ont déjà dit (GreatKeeper) : « breath » ; aucun champ
+## « great » écrit tant qu'il est vide.
+var great := {}
+var _great_unread: Variant = null
 ## Bases où il est déjà venu, tenues par TravelKeeper, et ce que le jeu lui a déjà dit des
 ## pierres de passage (Passages.worth_telling) ; `passages_told_unread` : ce champ, d'une forme
 ## que cette version ne sait pas lire, réécrit tel quel et compté pour rien.
@@ -151,7 +155,7 @@ var _world_step := 0.0 # le dernier, vu du monde
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
 	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard",
-	"visited_bases", "passages_told"]
+	"visited_bases", "passages_told", "great"]
 
 
 ## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
@@ -460,6 +464,8 @@ func to_dict() -> Dictionary:
 		d["body"] = body.to_save()
 	if glean != null:
 		d["glean"] = glean
+	if _great_unread != null or not great.is_empty():
+		d["great"] = great if _great_unread == null else _great_unread
 	var gifts: Variant = animal_gifts.to_save()
 	if gifts != null:
 		d["animal_gifts"] = gifts
@@ -534,6 +540,10 @@ func load_dict(d: Dictionary) -> void:
 	journal_missing = not d.has("journal") and d.has("position")
 	body = Body.from_save(d["body"]) if d.has("body") else null
 	glean = SaveData.as_read(d.get("glean"))
+	if d.get("great") is Dictionary:
+		great = (d["great"] as Dictionary).duplicate(true)
+	else:
+		_great_unread = d.get("great")
 	animal_gifts.load_save(d.get("animal_gifts"))
 	visited.load_save(d.get("visited_bases"))
 	visited_unset = not d.has("visited_bases")

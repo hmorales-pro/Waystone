@@ -146,6 +146,14 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable()) -> Dic
 	return {}
 
 
+## De combien il s'élève au-dessus de son nid pour qu'on le voie depuis sa pierre.
+static func rise(shape: WorldShape, stone: Vector3i, at: Vector3) -> float:
+	var up := WS.GREAT_WAKE_RISE
+	while up < WS.GREAT_WAKE_RISE_MOST and not sees(shape, stone, at + Vector3.UP * up):
+		up += 6.0
+	return up
+
+
 # --- La boucle de la tortue ----------------------------------------------------------------
 
 ## Le tour de l'île en eau profonde, au plus court : points du milieu du corps, le dernier
