@@ -1226,13 +1226,13 @@ const WAYSTONE_WITNESS_DISTANCE := 32.0
 
 ## Énigme du chemin de lueur (core/stone_riddles.gd) : la mousse compte « au
 ## pied » à RIDDLE_FOOT_REACH colonnes ou moins du socle (la zone protégée en
-## prend une), jusqu'à RIDDLE_FOOT_BELOW blocs plus bas ; le chemin ne s'éloigne
+## prend une ; trois : à l'œil, on y est), jusqu'à RIDDLE_FOOT_BELOW blocs plus bas ; le chemin ne s'éloigne
 ## pas de plus de RIDDLE_REACH colonnes. La pierre choisie a son eau à une
 ## distance comprise entre RIDDLE_WATER_MIN et RIDDLE_WATER_MAX colonnes.
-const RIDDLE_FOOT_REACH := 2
+const RIDDLE_FOOT_REACH := 3
 const RIDDLE_FOOT_BELOW := 2
 const RIDDLE_REACH := 24
-const RIDDLE_WATER_MIN := 4
+const RIDDLE_WATER_MIN := 6
 const RIDDLE_WATER_MAX := 16
 ## Le compagnon (forêt) : la pierre choisie a un troupeau de daguets à
 ## RIDDLE_HERD_MAX blocs ou moins de son ancre (un daguet nourri va jusqu'à

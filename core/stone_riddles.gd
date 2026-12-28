@@ -32,6 +32,9 @@ const HINTS := {
 	],
 }
 const NOT_NIGHT := "Il fait jour : la pierre dort profondément."
+## La nuit, une fois tout dit : où en est le chemin de qui n'y arrive pas.
+const NO_FOOT := "Aucune lueur n'arrive encore à son pied."
+const NO_WATER := "La lueur touche son pied, mais elle se perd avant l'eau."
 ## Titre de la carte de texte qui montre tout cela.
 const CARD_TITLE := "Sur la pierre"
 ## Ce que la carte dit qu'elle attend.
@@ -43,12 +46,16 @@ static func is_known(riddle: String) -> bool:
 
 
 ## Ce que lit, devant la pierre, qui l'a déjà lue `reads` fois : la gravure, et sous
-## elle les indices venus depuis ; de jour, celle de la mousse attend la nuit.
-static func told(riddle: String, reads: int, night: bool) -> String:
+## elle les indices venus depuis. Celle de la mousse, de jour, attend la nuit ; la nuit,
+## tout étant dit, elle dit où le chemin s'arrête (`at_foot` : la lueur est au pied).
+static func told(riddle: String, reads: int, night: bool, at_foot := false) -> String:
+	var hints: Array = HINTS[riddle]
 	var lines: Array = ["« %s »" % GRAVURES[riddle]]
-	lines.append_array((HINTS[riddle] as Array).slice(0, reads))
+	lines.append_array(hints.slice(0, reads))
 	if riddle == MOSS_PATH and not night:
 		lines.append(NOT_NIGHT)
+	elif riddle == MOSS_PATH and reads >= hints.size():
+		lines.append(NO_WATER if at_foot else NO_FOOT)
 	return "\n".join(lines)
 
 
@@ -58,19 +65,26 @@ static func is_told(text: String) -> bool:
 	return GRAVURES.values().any(func(g: String) -> bool: return text.begins_with("« %s »" % g))
 
 
-## Vrai si un chemin de mousse luisante relie le pied de la pierre (socle en
-## `stone`) à une eau, sans s'éloigner de plus de WS.RIDDLE_REACH colonnes.
-static func moss_path(block: Callable, stone: Vector3i) -> bool:
-	var todo: Array[Vector3i] = []
-	var seen := {}
+## Mousses luisantes au pied de la pierre (socle en `stone`).
+static func foot_moss(block: Callable, stone: Vector3i) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
 	var r := WS.RIDDLE_FOOT_REACH
 	for x in range(-r, r + 1):
 		for z in range(-r, r + 1):
 			for y in range(-WS.RIDDLE_FOOT_BELOW, WS.WAYSTONE_HEIGHT):
 				var cell := stone + Vector3i(x, y, z)
 				if int(block.call(cell)) == Blocks.GLOWMOSS:
-					seen[cell] = true
-					todo.append(cell)
+					out.append(cell)
+	return out
+
+
+## Vrai si un chemin de mousse luisante relie le pied de la pierre (socle en
+## `stone`) à une eau, sans s'éloigner de plus de WS.RIDDLE_REACH colonnes.
+static func moss_path(block: Callable, stone: Vector3i) -> bool:
+	var todo := foot_moss(block, stone)
+	var seen := {}
+	for cell in todo:
+		seen[cell] = true
 	while not todo.is_empty():
 		var at: Vector3i = todo.pop_back()
 		if _touches_water(block, at):

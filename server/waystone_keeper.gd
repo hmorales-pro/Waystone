@@ -913,11 +913,12 @@ func _water_in_range(pos: Vector3i) -> bool:
 
 ## Ce que la pierre à énigme répond à `p` : sa gravure, et un indice plus clair à
 ## chaque retour (StoneRiddles.told).
-func _riddle_word(p: ServerPlayer, riddle: String) -> String:
-	var id := p.key + " " + riddle
+func _riddle_word(p: ServerPlayer, s: Waystones.Stone) -> String:
+	var id := p.key + " " + s.riddle
 	var reads: int = _riddle_reads.get(id, 0)
 	_riddle_reads[id] = reads + 1
-	return StoneRiddles.told(riddle, reads, NightRest.is_night(server.world_time))
+	return StoneRiddles.told(s.riddle, reads, NightRest.is_night(server.world_time),
+		s.riddle == StoneRiddles.MOSS_PATH and not StoneRiddles.foot_moss(_world().get_block, s.pos).is_empty())
 
 
 ## L'énigme résolue près de `p` rallume la pierre à son nom.
@@ -1215,7 +1216,7 @@ func offer_refusal(p: ServerPlayer, key: String) -> String:
 	if not _top_dormant(s):
 		return OFFER_CONFLICT
 	if Waystones.has_riddle(s):
-		return RIDDLE_FADED if _review_riddle(s) else _riddle_word(p, s.riddle)
+		return RIDDLE_FADED if _review_riddle(s) else _riddle_word(p, s)
 	var id := Waystones.offering_id(s)
 	if id < 0:
 		return OFFER_UNKNOWN

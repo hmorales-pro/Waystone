@@ -38,7 +38,9 @@ func _test_rule() -> void:
 	t.check(not StoneRiddles.moss_path(block, stone), "un trou dans le chemin : rien")
 	cells[stone + Vector3i(5, 1, 1)] = Blocks.GLOWMOSS
 	t.check(StoneRiddles.moss_path(block, stone), "une marche d'un bloc passe")
+	t.check(StoneRiddles.foot_moss(block, stone).size() == 2, "trois colonnes : c'est encore son pied")
 	cells.erase(stone + Vector3i(2, 0, 0))
+	cells.erase(stone + Vector3i(3, 0, 1))
 	t.check(not StoneRiddles.moss_path(block, stone), "le chemin doit arriver au pied")
 
 
@@ -72,7 +74,13 @@ func _test_server() -> void:
 	t.check(second.contains(words[0]) and not second.contains(words[1]) and not second.contains(StoneRiddles.NOT_NIGHT),
 		"relue, un indice de plus sous la gravure")
 	var third := keeper.offer_refusal(p, s.key)
-	t.check(third.contains(words[1]) and keeper.offer_refusal(p, s.key) == third, "puis tout est dit")
+	t.check(third.contains(words[1]) and third.ends_with(StoneRiddles.NO_FOOT) and keeper.offer_refusal(p, s.key) == third,
+		"puis tout est dit, et où en est le chemin")
+	var foot := s.pos + Vector3i(WS.RIDDLE_FOOT_REACH, 1, 0)
+	var was := server.world.get_block(foot)
+	server.world.apply_block_change(foot, Blocks.GLOWMOSS)
+	t.check(keeper.offer_refusal(p, s.key).ends_with(StoneRiddles.NO_WATER), "la lueur est au pied : c'est l'eau qui manque")
+	server.world.apply_block_change(foot, was)
 	t.check(not StoneRiddles.is_told(WaystoneKeeper.RIDDLE_FADED) and not StoneRiddles.is_told(WaystoneKeeper.OFFER_LIT), "un message reste un message")
 
 	# Le chemin, posé droit vers l'eau la plus proche.
