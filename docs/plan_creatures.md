@@ -505,6 +505,19 @@ Dans une copie jetable, une fois la machine libre. Chacun a une **condition d'ar
 
 L'essai 0 passe avant tous les autres : sans silhouettes qui plaisent, le reste ne sert à rien.
 
+### Résultats, 28 décembre 2026 (`tools/creatures/essais/`)
+
+| # | Mesuré | Verdict | Pas mesuré |
+|---|---|---|---|
+| **0** | silhouettes choisies ; dragon et tortue reconnus à 400 blocs (`tools/dragon_endormi.gd`) | tenu, à l'œil | le géant à 400 blocs : il ne se montre jamais au-delà de 200 |
+| **1** | 5 min, 166 sauts, horloge recalée, 150 à 250 ms de retard, virage de 60 blocs : glissade 0,03 bloc par minute, saut retombé à 0,01, jamais au travers (`dos.gd`) | tenu | le radeau lancé contre elle et B depuis son dos : il faut le code du serveur, donc G6 |
+| **2** | vraie ombre à 0,7-6,8 blocs du joueur visé, sol plus sombre de 23 à 33 %, dans les trois qualités du style peint et en cubes (moyenne) ; dragon de 97 points à 600 blocs (`ombre.gd`) | tenu : la tache peinte n'est pas nécessaire | le moteur Compatibility |
+| **3** | 36 forêts, une route de 120 blocs dans 35 ; aucun tronc touché ; pied à 0,27 bloc du sol au plus (`pas.gd`) | tenu, **de peu** : 0,03 bloc entre une jambe et un tronc | l'allure du pas à l'image |
+| **4** | 90 s à 12 blocs/s, 45 blocs de haut : jamais un carré de sol manquant à moins de 160 blocs devant (`vol.gd`, sans écran) | tenu pour le terrain | **la fluidité sur un vrai Mac** : à essayer avant G7 |
+
+Ce que l'essai 3 impose à G5 : les pieds se posent à 0,3 bloc au plus de part et d'autre de la ligne des coins, les jambes avancent le long des lignes et tournent d'équerre, jamais en biais (le tronc est au milieu de la cellule).
+Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés à son pied ; un joueur à l'ombre du relief n'a pas eu « son ombre », on réessaie.
+
 ---
 
 ## 9. Étapes
