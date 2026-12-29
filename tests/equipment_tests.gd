@@ -519,6 +519,37 @@ func _test_raft_edge() -> void:
 	await walk.call(Vector3.FORWARD)
 	t.physics_frame.disconnect(watch)
 	t.check(top[0] > 1.9, "une caisse au milieu du pont : il monte dessus (%.2f)" % top[0])
+	# Le radeau file, un autre à la barre : pareil dans les quatre sens ; un établi, jamais.
+	server._set_raft_block(r, Vector3i(2, 1, 1), Blocks.AIR)
+	for z in 4:
+		server._set_raft_block(r, Vector3i(0, 1, z), Blocks.AIR)
+	var middle := Vector3i(1, 1, 1)
+	r.driver_peer = 5
+	var helm := func() -> void:
+		r.throttle = 1.0
+		r.last_input_ms = Time.get_ticks_msec()
+	t.physics_frame.connect(helm)
+	for id: int in [Blocks.PLANKS, Blocks.WORKBENCH]:
+		server._set_raft_block(r, middle, id)
+		var tops: Array[float] = []
+		for way: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT]:
+			for i in 60: # il prend sa vitesse, le Passeur au bord
+				t._teleport(player, raft.next_transform * (Vector3(middle) + raft.cell_offset() + Vector3(0.5, 0.05, 0.5) - way * 0.95))
+				await t.physics_frame
+			t.check(absf(r.speed) > 2.0, "il file (%.1f)" % r.speed)
+			player.rotation.y = raft.global_rotation.y + atan2(-way.x, -way.z)
+			Input.action_press("move_forward")
+			var most := 0.0
+			for i in 25:
+				await t.physics_frame
+				most = maxf(most, player.global_position.y - raft.global_position.y)
+			Input.action_release("move_forward")
+			tops.append(snappedf(most, 0.01))
+		if id == Blocks.PLANKS:
+			t.check(tops.min() > 1.9, "radeau lancé, une planche se monte dans tous les sens (%s)" % [tops])
+		else:
+			t.check(tops.max() < 1.7, "radeau lancé, un établi jamais (%s)" % [tops])
+	t.physics_frame.disconnect(helm)
 	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)
 
