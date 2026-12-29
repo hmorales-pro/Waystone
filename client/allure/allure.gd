@@ -67,6 +67,12 @@ func matiere_minerai() -> Material:
 	return matiere_relief()
 
 
+## Ce que le dragon en vol met à l'ombre sur l'eau, qui ne reçoit pas les ombres : des traits
+## (monde, deux points chacun) et leur demi-largeur ; rien : il ne vole pas par ici.
+func ombre_en_vol(_points: PackedVector3Array, _gros: PackedFloat32Array) -> void:
+	pass
+
+
 ## L'eau (surface à y = WS.SEA_LEVEL, sommets sans couleur).
 func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())

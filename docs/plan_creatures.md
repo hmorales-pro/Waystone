@@ -546,6 +546,7 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - la première ombre est gardée dans le champ `great` du joueur (`shadow`, ou `shadow_tries`) et se dit une fois : « Une grande ombre passe sur toi. Lève les yeux. » **Pas de fait dans le carnet** : la page du dragon parle de son réveil, que ce joueur n'a peut-être pas vu ; à revoir avec les rencontres (G7) ;
 - le soir, entre 17 h 30 et 20 h, il va se coucher à 14-40 blocs de la pierre rallumée la plus proche d'un joueur, la tête vers elle, et rentre au matin. La place n'est pas sauvegardée : un monde rouvert la nuit le montre à son nid ;
 - une base à 48 blocs ou moins du nid : à la ronde suivante, il finit dans un autre nid ; rien n'est écrit avant qu'il y soit couché. Aucun autre nid : il reste, et l'on cherche de nouveau le lendemain ;
+- au-dessus de l'eau, qui ne reçoit pas les ombres, la sienne est peinte dans `eau.gdshader` (`Allure.ombre_en_vol`) : elle glisse sur les vagues et rejoint celle du sable ; vue d'un radeau, en `basse` aussi ;
 - pas vérifié : à deux vrais ordinateurs, la fluidité sur un vrai Mac, le style blocs à l'écran (la direction du soleil y est testée).
 
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord. G2 attend l'option du monde (étapes b2.1 et b2.2 du jalon 11) : d'ici là, la règle « grandes créatures » reste **fausse partout**, rien ne se voit et rien ne se sauvegarde ; seuls les tests l'allument. G5 suit. G6 et G7 attendent la fin des transports.

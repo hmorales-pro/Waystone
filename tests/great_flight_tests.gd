@@ -16,11 +16,33 @@ func run() -> void:
 	t._test("grandes créatures, vol : à l'abri, puis un jour sur deux", _test_sheltered)
 	t._test("grandes créatures, vol : le soir près d'une pierre, le matin au nid", _test_perch)
 	t._test("grandes créatures, vol : une base trop près, il change de nid", _test_moves)
+	t._test("grandes créatures, vol : son ombre sur l'eau", _test_water_shade)
 	t._test("grandes créatures, vol : le dragon en vol à l'écran", _test_actor_flight)
 
 
 func _place_on(shape: WorldShape, x: int, z: int) -> Vector3:
 	return Vector3(x + 0.5, maxi(shape.surface_height(x, z), WS.SEA_LEVEL), z + 0.5)
+
+
+## L'eau ne reçoit pas les ombres : la sienne y est peinte, là où le serveur la calcule.
+func _test_water_shade() -> void:
+	var strokes := DragonPose.flying().strokes()
+	var allure: Allure = load("res://client/allure/peint/allure.gd").new()
+	var eau: ShaderMaterial = allure.matiere_eau()
+	t.check(strokes[0].size() == 2 * allure.TRAITS_VOL and strokes[1].size() == allure.TRAITS_VOL, "autant de traits que le shader en lit")
+	var sun := DayCycle.sun_direction(NOON)
+	allure._soleil = sun
+	var body := Vector3(500, WS.SEA_LEVEL + 60, 500)
+	var points := PackedVector3Array()
+	for p: Vector3 in strokes[0]:
+		points.append(body + p)
+	allure.ombre_en_vol(points, strokes[1])
+	var box: Vector4 = eau.get_shader_parameter("vol_boite")
+	var feet := Vector2(body.x, body.z) - DragonRound.shade(NOON) * 60.0
+	t.check(eau.get_shader_parameter("nombre_vol") == allure.TRAITS_VOL and Rect2(box.x, box.y, box.z - box.x, box.w - box.y).has_point(feet), "elle est sous lui, du côté opposé au soleil")
+	t.check(box.z - box.x > 20.0 and box.z - box.x < 40.0, "large comme ses ailes (%.0f blocs)" % (box.z - box.x))
+	allure.ombre_en_vol(PackedVector3Array(), PackedFloat32Array())
+	t.check(eau.get_shader_parameter("nombre_vol") == 0, "posé ou parti, il n'en reste rien")
 
 
 ## Huit joueurs dispersés, servis en cinq rondes au plus, l'ombre à 8 blocs de chacun.

@@ -6,7 +6,7 @@ extends SceneTree
 ##     [--a=-12,-6,-3,-1,0,1,3,6,12] (secondes autour du passage de l'ombre)
 ##     [--film=-14,10] [--yeux=sol|ciel] (sol : son ombre ; ciel : lui ; sinon l'un puis l'autre)
 ##     [--depart] (au nid : a, film comptés depuis son départ) [--soir] (il se pose près d'une
-##     pierre : a, film comptés depuis qu'il touche le sol)
+##     pierre : a, film comptés depuis qu'il touche le sol) [--mer] (sur un radeau, au large)
 
 const Vues := preload("res://tools/vues.gd")
 const NOM := "__vues"
@@ -20,6 +20,7 @@ var film := Vector2(INF, -INF)
 var yeux := ""
 var depart := false
 var soir := false
+var mer := false
 
 
 func _initialize() -> void:
@@ -35,6 +36,7 @@ func _initialize() -> void:
 			"--yeux": yeux = v
 			"--depart": depart = true
 			"--soir": soir = true
+			"--mer": mer = true
 	_run.call_deferred()
 
 
@@ -74,12 +76,21 @@ func _run() -> void:
 				s.lit = true
 				at = GreatSites.eye_at(shape, s.pos, Vector3(GreatSites.perch(shape, s.pos))) - Vector3.UP * WS.PLAYER_EYE_HEIGHT
 				break
+	if mer:
+		at = _large(server, nest)
 	print("VUE nid %s, joueur %s à %.0f blocs" % [nest, at, at.distance_to(nest)])
 	server.put_player_at(me, at + Vector3.UP * 0.3)
 	for i in 20:
 		await process_frame
 	while player.waiting_for_terrain or game.hud.veil.up:
 		await process_frame
+	if mer:
+		server.handle_summon_raft(me.peer_id, at, 0.0)
+		while game.rafts.is_empty():
+			await process_frame
+		var raft: Raft = game.rafts.values()[0]
+		server.put_player_at(me, raft.seat_global_position() + Vector3.UP * 0.1)
+		print("VUE à bord : ", raft.global_position)
 	game.hud.visible = false
 	for i in 60:
 		await process_frame
@@ -153,6 +164,21 @@ func _pre(shape: WorldShape, nest: Vector3) -> Vector3:
 			if y > WS.SEA_LEVEL + 1 and GreatSites.flat_ground(shape, Vector2i(x, z), 12, 4).x >= 0 and not GreatSites.has_tree(shape, Vector2i(x, z), 9) \
 					and HerdSites.sight_clear(shape, eye, eye + DayCycle.sun_direction(heure + 0.03) * 160.0):
 				return Vector3(x + 0.5, y, z + 0.5)
+	return nest
+
+
+## De l'eau libre, au plus près de `loin` blocs du nid.
+func _large(server: GameServer, nest: Vector3) -> Vector3:
+	for r in range(0, 900, 40):
+		for i in 24:
+			var way := Vector2.from_angle(TAU * i / 24.0) * (loin + r)
+			var p := Vector3(nest.x + way.x, WS.SEA_LEVEL, nest.z + way.y)
+			if not Rect2(60, 60, WS.WORLD_SIZE - 120, WS.WORLD_SIZE - 120).has_point(Vector2(p.x, p.z)) \
+					or server.world.shape.surface_height(floori(p.x), floori(p.z)) > WS.SEA_LEVEL - 5:
+				continue
+			var water: Variant = server.vehicles.find_open_water(p, 12.0)
+			if water != null:
+				return water
 	return nest
 
 

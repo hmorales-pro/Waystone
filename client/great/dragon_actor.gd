@@ -12,6 +12,7 @@ const LOOK_SPEED := 1.7
 
 var field: GreatField
 var view := DragonView.new()
+var _allure: Allure
 ## Ce qui se voit en ce moment (tests et captures).
 var eyes := 0.0
 var shed := 0.0
@@ -40,7 +41,8 @@ var _watches := 0.0 # secondes où il garde encore les yeux ouverts, une fois po
 
 
 func _ready() -> void:
-	view.dress(field.world.relief.allure if field.world.relief != null else Allure.new())
+	_allure = field.world.relief.allure if field.world.relief != null else Allure.new()
+	view.dress(_allure)
 	view.set_fineness(VisualSettings.quality(), false)
 	add_child(view)
 	_curl()
@@ -168,6 +170,23 @@ func play(now: float, delta: float) -> void:
 			view.set_fineness(VisualSettings.quality(), far)
 	_head = pose.bones(1.0)[DragonPose.BONE_HEAD].origin
 	view.show_pose(pose, eyes, vein, shed, garden, open)
+	_shade_water(pose, open)
+
+
+func _exit_tree() -> void:
+	_allure.ombre_en_vol(PackedVector3Array(), PackedFloat32Array())
+
+
+## L'eau ne reçoit pas les ombres : on lui dit où passe la sienne.
+func _shade_water(pose: DragonPose, open: float) -> void:
+	var points := PackedVector3Array()
+	var wide := PackedFloat32Array()
+	if open > 0.05 and view.visible:
+		var strokes := pose.strokes()
+		for p: Vector3 in strokes[0]:
+			points.append(transform * p)
+		wide = strokes[1]
+	_allure.ombre_en_vol(points, wide)
 
 
 ## Couché : il respire ; éveillé, il suit des yeux qui passe, et ferme les paupières la nuit.

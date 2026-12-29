@@ -310,6 +310,31 @@ func look(yaw: float, pitch: float, k: float) -> void:
 	v[HEAD + 1] = lerpf(v[HEAD + 1], pitch, k)
 
 
+## Sa silhouette en quatorze traits, pour son ombre sur l'eau : [deux points par trait (repère
+## du corps), demi-largeurs]. Le corps en quatre, puis chaque lauze des ailes.
+func strokes() -> Array:
+	var points := PackedVector3Array()
+	var wide := PackedFloat32Array()
+	var at := spine()
+	for part: Array in [[0, 5, 0.35], [5, HIP, 0.75], [HIP, CHEST + 2, 1.2], [CHEST + 2, S, 0.7]]:
+		points.append(at[part[0]])
+		points.append(at[part[1]])
+		wide.append(part[2])
+	var f := _frame(at[CHEST], CHEST)
+	for l in 2 * LAUZES:
+		var i := WINGS + l * 15
+		var a := f * take(i)
+		var b := f * take(i + 3)
+		var half := a.distance_to(b) * 0.5
+		var front := (a + b) * 0.5
+		var back := f * take(i + 12)
+		var way := (back - front).normalized()
+		points.append(front + way * half * 0.7) # le bout arrondi ne dépasse pas le bord
+		points.append(back)
+		wide.append(half)
+	return [points, wide]
+
+
 # --- Os ------------------------------------------------------------------------------------
 
 ## Repères des os dans celui du corps. `eyes` : 0 fermés, 1 ouverts.
