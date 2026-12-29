@@ -157,6 +157,10 @@ var _input_resend_timer := 0.0
 var lets_drift := false
 var _headway := 0.0 # vitesse vue vers l'avant, lissée : un état en retard ne la coupe pas
 const HEADWAY_FOLLOW := 6.0
+const WALK_KEYS: Array[StringName] = [&"move_left", &"move_right", &"move_forward", &"move_back"]
+## Les touches de déplacement tenues à la barre. Lâcher la barre en avançant, c'est garder le
+## doigt sur l'une d'elles : si elle le faisait marcher aussitôt, il irait droit à l'eau.
+var _helm_keys: Array[StringName] = []
 ## Cap du radeau à la barre à l'image précédente, et virage lissé (avatar).
 var _helm_last_yaw := 0.0
 var _helm_turn := 0.0
@@ -1227,7 +1231,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		_report_position(delta)
 		return
-	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
+	var input_dir := _walk_input() if captured else Vector2.ZERO
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	# Un appui plus court qu'une image compte aussi : l'ordinateur peut peiner.
 	var jump := captured and (Input.is_action_pressed("jump") or Input.is_action_just_pressed("jump"))
@@ -1597,6 +1601,16 @@ func _keep_inside_world() -> void:
 		global_position = p
 
 
+## Où les touches le mènent (x : à droite, y : en arrière) : sans celles qui menaient encore
+## le radeau quand il a lâché la barre (_helm_keys), tant qu'il ne les a pas relâchées.
+func _walk_input() -> Vector2:
+	if _helm_keys.is_empty():
+		return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	_helm_keys = _helm_keys.filter(func(key: StringName) -> bool: return Input.is_action_pressed(key))
+	var pull := func(key: StringName) -> float: return 0.0 if _helm_keys.has(key) else Input.get_action_strength(key)
+	return Vector2(pull.call(&"move_right") - pull.call(&"move_left"), pull.call(&"move_back") - pull.call(&"move_forward")).limit_length()
+
+
 ## À la barre : le joueur reste à sa place à l'arrière du radeau, et ses
 ## touches de déplacement deviennent les consignes envoyées au serveur.
 func _drive(captured: bool, delta: float) -> void:
@@ -1605,6 +1619,7 @@ func _drive(captured: bool, delta: float) -> void:
 		return
 	velocity = Vector3.ZERO
 	global_position = driving_raft.seat_global_position()
+	_helm_keys = WALK_KEYS.filter(func(key: StringName) -> bool: return Input.is_action_pressed(key))
 	_headway = lerpf(_headway, driving_raft.headway_seen(), 1.0 - exp(-HEADWAY_FOLLOW * delta))
 	lets_drift = captured and Input.is_action_pressed("move_forward") and _headway >= WS.DRIFT_LEAVE_SPEED
 	var throttle := Input.get_axis("move_back", "move_forward") if captured else 0.0

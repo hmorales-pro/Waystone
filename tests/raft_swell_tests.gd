@@ -48,6 +48,7 @@ func run() -> void:
 	t._test("ancre et courant : bâtir pendant la dérive", _test_build_adrift)
 	t._test("ancre et courant : sauvé en filant, rouvert à l'ancre, le fichier d'avant", _test_saved_adrift)
 	await t._test_async("radeau à la dérive en partie : l'aide de la barre, l'ancre, le voyage", _test_drift_play)
+	await t._test_async("radeau en partie : lâcher la barre en avançant, la touche encore tenue, sans tomber à l'eau", _test_key_still_held)
 	await t._test_async("houle en partie : l'horizon droit, l'option, se hisser au creux et à la crête", _test_swell_play)
 
 
@@ -684,6 +685,58 @@ func _test_drift_play() -> void:
 		await t.physics_frame
 	t.check(r.anchored and raft.is_moored() and r.position == from, "à l'eau : il jette l'ancre et attend")
 	t.check(_heard(hud, "L'ancre est jetée : tu es à l'eau."), "et on le lui dit (%s)" % [hud.get_notification_texts()])
+	t._stop_game()
+	await t.process_frame
+	t._cleanup_test_world()
+
+
+## Un petit pont, son barreur à 1,3 bloc de l'arrière : la touche « avancer » gardée une
+## seconde et demie de trop le menait à l'eau, et l'ancre tombait.
+func _test_key_still_held() -> void:
+	if not await t._start_game():
+		return
+	var game: Node = t._game
+	var player: Player = game.local_player
+	var server: GameServer = game.server
+	var me := WS.SERVER_PEER_ID
+	var center: Vector3 = v.open_sea(server.vehicles, 60.0)
+	player.flying = true
+	t._teleport(player, center + Vector3(0, 1, 0))
+	server.handle_summon_raft(me, center, 0.0)
+	var raft: Raft = game.rafts.values()[0]
+	var r := server.vehicles.get_raft(raft.raft_id)
+	player.flying = false
+	t._teleport(player, raft.global_transform * (raft.shape.seat + Vector3(0, 0.05, 0)))
+	await t._frames(20)
+	t.check(server.handle_drive(me, raft.raft_id) == "", "à la barre")
+	player.rotation.y = raft.global_rotation.y
+	Input.action_press("move_forward")
+	for i in 90:
+		await t.physics_frame
+	player.rotation.y = raft.global_rotation.y
+	var stood := raft.global_transform.affine_inverse() * player.global_position
+	player.toggle_helm()
+	var wet := false
+	for i in 90:
+		await t.physics_frame
+		wet = wet or player.in_water
+	var stands := raft.global_transform.affine_inverse() * player.global_position
+	t.check(not wet and player.driving_raft == null and not r.anchored and stands.distance_to(stood) < 0.1, "la touche tenue une seconde et demie de plus : il reste où il est, et file (%.2f)" % stands.distance_to(stood))
+	# Une autre touche le fait marcher tout de suite, elle ; et celle-ci, une fois relâchée.
+	Input.action_press("move_right")
+	for i in 12:
+		await t.physics_frame
+	Input.action_release("move_right")
+	var side := raft.global_transform.affine_inverse() * player.global_position
+	t.check(absf(side.x - stands.x) > 0.3 and absf(side.z - stands.z) < 0.15, "un pas de côté : il le fait, sans avancer (%s)" % (side - stands))
+	Input.action_release("move_forward")
+	await t._frames(3)
+	Input.action_press("move_forward")
+	for i in 12:
+		await t.physics_frame
+	Input.action_release("move_forward")
+	var walked := raft.global_transform.affine_inverse() * player.global_position
+	t.check(walked.z < side.z - 0.3, "relâchée puis reprise, elle le fait marcher (%.2f)" % (side.z - walked.z))
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
