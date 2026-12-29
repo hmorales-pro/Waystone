@@ -473,8 +473,38 @@ func _test_surface() -> void:
 	var dehors := ["eau.gdshader", true, true]
 	var dedans := ["eau_dessous.gdshader", false, false]
 	t.check(vu == [dehors, dedans, dehors, dedans], "la surface passée dans les deux sens (%s)" % [vu])
+	_test_near_bottom(t._game.world)
 	t._stop_game()
 	t.check(eau.shader.resource_path.get_file() == "eau.gdshader" and not allure._dans_l_eau, "partie quittée sous l'eau : la mer redevient ce qu'elle est à terre")
+
+
+## Au ras du fond montré, qui passe souvent plus bas que le dessus des blocs : là se pose la
+## caméra de dos. On y est sous l'eau ; un peu plus bas, dans le sol ; dans un trou à sec du
+## rivage, à l'air.
+func _test_near_bottom(world: World) -> void:
+	const LAME := 0.5 # moins d'eau que cela : la grève mouillée, où l'œil est à la surface
+	var shape := world.shape
+	var au_ras := 0
+	var dans_un_bloc := 0
+	var dehors := []
+	var dessous := 0
+	for z in range(8, carte.COTE - 8, 3):
+		for x in range(8, carte.COTE - 8, 3):
+			var p := Vector2(ANSE.x + x + 0.37, ANSE.y + z + 0.71)
+			var fond := world.shown_floor(p.x, p.y, WS.SEA_LEVEL)
+			if is_nan(fond) or fond > WS.SEA_LEVEL - LAME or shape.surface_height(floori(p.x), floori(p.y)) > WS.SEA_LEVEL:
+				continue
+			for haut: float in [0.05, 0.25]:
+				var oeil := Vector3(p.x, fond + haut, p.y)
+				au_ras += 1
+				dans_un_bloc += int(ShownGround.is_relief(world.get_block(Vector3i(oeil.floor()))))
+				if not UnderwaterTint.is_under(world, oeil):
+					dehors.append(oeil)
+			var sous := Vector3(p.x, fond - 0.1, p.y)
+			dessous += int(ShownGround.is_relief(world.get_block(Vector3i(sous.floor()))) and UnderwaterTint.is_under(world, sous))
+	t.check(au_ras > 200 and dans_un_bloc > au_ras / 20 and dehors.is_empty(),
+		"au ras du fond, on est sous l'eau (%d yeux, dont %d dans la case d'un bloc ; pris pour l'air : %s)" % [au_ras, dans_un_bloc, dehors.slice(0, 5)])
+	t.check(dessous == 0, "dans le sol, non (%d)" % dessous)
 
 
 ## Une case au large, sous quatre blocs d'eau au moins.

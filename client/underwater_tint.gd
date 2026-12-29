@@ -28,6 +28,29 @@ func _process(_delta: float) -> void:
 	visible = is_instance_valid(player) and not player.waiting_for_terrain and filming != null and is_under(world, filming.global_position)
 
 
-## Vrai si l'image prise d'`eye` est sous la surface de l'eau.
+## Vrai si l'image prise d'`eye` est sous la surface de l'eau : dans une case d'eau, ou dans
+## celle d'un bloc du fond, là où le fond que l'on voit passe plus bas (la caméra de dos s'y
+## pose souvent).
 static func is_under(world_: World, eye: Vector3) -> bool:
-	return eye.y < WS.SEA_LEVEL and world_ != null and world_.is_ready_for_play() and world_.get_block(Vector3i(eye.floor())) == Blocks.WATER
+	if eye.y >= WS.SEA_LEVEL or world_ == null or not world_.is_ready_for_play():
+		return false
+	var cell := Vector3i(eye.floor())
+	var here := world_.get_block(cell)
+	if here == Blocks.WATER:
+		return true
+	if not ShownGround.is_relief(here):
+		return false
+	# Le plus haut sol montré sous la mer est sous l'œil : rien de solide entre l'eau et lui.
+	var bottom := world_.shown_floor(eye.x, eye.z, WS.SEA_LEVEL)
+	if not bottom < eye.y:
+		return false
+	var water := false
+	for side in AROUND:
+		if world_.get_block(cell + side) == Blocks.AIR:
+			return false # le flanc d'un trou à sec, au bord de l'eau
+		water = water or world_.get_block(Vector3i(cell.x + side.x, WS.SEA_LEVEL - 1, cell.z + side.z)) == Blocks.WATER
+	return water
+
+
+## Au bord, la colonne elle-même n'a pas de case d'eau : la nappe lui vient d'à côté.
+const AROUND: Array[Vector3i] = [Vector3i.ZERO, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]
