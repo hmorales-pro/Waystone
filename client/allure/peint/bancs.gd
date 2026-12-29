@@ -90,9 +90,10 @@ func _process(delta: float) -> void:
 
 
 ## Une nuit passée en dormant avance l'heure de bien plus qu'on ne peut rattraper : les
-## bancs s'effacent, et reparaissent là où tous les voient.
+## bancs s'effacent, et reparaissent là où tous les voient. L'heure arrêtée (une image que
+## l'on prend) n'y fait rien : ils nagent.
 func _a_l_heure(delta: float) -> void:
-	var loin := not is_nan(_heure) and absf(retard(_heure, jeu.sky.time)) > SAUT
+	var loin: bool = jeu.sky.running and not is_nan(_heure) and absf(retard(_heure, jeu.sky.time)) > SAUT
 	_la = move_toward(_la, 0.0 if loin else 1.0, delta * 2.0)
 	_heure = a_l_heure(NAN if loin and _la == 0.0 else _heure, jeu.sky.time, delta)
 	matiere.set_shader_parameter("heure", _heure)

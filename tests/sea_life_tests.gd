@@ -206,6 +206,25 @@ func _test_shared_clock() -> void:
 		h = apres
 	t.check(plies == 1 and saut < 0.06, "l'horloge se replie sans que rien ne saute (%.3f bloc en une image)" % saut)
 	t.check(absf(bancs.retard(10.0, 25.0 / WS.DAY_LENGTH) - 15.0) < 0.001 and absf(bancs.retard(WS.FISH_CYCLE - 2.0, 3.0 / WS.DAY_LENGTH) - 5.0) < 0.001, "son retard se compte par le plus court")
+	# Une nuit que l'on dort : effacés, puis de nouveau là, à l'heure ; l'heure arrêtée : ils nagent.
+	var qui := Node3D.new()
+	var jeu := _Jeu.new(qui)
+	var b: Node = bancs.new()
+	b.jeu = jeu
+	b.matiere = ShaderMaterial.new()
+	var moins := [1.0, 1.0]
+	for essai in 2:
+		jeu.sky.running = essai == 1
+		for k in 1200:
+			if essai == 1:
+				jeu.sky.time += (1.0 / 60.0 + (300.0 if k == 60 else 0.0)) / WS.DAY_LENGTH
+			b._a_l_heure(1.0 / 60.0)
+			moins[essai] = minf(moins[essai], b._la)
+		b._heure = NAN if essai == 0 else b._heure
+	t.check(moins == [1.0, 0.0] and b._la == 1.0 and absf(bancs.retard(b._heure, jeu.sky.time)) < 0.1, "l'heure saute : ils s'effacent, puis reviennent à l'heure ; elle s'arrête : ils restent (%s)" % [moins])
+	b.free()
+	jeu.free()
+	qui.free()
 
 
 ## Le cap de chacun est celui du banc, à vingt degrés près, et c'est là qu'il va.
@@ -262,9 +281,15 @@ func _test_scare() -> void:
 	qui.free()
 
 
+class _Ciel extends RefCounted:
+	var time := 3.4
+	var running := true
+
+
 class _Jeu extends Node:
 	var local_player: Node3D
 	var remote_players := {}
+	var sky := _Ciel.new()
 
 	func _init(qui: Node3D) -> void:
 		local_player = qui
