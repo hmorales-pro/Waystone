@@ -416,10 +416,12 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Parti à bord d'un radeau : il y revient, où que le radeau soit allé. Sinon,
 		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus ; dans un
-		# arbre qui a repoussé depuis : à côté.
+		# arbre qui a repoussé depuis, ou là où le dragon s'est recouché : à côté.
 		if not _put_back_aboard(p) and waystone_keeper != null:
 			waystone_keeper.unstick(p)
 			grove_keeper.unstick(p)
+			if great_keeper != null:
+				great_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0

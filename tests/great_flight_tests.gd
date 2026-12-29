@@ -257,7 +257,7 @@ func _test_first_shadow() -> void:
 	for id: int in server.players:
 		var p: ServerPlayer = server.players[id]
 		t.check(p.great.has("shadow") or p != server.players[22] and SaveData.int_of(p.great.get("shadow_tries")) == 1, "%s : %s" % [p.nickname, p.great])
-	t.check(server.players[22].great.has("shadow"), "qui ne bouge pas a eu son ombre")
+	t.check(server.players[22].great.has("shadow") and server.players[22].journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "qui ne bouge pas a eu son ombre, et sa page avec")
 	t.check(near[0] <= WS.GREAT_SHADOW_NEAR, "qui marche tout droit l'a sur lui, à %.1f blocs près" % near[0])
 	# Son dernier regard est 2,5 s avant : un demi-tour à cet instant fait 20 blocs, et il
 	# reviendra demain.
@@ -368,12 +368,19 @@ func _test_perch() -> void:
 		return range(-5, 6).any(func(x: int) -> bool: return keeper.build_refusal(Vector3i(at.floor()) + Vector3i(x, 0, 0)) == GreatKeeper.LYING_REFUSAL)
 	t.check(refused.call(lies) and not refused.call(nest), "là, on ne creuse pas sous lui ; son nid vide est libre")
 	t.check(keeper._home() == Vector3i(nest.floor()), "son nid reste son nid")
+	var back: Vector3 = keeper.nest.place * (keeper.nest.body.rings[12][0] as Vector3)
+	late.position = Vector3(back.x, keeper.nest.top_at(back.x, back.z) + 0.01, back.z)
+	p.position = nest
 	server.set_world_time(ceilf(server.world_time) + WS.WAKE_PHASE + 0.02)
 	await _live(server, func() -> bool: return keeper.flight != null, 5.0)
-	t.check(keeper.flight != null, "au matin, il rentre")
+	t.check(keeper.flight != null and _is_beside(late, lies), "au matin, il rentre ; qui était sur lui est posé à côté")
 	await _live(server, func() -> bool: return keeper.flight == null, 250.0)
-	t.check(keeper.nest.place.origin.distance_to(nest) < 0.01, "à son nid")
+	t.check(keeper.nest.place.origin.distance_to(nest) < 0.01 and _is_beside(p, nest), "à son nid ; qui s'y trouvait lui a fait place")
 	_end(server)
+
+
+static func _is_beside(p: ServerPlayer, at: Vector3) -> bool:
+	return Vector2(p.position.x - at.x, p.position.z - at.z).length() > DragonNest.HALF
 
 
 ## Les rochers veinés montrent un filon à suivre : il ne s'y couche pas.
@@ -473,7 +480,13 @@ func _test_built_while_away() -> void:
 	var away: Vector3 = _meadows(server, [150.0])[0]
 	keeper._rest(GreatBeasts.DRAGON, away, 0.0)
 	await _laid(keeper)
+	# On y bâtit pendant que son retour se calcule : il ne part pas.
+	keeper._prepare(home, [], INF)
 	var hut := _build(server, home, 2, 3)
+	WorkerThreadPool.wait_for_task_completion(keeper._planning)
+	keeper._planning = -1
+	keeper._take_off()
+	t.check(keeper._planned.has("flight") and keeper.flight == null, "une cabane posée à l'instant où il partait : il reste où il est")
 	var cut := keeper.nest.place.origin.distance_to(away)
 	server.set_world_time(2.0 + WS.WAKE_PHASE + 0.02)
 	await _live(server, func() -> bool: return keeper.flight != null, 10.0)
@@ -482,6 +495,7 @@ func _test_built_while_away() -> void:
 	var lands := Vector3i((keeper.doing[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0].floor())
 	t.check(keeper.build_refusal(lands + Vector3i.UP) == GreatKeeper.COMING_REFUSAL and keeper.build_refusal(lands + Vector3i(0, 1, 9)) == ""
 		and GameServer.is_refusal_text(GameServer.refusal_text(GreatKeeper.COMING_REFUSAL)), "en vol, sa place l'attend : « %s »" % GameServer.refusal_text(GreatKeeper.COMING_REFUSAL))
+	t.check(server.bases.creation_refusal(p, lands + Vector3i(9, 1, 0)) == GreatKeeper.NEAR_AWAKE_REFUSAL, "ni base : « %s »" % GreatKeeper.NEAR_AWAKE_REFUSAL)
 	var field := GreatField.new()
 	field.setup(bytes_to_var(var_to_bytes(keeper.network_state())))
 	var agree := true
