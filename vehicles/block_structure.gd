@@ -21,6 +21,7 @@ class Drawing:
 	var _allure: Allure # null : en cubes
 	var _work: OuvrageMesh
 	var _left: Dictionary # ce qu'aucune allure ne dessine
+	var _sills: ArrayMesh # le dedans peint derrière les portes
 
 	func _init(shown: Dictionary, allure: Allure) -> void:
 		_shown = shown
@@ -31,9 +32,20 @@ class Drawing:
 		if _allure != null:
 			_work = OuvrageMesh.new()
 			_left = _work.construire_a_bord(_shown, _allure)
+			_sills = _allure.huis_a_bord(_shown, _work)
 
 	func mesh() -> Mesh:
 		return BlockStructure._cubes(_left, _work.maillage(_allure, true) if _work != null else null)
+
+	## Le dedans peint des portes, à montrer à part (il ne porte pas d'ombre), ou null.
+	func sills() -> MeshInstance3D:
+		if _sills == null:
+			return null
+		var mi := MeshInstance3D.new()
+		mi.mesh = _sills
+		mi.material_override = _allure.matiere_seuil()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return mi
 
 	## Feux allumés (haut des flammes, coordonnées locales) : leur fumée s'y met.
 	func hearths() -> PackedVector3Array:
