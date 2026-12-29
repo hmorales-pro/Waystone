@@ -3282,6 +3282,39 @@ const GREAT_GIANT_FLOAT := 0.27
 const GREAT_GIANT_TURN := 1.6
 const GREAT_GIANT_TIGHT := 0.4
 const GREAT_GIANT_LOOKS := 4000
+## Le géant, ses nuits : une sur GREAT_GIANT_EVERY, et la première de chacun en forêt (ou à
+## GREAT_GIANT_FOREST blocs d'elle ; essayée GREAT_GIANT_TRIES fois) ; il part après FROM,
+## s'assied à SIT (phases du jour), et ne part pas s'il lui reste moins de LEAST secondes.
+const GREAT_GIANT_EVERY := 3
+const GREAT_GIANT_FOREST := 30
+const GREAT_GIANT_TRIES := 3
+const GREAT_GIANT_FROM := 0.80
+const GREAT_GIANT_SIT := 0.235
+const GREAT_GIANT_LEAST := 180.0
+const GREAT_GIANT_RETRY := 10.0
+## D'où il part et où il passe (blocs, autour de celui qu'il vient voir).
+const GREAT_GIANT_AWAY_LEAST := 100.0
+const GREAT_GIANT_AWAY_MOST := 140.0
+const GREAT_GIANT_PASS_LEAST := 30.0
+const GREAT_GIANT_PASS_MOST := 60.0
+## Quelqu'un d'immobile (moins de STILL_SPEED) depuis STILL secondes à GREAT_GIANT_NEAR
+## blocs : il s'arrête et se penche WELCOME secondes ; ensuite il ne s'arrête plus pour les
+## mêmes avant AGAIN secondes. Personne à LEFT blocs depuis un moment : il repart.
+const GREAT_GIANT_NEAR := 12.0
+const GREAT_GIANT_STILL := 4.0
+const GREAT_GIANT_STILL_SPEED := 1.0
+const GREAT_GIANT_WELCOME := 120.0
+const GREAT_GIANT_AGAIN := 90.0
+const GREAT_GIANT_LEFT := 24.0
+## Quelqu'un à UNDER blocs de là où son pied va se poser : il le garde en l'air, PATIENT
+## secondes au plus.
+const GREAT_GIANT_UNDER := 2.0
+const GREAT_GIANT_PATIENT := 30.0
+## Il est rencontré (carnet) quand on le regarde à SEEN blocs ou moins ; assis, il reste
+## tant que quelqu'un est à STAYS blocs.
+const GREAT_GIANT_SEEN := 64.0
+const GREAT_GIANT_HEARD := 80.0
+const GREAT_GIANT_STAYS := 200.0
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
 ## rejoint, écart (secondes) au-delà duquel elle saute.
 const GREAT_CLOCK_INTERVAL := 5.0

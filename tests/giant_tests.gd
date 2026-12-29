@@ -1,4 +1,4 @@
-extends "res://tests/great_tests.gd"
+extends "res://tests/great_flight_tests.gd"
 ## Tests du géant de mousse (docs/plan_creatures.md §3.3 et §9, étape G5) : sa marche, là où
 ## il pose les pieds, son corps. "--only=géant de mousse".
 
@@ -12,6 +12,12 @@ func run() -> void:
 	t._test("géant de mousse : rien de bâti sous ses pas", _test_kept)
 	t._test("géant de mousse : ce qui ne se lit pas", _test_bad)
 	t._test("géant de mousse : son corps", _test_giant_body)
+	t._test("géant de mousse : le pied qu'il garde en l'air", _test_lift)
+	t._test("géant de mousse : ses nuits, d'où il part, où il passe", _test_nights)
+	t._test("géant de mousse : il vient la nuit, et s'assied à l'aube", _test_visit)
+	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
+	t._test("géant de mousse : on bâtit devant lui", _test_built)
+	t._test("géant de mousse : muet tant qu'il ne se montre pas", _test_mute)
 
 
 static func _line(n: int, turn_at := 99) -> PackedVector3Array:
@@ -176,3 +182,250 @@ func _test_giant_body() -> void:
 			low = minf(low, bones[GiantPose.PELVIS].origin.y)
 	t.check(gap < 0.08 and loose < 0.08, "aucun membre ne se détache (jambes %.3f, bras %.3f)" % [gap, loose])
 	t.check(low > 5.5, "il ne s'assied pas en marchant (%.1f)" % low)
+
+
+func _test_lift() -> void:
+	var plain := GiantWalk.make(_line(8), 0.0)
+	var walk := GiantWalk.make(_line(8), 0.0, {}, {3: 5.0})
+	t.check(is_equal_approx(walk.duration, plain.duration + 5.0 + WS.GREAT_GIANT_STEP * 0.3), "il prend son temps (%.1f s)" % walk.duration)
+	t.check(is_equal_approx(walk.moment(17.0).t, 0.5) and walk.feet(walk.moment(17.0))[0]["air"] > 0.8, "le pied en l'air, il attend")
+	var most := 0.0
+	var before := walk.body(walk.moment(12.0)).origin
+	for k in range(1, 400):
+		var at := walk.body(walk.moment(12.0 + k * 0.05)).origin
+		most = maxf(most, at.distance_to(before) / 0.05)
+		before = at
+	t.check(most < 1.8, "sans à-coup (%.2f)" % most)
+	t.check(walk.moment(30.0).step == 4 and walk.body(walk.moment(60.0)).origin.distance_to(plain.body(plain.moment(60.0)).origin) < 0.001, "puis il finit son chemin")
+	# Assis au bout, il se relève la nuit d'après.
+	t.check(walk.seat(walk.moment(walk.duration + 20.0)) == 1.0 and walk.seat(walk.moment(20.0)) == 0.0, "au bout, il s'assied")
+	var up := GiantWalk.make(_line(8), 0.0, {1: GiantWalk.SIT}, {}, 1)
+	t.check(up.seat(up.moment(0.0)) == 1.0 and up.seat(up.moment(GiantWalk.SIT)) == 0.0 and up.bow(up.moment(4.0)) == 0.0, "il se relève sans se pencher")
+	var other := GiantWalk.from_network(up.to_network())
+	t.check(other.rises == 1 and other.halts == up.halts, "et chacun le voit se relever")
+
+
+func _test_nights() -> void:
+	t.check(DayCycle.night_number(1.9) == DayCycle.night_number(2.2) and DayCycle.night_number(2.26) == 3, "une nuit va d'une aube à l'autre")
+	var came := 0
+	for s in 40:
+		for n in 30:
+			came += int(GiantNight.comes(s, n))
+	t.check(absf(came / 1200.0 - 1.0 / WS.GREAT_GIANT_EVERY) < 0.05, "une nuit sur trois (%d sur 1200)" % came)
+	ShownGround.prepare_tables()
+	var made := 0
+	var sought := 0
+	var seen := 0
+	var bad := []
+	for s in 4: # cinquante : tools/creatures/nuits_geant.gd
+		var shape := WorldShape.new(s + 300)
+		var spot := _forest_spot(shape, s)
+		if spot == Vector3.ZERO:
+			continue
+		sought += 1
+		var eyes := [[spot + Vector3.UP * WS.PLAYER_EYE_HEIGHT, 0.3]]
+		var plan := GiantNight.plan(GiantSites.make(shape), spot, eyes, Vector2(spot.x + 300, spot.z), 60, s)
+		if plan.is_empty():
+			continue
+		made += 1
+		var pts: PackedVector3Array = plan["points"]
+		var from := Vector2(pts[0].x - spot.x, pts[0].z - spot.z).length()
+		var near := GiantNight.closest(pts, Vector2(spot.x, spot.z))
+		if from < 100.0 or from > 142.0 or near < 30.0 or near > 60.0 or not GiantNight.is_hidden(shape, pts[0], eyes, true) or pts.size() > 60:
+			bad.append([s, from, near, pts.size()])
+		seen += int(GiantNight.sights(shape, eyes[0][0], pts) > 0)
+		for i in range(2, pts.size()):
+			if pts[i].distance_to(pts[i - 2]) < 1.0:
+				bad.append([s, "demi-tour", i])
+	t.check(made >= sought - 1 and sought >= 3, "un chemin dans %d forêts sur %d" % [made, sought])
+	t.check(seen >= made - 1, "d'où l'on est, on le voit passer entre les arbres (%d sur %d)" % [seen, made])
+	t.check(bad.is_empty(), "départ à 100-140 blocs, hors de vue ; passage à 30-60 (%s)" % [bad])
+
+
+## Un endroit en pleine forêt, à découvert ; ZERO s'il n'y en a pas.
+static func _forest_spot(shape: WorldShape, luck: int) -> Vector3:
+	for i in 400:
+		var h := WorldFeatures.hash2(luck, i, 9)
+		var x := 250 + h % (WS.WORLD_SIZE - 500)
+		var z := 250 + (h >> 12) % (WS.WORLD_SIZE - 500)
+		var woods := 0
+		for k in 8:
+			var p := Vector2(x, z) + Vector2.from_angle(TAU * k / 8.0) * 50.0
+			woods += int(shape.biome_at(floori(p.x), floori(p.y)) == Biomes.FOREST)
+		if woods >= 7 and shape.biome_at(x, z) == Biomes.FOREST:
+			return Vector3(x + 0.5, shape.surface_height(x, z), z + 0.5)
+	return Vector3.ZERO
+
+
+## Le serveur, la nuit, et quelqu'un en forêt.
+func _night_server(phase := 0.81) -> GameServer:
+	GreatKeeper.giant_early = true
+	var server := await _ready_server(phase)
+	GreatKeeper.giant_early = false
+	var p := ServerPlayer.new(20, "Ana", "")
+	p.arrived = true
+	p.position = _forest_spot(server.world.shape, 1)
+	server.players[20] = p
+	server.great_keeper.giant.pace = func(_p: ServerPlayer) -> float: return 3.0
+	return server
+
+
+## Le temps passe, à pas fixe ; un chemin qui se prépare ne le retarde pas.
+func _pass(server: GameServer, until: Callable, most: float, each := Callable()) -> bool:
+	var keeper := server.great_keeper
+	keeper.set_physics_process(false)
+	var end := keeper.clock + most
+	while keeper.clock < end and not until.call():
+		if keeper.giant._task >= 0:
+			keeper.giant.finish()
+			keeper.giant._take_plan()
+		server.world_time += 0.25 / WS.DAY_LENGTH
+		if each.is_valid():
+			each.call()
+		keeper._since_check = 0.0
+		keeper._physics_process(0.25)
+	await t.process_frame
+	return until.call()
+
+
+func _test_visit() -> void:
+	var server := await _night_server(0.6)
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var p: ServerPlayer = server.players[20]
+	t.check(p.position != Vector3.ZERO, "une forêt")
+	await _pass(server, func() -> bool: return giant.walk != null, 60.0)
+	t.check(giant.walk == null and not keeper.doing.has(GreatBeasts.GIANT), "absent le jour")
+	server.world_time = 0.81
+	t.check(await _pass(server, func() -> bool: return giant.walk != null, 40.0), "la première nuit en forêt, il vient")
+	if giant.walk == null:
+		_end(server)
+		return
+	t.check(GiantWalk.from_network(keeper.entry(GreatBeasts.GIANT)["walk"]) != null, "et chacun le reçoit")
+	var near := [INF]
+	var fast := [0.0]
+	var last := [giant.walk.body(giant.walk.moment(keeper.clock)).origin]
+	var passed := [false]
+	var each := func() -> void:
+		var at := giant.walk.body(giant.walk.moment(keeper.clock)).origin
+		if not passed[0]:
+			near[0] = minf(near[0], Vector2(at.x - p.position.x, at.z - p.position.z).length())
+		fast[0] = maxf(fast[0], at.distance_to(last[0]) / 0.25)
+		last[0] = at
+		var way := at - p.position
+		p.yaw = atan2(-way.x, -way.z) # on le suit des yeux, puis à pied
+		passed[0] = passed[0] or way.length() > near[0] + 10.0
+		if passed[0]:
+			p.position = at + Vector3(0, 0, 25)
+	await _pass(server, func() -> bool: return DayCycle.phase(server.world_time) > 0.24 and DayCycle.phase(server.world_time) < 0.3, 700.0, each)
+	t.check(near[0] >= 28.0 and near[0] <= 62.0, "il passe à %.0f blocs" % near[0])
+	t.check(fast[0] < 2.2, "sans jamais sauter, chemin prolongé compris (%.2f)" % fast[0])
+	t.check(p.great.has("giant") and p.journal.has(Journal.GRANDES, GreatBeasts.GIANT), "vu : sa page est au carnet")
+	t.check(giant.walk != null and giant.walk.moment(keeper.clock).over and keeper.doing[GreatBeasts.GIANT]["activity"] == GreatRoute.Activity.REST, "à l'aube, il est assis")
+	var mound := giant.walk.body(giant.walk.moment(keeper.clock)).origin
+	p.position = mound + Vector3(190, 0, 0)
+	await _pass(server, func() -> bool: return giant.walk == null, 60.0)
+	if giant.walk == null:
+		t.check(false, "la butte est partie")
+		_end(server)
+		return
+	t.check(giant.walk != null, "la butte reste : quelqu'un est à 190 blocs")
+	# La nuit d'après, il se relève.
+	server.world_time = 1.81
+	var stood := await _pass(server, func() -> bool: return giant.walk.rises > 0, 40.0)
+	t.check(stood and giant.walk.body(giant.walk.moment(keeper.clock)).origin.distance_to(mound) < 0.3, "le soir, il se relève au même endroit")
+	await _pass(server, func() -> bool: return false, 60.0)
+	var there := giant.walk.body(giant.walk.moment(keeper.clock)).origin
+	t.check(there.distance_to(mound) > 20.0, "et s'en va")
+	server.world_time = 2.24
+	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 12.0, 60.0)
+	p.position = there + Vector3(300, 0, 0)
+	await _pass(server, func() -> bool: return giant.walk == null, 20.0)
+	t.check(giant.walk == null and not keeper.doing.has(GreatBeasts.GIANT), "plus personne : il n'est plus là")
+	server.world_time = 2.0 + 0.23
+	await _pass(server, func() -> bool: return giant.walk != null, 20.0)
+	t.check(giant.walk == null, "trop près de l'aube, il ne part pas")
+	_end(server)
+
+
+func _test_still() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var p: ServerPlayer = server.players[20]
+	if not await _pass(server, func() -> bool: return giant.walk != null, 40.0):
+		t.check(false, "il vient")
+		_end(server)
+		return
+	await _pass(server, func() -> bool: return false, 30.0)
+	# Quelqu'un marche à côté de lui, puis ne bouge plus.
+	var moving := [true]
+	giant.pace = func(_p: ServerPlayer) -> float: return 2.0 if moving[0] else 0.0
+	var beside := func() -> void:
+		if moving[0]:
+			p.position = giant.walk.body(giant.walk.moment(keeper.clock)).origin + Vector3(7, 0, 0)
+	await _pass(server, func() -> bool: return false, 20.0, beside)
+	t.check(giant.walk.halts.is_empty(), "qui marche avec lui ne l'arrête pas")
+	moving[0] = false
+	await _pass(server, func() -> bool: return false, 3.5)
+	t.check(giant.walk.halts.is_empty(), "trois secondes : pas encore")
+	t.check(await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting >= 0.0, 10.0), "quatre : il finit son pas et s'arrête")
+	await _pass(server, func() -> bool: return false, 6.0)
+	t.check(giant.walk.bow(giant.walk.moment(keeper.clock)) > 0.95 and p.great.has("giant"), "il se penche")
+	var from := keeper.clock
+	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting < 0.0, 200.0)
+	t.check(absf(keeper.clock - from - 114.0) < 3.0, "deux minutes (%.0f s)" % (keeper.clock - from + 6.0))
+	var count := giant.walk.halts.size()
+	await _pass(server, func() -> bool: return false, 40.0)
+	t.check(giant.walk.halts.size() == count, "puis il reprend sa route, sans s'arrêter encore pour le même")
+	# Sous son pied : il attend, le pied en l'air.
+	giant.pace = func(_p: ServerPlayer) -> float: return 2.0
+	var under := func() -> void:
+		var m := giant.walk.moment(keeper.clock)
+		if giant.walk.lifts.is_empty():
+			p.position = giant.walk.spot(m.step + 1)
+	t.check(await _pass(server, func() -> bool: return not giant.walk.lifts.is_empty(), 20.0, under), "quelqu'un sous son pied : il le garde en l'air")
+	await _pass(server, func() -> bool: return false, 12.0)
+	t.check(is_equal_approx(giant.walk.moment(keeper.clock).t, 0.5), "tant qu'on y est")
+	p.position += Vector3(30, 0, 0)
+	t.check(await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).t > 0.9, 8.0), "puis il le pose")
+	# Seul, il ne reste pas penché dans le vide.
+	giant._welcomed.clear()
+	giant.pace = func(_p: ServerPlayer) -> float: return 0.0
+	var stay := func() -> void:
+		if giant.walk.moment(keeper.clock).waiting < 0.0:
+			p.position = giant.walk.body(giant.walk.moment(keeper.clock)).origin + Vector3(6, 0, 0)
+	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 5.0, 30.0, stay)
+	p.position += Vector3(60, 0, 0)
+	from = keeper.clock
+	t.check(await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting < 0.0, 30.0), "tous partis : il se redresse (%.0f s)" % (keeper.clock - from))
+	_end(server)
+
+
+func _test_built() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	if not await _pass(server, func() -> bool: return giant.walk != null, 40.0):
+		t.check(false, "il vient")
+		_end(server)
+		return
+	await _pass(server, func() -> bool: return false, 20.0)
+	var m := giant.walk.moment(keeper.clock)
+	var there := giant.walk.points[m.step + 4]
+	var cell := Vector3i(floori(there.x), floori(there.y) + 1, floori(there.z))
+	server.world.edits.set_block(cell, Blocks.PLANKS, Blocks.AIR)
+	var close := [INF]
+	await _pass(server, func() -> bool: return false, 90.0, func() -> void:
+		for f in giant.walk.feet(giant.walk.moment(keeper.clock)):
+			if f["air"] == 0.0:
+				close[0] = minf(close[0], Vector2(f["pos"].x - cell.x, f["pos"].z - cell.z).length()))
+	t.check(close[0] > 3.0, "ses pieds restent loin de ce qu'on a posé (%.1f)" % close[0])
+	t.check(not giant.walk.moment(keeper.clock).over, "il a trouvé un autre passage")
+	_end(server)
+
+
+func _test_mute() -> void:
+	var server := await _ready_server(0.85)
+	t.check(server.great_keeper.giant == null and not GreatBeasts.MET_HERE.has(GreatBeasts.GIANT), "pas encore dans le jeu")
+	_end(server)

@@ -74,14 +74,15 @@ static func corner_near(at: Vector2) -> Vector2i:
 
 ## Chemin de `from` à `to`, à moins de `near` coins près, avec le moins de virages ; vide
 ## s'il n'y en a pas. Les virages se comptent : il va droit devant lui tant qu'il peut.
-func way(from: Vector2i, to: Vector2i, near := 0) -> PackedVector3Array:
+## `heading` : le sens d'où il arrive en `from` (rang dans SIDES), 4 : d'aucun.
+func way(from: Vector2i, to: Vector2i, near := 0, heading := 4) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	if is_nan(foot(from)):
 		return out
 	var cost := {}
 	var before := {}
 	var open := [] # [estimation, rang, état] ; état : coin et sens d'arrivée (4 : aucun)
-	var first := Vector3i(from.x, from.y, 4)
+	var first := Vector3i(from.x, from.y, heading)
 	cost[first] = 0.0
 	_push(open, [0.0, 0, first])
 	var count := 0

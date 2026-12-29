@@ -1,0 +1,368 @@
+class_name GiantKeeper
+extends RefCounted
+## Le géant de mousse chez le serveur (docs/plan_creatures.md §3.3) : quelle nuit il vient,
+## par où (GiantNight, dans un fil), devant qui il s'arrête, où il s'assied. Tenu par
+## GreatKeeper, dont il prend l'horloge et les messages ; sa marche (GiantWalk) part une
+## fois, puis à chaque arrêt. Rien de lui n'est sauvegardé que sa dernière nuit.
+
+const HEARD_TEXT := "Un pas lourd, entre les arbres, %s."
+const SIDES: Array[String] = ["devant toi", "sur ta gauche", "derrière toi", "sur ta droite"]
+const WELCOME_TEXT := "Il s'arrête, et se penche vers toi."
+## Points gardés devant lui : en deçà, le chemin est celui que tous ont déjà.
+const AHEAD := 2
+const REFILL := 5
+
+var keeper: GreatKeeper
+var server: GameServer
+## Sa marche en cours, ou la dernière : assis, il en est au bout. Null : il n'est pas là.
+var walk: GiantWalk
+
+## Vitesse d'un joueur (blocs par seconde) ; les tests, qui font filer le temps, la donnent.
+var pace := func(p: ServerPlayer) -> float: return p.ground_speed(Time.get_ticks_msec())
+
+var _task := -1
+var _planned := {}
+var _goal := Vector2.ZERO
+var _arrived := false
+var _night := 0 # celle qu'il marche
+var _visits := {} # clés de ceux qu'il est venu voir cette nuit
+var _heard := {} # clés de ceux à qui son pas a été dit
+var _still := {} # clé du joueur -> secondes sans bouger
+var _welcomed := {} # clé -> horloge jusqu'à laquelle il ne s'arrête plus pour lui
+var _since := 0.0
+var _next_try := 0.0
+var _alone := 0.0
+
+
+func _init(p_keeper: GreatKeeper) -> void:
+	keeper = p_keeper
+	server = p_keeper.server
+	ShownGround.prepare_tables()
+
+
+func finish() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
+
+func tick(delta: float) -> void:
+	_since += delta
+	if _since < WS.GREAT_CHECK:
+		return
+	var passed := _since
+	_since = 0.0
+	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
+		finish()
+		_take_plan()
+	if walk == null:
+		if _task < 0 and keeper.clock >= _next_try and _night_left() >= WS.GREAT_GIANT_LEAST:
+			_next_try = keeper.clock + WS.GREAT_GIANT_RETRY
+			_come()
+		return
+	var m := walk.moment(keeper.clock)
+	if m.over:
+		_sit(m)
+		return
+	var at := walk.body(m).origin
+	_meet(at)
+	_watch_people(m, at, passed)
+	_watch_way(m)
+
+
+## Secondes avant qu'il s'asseye ; 0 le jour et le soir.
+func _night_left() -> float:
+	var phase := DayCycle.phase(server.world_time)
+	if phase < WS.GREAT_GIANT_FROM and phase >= WS.GREAT_GIANT_SIT:
+		return 0.0
+	return fposmod(WS.GREAT_GIANT_SIT - phase, 1.0) * WS.DAY_LENGTH
+
+
+func _saved() -> Dictionary:
+	var d: Variant = keeper.saved.get(GreatBeasts.GIANT)
+	if d is Dictionary:
+		return d
+	return {}
+
+
+# --- Sa nuit ------------------------------------------------------------------------------
+
+## Vient-il cette nuit, et pour qui : d'abord ceux qui ne l'ont jamais vu.
+func _come() -> void:
+	var night := DayCycle.night_number(server.world_time)
+	if SaveData.int_of(_saved().get("night")) >= night:
+		return
+	var new_ones: Array[ServerPlayer] = []
+	var others: Array[ServerPlayer] = []
+	var eyes := []
+	var ids := server.players.keys()
+	ids.sort()
+	for id: int in ids:
+		var p: ServerPlayer = server.players[id]
+		if not p.arrived:
+			continue
+		eyes.append([p.eye_position(), p.yaw])
+		if not GiantNight.in_forest(server.world.shape, p.position):
+			continue
+		if not p.great.has("giant") and SaveData.int_of(p.great.get("giant_tries")) < WS.GREAT_GIANT_TRIES:
+			new_ones.append(p)
+		else:
+			others.append(p)
+	if new_ones.is_empty() and (others.is_empty() or not GiantNight.comes(server.world.shape.world_seed, night)):
+		return
+	var who: ServerPlayer = (new_ones if not new_ones.is_empty() else others)[0]
+	_night = night
+	_visits = {who.key: true}
+	var target := who.position
+	var luck := WorldFeatures.hash2(server.world.shape.world_seed, night, roundi(keeper.clock))
+	_goal = GiantNight.goal(server.world.shape, target, _goals(), luck)
+	var to := _goal
+	var steps := _steps_left()
+	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.plan(sites, target, eyes, to, steps, luck))
+
+
+func _steps_left() -> int:
+	return clampi(floori(_night_left() / WS.GREAT_GIANT_STEP), 0, WS.GREAT_ROUTE_POINTS_MAX - 8)
+
+
+## En forêt : les cercles de la carte où une pierre se cherche encore ; à défaut, les
+## pierres rallumées. Rien que la carte ne montre déjà.
+func _goals() -> Array:
+	var state := server.waystone_keeper.state
+	if state == null or not server.waystone_keeper.is_active():
+		return []
+	var sought := []
+	var lit := []
+	for key in keeper._stone_keys():
+		var s: Waystones.Stone = state.stones[key]
+		var at := s.zone if not s.found else Vector2(s.pos.x, s.pos.z)
+		if server.world.shape.biome_at(floori(at.x), floori(at.y)) != Biomes.FOREST:
+			continue
+		if s.revealed and not s.found:
+			sought.append(at)
+		elif s.lit:
+			lit.append(at)
+	return sought if not sought.is_empty() else lit
+
+
+func _plan(work: Callable) -> void:
+	var free := GreatKeeper.is_free.bind(keeper._kept_rects(), server.world.edits)
+	var shape := server.world.shape
+	var into := {}
+	_planned = into
+	_task = WorkerThreadPool.add_task(func() -> void:
+		into.merge(work.call(GiantSites.make(shape, free))), false, "Chemin du géant")
+
+
+## Un chemin est prêt : il part, il se relève, ou il va plus loin.
+func _take_plan() -> void:
+	var points: PackedVector3Array = _planned.get("points", PackedVector3Array())
+	if walk == null:
+		if points.size() < 4:
+			return # personne ne l'a vu : on essaie encore
+		walk = GiantWalk.make(points, keeper.clock + 0.5)
+		_arrived = _planned["arrived"]
+		_saved_night()
+		_show(GreatRoute.Activity.MOVING)
+		return
+	var m := walk.moment(keeper.clock)
+	if _planned.get("rises", false):
+		var shift := SaveData.int_of(_planned.get("shift"))
+		if points.size() < shift + 4:
+			return
+		# Il part de ses deux pieds, chacun là où il est.
+		walk = GiantWalk.make(points, keeper.clock - shift * WS.GREAT_GIANT_STEP, {1 + shift: GiantWalk.SIT}, {}, 1 + shift)
+		_arrived = _planned["arrived"]
+		_welcomed.clear()
+		_still.clear()
+		_saved_night()
+		_show(GreatRoute.Activity.MOVING)
+		return
+	var old := walk.points
+	if m.over or points.size() <= old.size() or m.step + AHEAD >= old.size():
+		_arrived = _arrived or points.size() <= old.size()
+		return
+	for i in old.size():
+		if old[i] != points[i]:
+			return
+	_arrived = _planned["arrived"]
+	walk.points = points
+	walk.count()
+	_show()
+
+
+func _saved_night() -> void:
+	if not keeper.saved.get(GreatBeasts.GIANT) is Dictionary:
+		if keeper.saved.has(GreatBeasts.GIANT):
+			return # écrit par une autre version : on n'y touche pas
+		keeper.saved[GreatBeasts.GIANT] = {}
+	keeper.saved[GreatBeasts.GIANT]["night"] = _night
+	keeper.store_file()
+
+
+func _show(activity := GreatRoute.Activity.MOVING) -> void:
+	keeper.doing[GreatBeasts.GIANT] = {"activity": activity, "passengers": [], "walk": walk,
+		"route": GreatRoute.standing(walk.points[walk.points.size() - 1])}
+	keeper._tell(GreatBeasts.GIANT)
+
+
+# --- Ceux qu'il croise -----------------------------------------------------------------------
+
+func _meet(at: Vector3) -> void:
+	for p in keeper._near(at, WS.GREAT_GIANT_HEARD):
+		if p.great.has("giant"):
+			continue
+		if not _heard.has(p.key):
+			_heard[p.key] = true
+			var side := angle_difference(p.yaw, atan2(p.position.x - at.x, p.position.z - at.z))
+			keeper._say(p, HEARD_TEXT % SIDES[posmod(roundi(side / (PI * 0.5)), 4)], false)
+		var head := at + Vector3.UP * 9.0
+		if p.position.distance_to(at) <= WS.GREAT_GIANT_SEEN and GreatKeeper._looks_at(p, head) \
+				and HerdSites.sight_clear(server.world.shape, p.eye_position(), head):
+			_known(p)
+
+
+func _known(p: ServerPlayer) -> void:
+	if p.great.has("giant"):
+		return
+	p.great["giant"] = _night
+	p.great.erase("giant_tries")
+	server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.GIANT)
+
+
+func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
+	var around := 0
+	var calm: Array[ServerPlayer] = []
+	for p in keeper._near(at, WS.GREAT_GIANT_HEARD):
+		var speed: float = pace.call(p)
+		_still[p.key] = float(_still.get(p.key, 0.0)) + passed if speed < WS.GREAT_GIANT_STILL_SPEED else 0.0
+		var d := Vector2(p.position.x - at.x, p.position.z - at.z).length()
+		around += int(d <= WS.GREAT_GIANT_LEFT)
+		if d <= WS.GREAT_GIANT_NEAR and _still[p.key] >= WS.GREAT_GIANT_STILL and keeper.clock >= float(_welcomed.get(p.key, 0.0)):
+			calm.append(p)
+	if m.waiting >= 0.0:
+		if m.step == walk.rises:
+			return
+		for p in keeper._near(at, WS.GREAT_GIANT_LEFT): # tous ceux qui en profitent
+			_welcomed[p.key] = keeper.clock + m.wait_left + WS.GREAT_GIANT_AGAIN
+			_known(p)
+			keeper._say(p, WELCOME_TEXT)
+		_alone = _alone + passed if around == 0 else 0.0
+		if _alone >= 5.0 and m.wait_left > GiantWalk.BOW + 0.5 and m.waiting > GiantWalk.BOW:
+			walk.halts[m.step] = m.waiting + GiantWalk.BOW # il se redresse, et s'en va
+			walk.count()
+			_show()
+		return
+	_alone = 0.0
+	# Un arrêt s'ajoute au début ou au milieu d'un pas : là, il ne change rien à ce qui est
+	# déjà fait.
+	if not calm.is_empty() and m.step < walk.steps() and not walk.halts.has(m.step + 1) and (m.t < 0.1 or absf(m.t - 0.5) < 0.05):
+		walk.halts[m.step + 1] = WS.GREAT_GIANT_WELCOME
+		walk.count()
+		_show(GreatRoute.Activity.WELCOMING)
+		return
+	_watch_feet(m)
+
+
+## Quelqu'un là où son pied va se poser : il attend, le pied en l'air.
+func _watch_feet(m: GiantWalk.Moment) -> void:
+	var under := not keeper._near(walk.spot(m.step + 1), WS.GREAT_GIANT_UNDER).is_empty()
+	if not walk.lifts.has(m.step):
+		if under and m.t > 0.05 and m.t < GiantWalk.SLOWS - 0.06:
+			walk.lifts[m.step] = 2.0
+			walk.count()
+			_show()
+		return
+	if not under or m.t < 0.5 - 0.0001 or m.t > 0.5001:
+		return
+	var held := float(walk.lifts[m.step])
+	if held < WS.GREAT_GIANT_PATIENT and _lift_left(m) < 1.0:
+		walk.lifts[m.step] = held + 2.0
+		walk.count()
+		_show()
+
+
+## Ce qui reste du pied en l'air, au pas `m.step`.
+func _lift_left(m: GiantWalk.Moment) -> float:
+	var t := keeper.clock - walk.start
+	for i in range(1, m.step):
+		t -= float(walk.halts.get(i, 0.0)) + walk._step_time(i)
+	t -= float(walk.halts.get(m.step, 0.0))
+	return WS.GREAT_GIANT_STEP * (1.0 - GiantWalk.SLOWS) + float(walk.lifts[m.step]) - t
+
+
+# --- Son chemin ------------------------------------------------------------------------------
+
+func _watch_way(m: GiantWalk.Moment) -> void:
+	var left := walk.points.size() - m.step - 1
+	if _night_left() <= 0.0:
+		_cut(m.step + AHEAD)
+		return
+	# Bâti, creusé, gardé depuis : il s'arrête avant, et cherche un autre passage.
+	var kept := keeper._kept_rects()
+	for i in range(m.step + AHEAD, mini(m.step + 7, walk.points.size())):
+		if not GreatKeeper.is_free(GreatKeeper._around(Vector2i(floori(walk.points[i].x), floori(walk.points[i].z)), WS.TREE_CELL / 2), kept, server.world.edits):
+			_cut(i)
+			_arrived = false
+			break
+	if left > REFILL or _arrived or _task >= 0:
+		return
+	var points := walk.points.duplicate()
+	var to := _goal
+	var steps := points.size() + _steps_left()
+	if steps <= points.size() + 1:
+		return
+	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
+
+
+## Ne garde que `count` points ; jamais moins que ce qu'il a déjà entamé.
+func _cut(count: int) -> void:
+	var m := walk.moment(keeper.clock)
+	count = maxi(count, m.step + AHEAD)
+	if count >= walk.points.size():
+		return
+	walk.points = walk.points.slice(0, count)
+	walk.count()
+	_show()
+
+
+# --- Assis -------------------------------------------------------------------------------------
+
+func _sit(m: GiantWalk.Moment) -> void:
+	var d: Dictionary = keeper.doing[GreatBeasts.GIANT]
+	if d["activity"] != GreatRoute.Activity.REST:
+		for key: String in _visits:
+			var p := keeper._by_key(key)
+			if p != null and not p.great.has("giant"):
+				p.great["giant_tries"] = SaveData.int_of(p.great.get("giant_tries")) + 1
+		_visits.clear()
+		_show(GreatRoute.Activity.REST)
+	var at := walk.body(m).origin
+	if m.waiting > GiantWalk.SIT and keeper._near(at, WS.GREAT_GIANT_STAYS).is_empty() and _task < 0:
+		walk = null
+		_still.clear()
+		_welcomed.clear()
+		keeper.doing.erase(GreatBeasts.GIANT)
+		keeper._send({"key": GreatBeasts.GIANT, "route": null, "clock": keeper.clock})
+		return
+	# La nuit d'après, il se relève et s'en va.
+	var night := DayCycle.night_number(server.world_time)
+	if night <= _night or m.waiting < GiantWalk.SIT * 2.0 or _task >= 0 or keeper.clock < _next_try or _night_left() < WS.GREAT_GIANT_LEAST:
+		return
+	_next_try = keeper.clock + WS.GREAT_GIANT_RETRY
+	_night = night
+	_visits.clear()
+	var n := walk.points.size()
+	var shift := n % 2 # le pied gauche reste aux rangs pairs
+	var points := walk.points.slice(n - 2 - shift)
+	var luck := WorldFeatures.hash2(server.world.shape.world_seed, night, roundi(keeper.clock))
+	_goal = GiantNight.goal(server.world.shape, at, _goals(), luck)
+	if _goal.distance_to(Vector2(at.x, at.z)) < 40.0: # il y est déjà : plus loin
+		_goal = GiantNight.goal(server.world.shape, at, [], luck)
+	var to := _goal
+	var steps := _steps_left()
+	_plan(func(sites: GiantSites) -> Dictionary:
+		var out := GiantNight.onward(sites, points, to, steps)
+		out["rises"] = true
+		out["shift"] = shift
+		return out)

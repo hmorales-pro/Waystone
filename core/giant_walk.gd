@@ -16,13 +16,22 @@ const SIDE := 0.32
 const NARROW := 0.10
 const PASS := 1.15
 const HIGH := 1.7
+## Le pied qu'il garde en l'air (`lifts`) : il ralentit à cette part du pas et tient à la
+## moitié. Secondes pour se pencher, pour se redresser, pour s'asseoir ou se relever.
+const SLOWS := 0.35
+const BOW := 4.4
+const SIT := 9.0
 
 ## Où se posent les pieds (sol montré), pair : le gauche.
 var points := PackedVector3Array()
 var start := 0.0
 ## Rang d'un pas (1 au premier) -> secondes qu'il attend avant de le faire, les deux pieds
-## posés ; au rang après le dernier : il s'arrête là.
+## posés, penché vers qui l'attend. Le dernier pas fait, il s'assied.
 var halts := {}
+## Rang d'un pas -> secondes qu'il y garde le pied en l'air (quelqu'un est dessous).
+var lifts := {}
+## Rang du pas avant lequel il se relève : il part assis de la nuit d'avant. 0 : debout.
+var rises := 0
 
 var duration := 0.0
 
@@ -33,17 +42,45 @@ class Moment:
 	var t := 0.0
 	var waiting := -1.0 # secondes ; -1 : il marche
 	var wait_left := 0.0
+	var over := false
 
 
-static func make(p_points: PackedVector3Array, p_start: float, p_halts := {}) -> GiantWalk:
+static func make(p_points: PackedVector3Array, p_start: float, p_halts := {}, p_lifts := {}, p_rises := 0) -> GiantWalk:
 	var w := GiantWalk.new()
 	w.points = p_points
 	w.start = p_start
 	w.halts = p_halts
-	w.duration = w.steps() * WS.GREAT_GIANT_STEP
-	for k: int in p_halts:
-		w.duration += p_halts[k]
+	w.lifts = p_lifts
+	w.rises = p_rises
+	w.count()
 	return w
+
+
+## Refait la durée, après un changement de ses arrêts ou de son chemin.
+func count() -> void:
+	duration = 0.0
+	for i in range(1, steps() + 1):
+		duration += halts.get(i, 0.0) + _step_time(i)
+
+
+func _step_time(i: int) -> float:
+	return WS.GREAT_GIANT_STEP * (1.0 if not lifts.has(i) else 2.0 - 2.0 * SLOWS) + float(lifts.get(i, 0.0))
+
+
+## Part du pas `i` faite `t` secondes après son début : il ralentit, tient, repart, sans
+## à-coup.
+func _part(i: int, t: float) -> float:
+	var k := t / WS.GREAT_GIANT_STEP
+	if not lifts.has(i) or k <= SLOWS:
+		return minf(k, 1.0)
+	var ease_ := 1.0 - 2.0 * SLOWS
+	var x := (k - SLOWS) / ease_
+	if x < 1.0:
+		return SLOWS + ease_ * (x - x * x * 0.5)
+	x -= 1.0 + float(lifts[i]) / WS.GREAT_GIANT_STEP / ease_
+	if x < 0.0:
+		return 0.5
+	return 0.5 + ease_ * x * x * 0.5 if x < 1.0 else minf(0.5 + ease_ * (x - 0.5), 1.0)
 
 
 func steps() -> int:
@@ -61,15 +98,32 @@ func moment(clock: float) -> Moment:
 			m.wait_left = held - t
 			return m
 		t -= held
-		if t < WS.GREAT_GIANT_STEP:
+		if t < _step_time(i):
 			m.step = i
-			m.t = t / WS.GREAT_GIANT_STEP
+			m.t = _part(i, maxf(t, 0.0))
 			return m
-		t -= WS.GREAT_GIANT_STEP
+		t -= _step_time(i)
 	m.step = maxi(steps(), 1)
 	m.t = 1.0
 	m.waiting = t
+	m.over = true
 	return m
+
+
+## 0 debout, 1 penché, les mains à hauteur d'homme.
+func bow(m: Moment) -> float:
+	if m.waiting < 0.0 or m.over or m.step == rises:
+		return 0.0
+	return smoothstep(0.6, BOW, m.waiting) * smoothstep(0.0, BOW, m.wait_left)
+
+
+## 0 debout, 1 assis.
+func seat(m: Moment) -> float:
+	if m.over:
+		return smoothstep(0.0, SIT, m.waiting)
+	if rises > 0 and m.step <= rises and (m.step < rises or m.waiting >= 0.0):
+		return smoothstep(0.0, SIT, m.wait_left) if m.step == rises else 1.0
+	return 0.0
 
 
 func is_over(clock: float) -> bool:
@@ -157,7 +211,7 @@ func body(m: Moment) -> Transform3D:
 
 
 func to_network() -> Dictionary:
-	return {"points": points, "start": start, "halts": halts}
+	return {"points": points, "start": start, "halts": halts, "lifts": lifts, "rises": rises}
 
 
 ## Marche reçue, ou null si elle ne se lit pas.
@@ -171,10 +225,21 @@ static func from_network(v: Variant) -> GiantWalk:
 	for i in pts.size():
 		if not pts[i].is_finite() or i > 0 and pts[i].distance_to(pts[i - 1]) < 0.5:
 			return null
-	var held := {}
-	for k: Variant in v.get("halts", {}):
-		var s: Variant = v["halts"][k]
+	var held: Variant = _seconds(v.get("halts", {}))
+	var up: Variant = _seconds(v.get("lifts", {}))
+	var rise: Variant = v.get("rises", 0)
+	if held == null or up == null or not rise is int:
+		return null
+	return make(pts, float(from), held, up, rise)
+
+
+static func _seconds(v: Variant) -> Variant:
+	if not v is Dictionary:
+		return null
+	var out := {}
+	for k: Variant in v:
+		var s: Variant = v[k]
 		if not k is int or not (s is float or s is int) or not is_finite(s) or s < 0.0:
 			return null
-		held[k] = float(s)
-	return make(pts, float(from), held)
+		out[k] = float(s)
+	return out
