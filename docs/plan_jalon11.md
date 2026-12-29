@@ -1335,7 +1335,13 @@ Demandé après avoir joué : rien ne vivait sous l'eau, et le radeau restait im
 **Le fond de la mer** (`client/allure/peint/fonds.gd`, `carte.gd`). Des jardins, et du sable nu entre eux :
 herbiers de 1,5 à 14 blocs d'eau, grandes algues dès 4, coraux de 2 à 22 ; dans les mares, herbes rares,
 galets, nénuphars. Du décor : ni bloc, ni collision, ni visée, ni message, ni sauvegarde, et rien à deux
-cases de ce qu'on bâtit ou creuse. Debout sur un pont, on devine le jardin par 3 à 6 blocs d'eau.
+cases de ce qu'on bâtit ou creuse. Debout sur un pont, on devine le jardin par 3 à 6 blocs d'eau, à
+l'endroit même où sont ses brins : la surface lit le jardin au point du fond que l'on voit (`au_fond`,
+`eau.gdshader`), pas à sa verticale. Le soir et au petit jour, le sable vu sous l'eau se teinte de mer
+(`braise`, `relief.gdshader`) : sa lumière rousse sous une eau verte ferait du gris.
+
+« L'œil est-il sous l'eau ? » n'a qu'une réponse, `UnderwaterTint.is_under` : une case d'eau, ou celle d'un
+bloc du fond là où le fond montré passe plus bas (la caméra de dos s'y pose).
 
 **Les poissons** (`bancs.gd`, `poisson.gdshader`). Argentins au large, dorés et rayés dans les jardins ; chaque
 jardin d'au moins 2,6 blocs d'eau a son banc, cinq poissons au moins, en « basse » aussi. Leur place ne
@@ -1362,11 +1368,19 @@ se laisser porter ; sinon, c'est jeter l'ancre. L'aide dit lequel des deux, et c
 | la lâcher en avançant (0,5 bloc/s et plus) | « te laisser porter » | le courant l'emmène | « Le radeau file avec le courant. » |
 | pareil, sans place devant | « te laisser porter » | l'ancre | « L'ancre est jetée : la rive est tout près. » |
 | quelqu'un tombe à l'eau pendant qu'il file | | l'ancre | « L'ancre est jetée : Lina est à l'eau. » |
-| la rive, une base d'un autre, un autre radeau approchent | | il s'écarte, sinon l'ancre | ce qui est tout près |
+| la rive, une base d'un autre, un autre radeau approchent | | il s'écarte, sinon l'ancre | « L'ancre est jetée : la rive est tout près. » |
 | plus personne à bord depuis 1,5 s | | l'ancre | rien |
 | la nuit passe en dormant | | l'ancre | « L'ancre est jetée : tu dormais. » |
 | le barreur perd la connexion, H, passage, évanouissement | | l'ancre | rien |
 | on rouvre le monde, on l'appelle | | à l'ancre | rien |
+| la touche avancer encore tenue en se levant de la barre | | on reste debout ; la relâcher, puis marcher | rien |
+
+La base d'un autre se compte par la coque entière : ni un coin du radeau, ni un coin de la base ne se
+touchent. Lâché chez quelqu'un, il a le droit d'en sortir, plus d'y revenir. La corde de l'ancre descend
+jusqu'au fond, et se voit aussi sans le relief.
+
+Fermer le jeu : le moteur ne se ferme plus s'il reste des calculs peu pressés en file, les nôtres ou les
+siens (il prépare ainsi ses matières pendant l'arrivée). `Session.finish_tasks` les attend.
 
 Le courant fait 0,6 bloc/s, longe les côtes, et ne s'envoie ni ne se sauvegarde (sel 21). L'écume du radeau
 se range selon sa vitesse vraie : c'est elle qui dit où il va, même contre le vent.
