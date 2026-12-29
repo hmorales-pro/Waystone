@@ -134,6 +134,10 @@ func _show(drawing: BlockStructure.Drawing) -> void:
 	mesh_instance.mesh = drawing.mesh()
 	mesh_instance.position = cell_offset()
 	var nodes: Array[Node] = [mesh_instance]
+	var sills := drawing.sills()
+	if sills != null:
+		sills.position = cell_offset()
+		nodes.append(sills)
 	for at in drawing.hearths():
 		var smoke := VisualSettings.allure().fumee(at + cell_offset())
 		if smoke != null:

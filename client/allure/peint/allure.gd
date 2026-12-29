@@ -252,6 +252,14 @@ func matiere_ouvrage(mobile := false) -> Material:
 		return m)
 
 
+func huis_a_bord(blocks: Dictionary, bois: OuvrageMesh) -> ArrayMesh:
+	return Halte.huis_a_bord(blocks, bois)
+
+
+func matiere_seuil() -> Material:
+	return peinte("seuil", "seuil")
+
+
 func matiere_vitre() -> Material:
 	return peinte("vitre", "vitre")
 
@@ -830,7 +838,7 @@ func preparer_scene(jeu: Node) -> void:
 	halte.matiere_vegetal = matiere_vegetaux()
 	halte.matiere_fleur = prairie.matiere_grandes
 	halte.matiere_contact = _contact()
-	halte.matiere_seuil = peinte("seuil", "seuil")
+	halte.matiere_seuil = matiere_seuil()
 	halte.fougere = garde("fougere", _fougere)
 	halte.fleur = Prairie.grande_fleur()
 	halte.sols.assign([matiere_relief(), prairie.matiere])
