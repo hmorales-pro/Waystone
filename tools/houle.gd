@@ -2,9 +2,13 @@ extends SceneTree
 ## Le radeau sur la houle, en rafales : la même scène, l'horloge de la houle avancée d'un pas
 ## connu entre deux images (à l'écran) :
 ##   godot --path . --resolution 1280x720 -s tools/houle.gd -- --out=DOSSIER
-##     [--vues=dehors,ras,pont,barre,dedans,bord,ancre] [--houle=0..1] [--n=6] [--pas=0.9]
-##     [--heure=0.40] [--qualite=…] [--patience=100] [--trace] : la trace imprime ce que fait
-##     la caméra. Sans écran (--headless) : --confort=60, ce que sent un passager debout.
+##     [--vues=dehors,ras,pont,barre,dedans,bord,ancre,file,file_petit] [--houle=0..1]
+##     [--n=6] [--pas=0.9] [--heure=0.40] [--qualite=…] [--patience=100] [--trace] : la trace
+##     imprime ce que fait la caméra. « file » : à la dérive, droit contre le vent et de biais
+##     (son écume doit dire où il va). Sans écran (--headless) : --confort=60, ce que sent un
+##     passager debout. Un film, une image par pas, au temps du jeu quelle que soit la machine :
+##   godot --path . --fixed-fps 15 … -s tools/houle.gd -- --vues=file --film=15
+##   ffmpeg -framerate 15 -i DOSSIER/file_%04d.jpg film.mp4
 
 const Shots := preload("res://tools/screenshot.gd")
 const NOM := "__houle"
@@ -26,7 +30,14 @@ const VUES := {
 	"petit_file": [Vector3(-8.6, 1.35, -5.4), Vector3(-12.0, 0.6, -2.0)],
 	"barre": [],
 	"barre_file": [], # en route : ce que dit l'aide
+	# Dans le sens où il va (-z), et non dans celui de sa proue.
+	"file": [Vector3(13.0, 7.5, 11.0), Vector3(0.0, 0.0, 1.5)],
+	"file_petit": [Vector3(5.5, 4.2, 6.5), Vector3(0.0, 0.0, 1.2)],
+	"file_avant": [Vector3(-6.0, 2.6, -8.5), Vector3(0.5, 0.2, -1.0)],
+	"file_bord": [Vector3(-4.6, 2.62, 1.7), Vector3(-7.4, 0.0, 6.0)],
 }
+## À la dérive, de combien sa proue s'écarte de sa route (rad).
+const BIAIS := 0.7
 
 var out := "/tmp"
 var vues := PackedStringArray(["dehors"])
@@ -37,6 +48,7 @@ var heure := 0.40
 var trace := false
 var confort := 0.0 # secondes de mesure à bord, sans image
 var patience := 100.0 # secondes données au pays pour se bâtir
+var film := 0.0 # secondes de film par vue, au lieu de `n` images
 var game: Node
 var player: Player
 var server: GameServer
@@ -60,6 +72,8 @@ func _initialize() -> void:
 			trace = true
 		elif a.begins_with("--confort="):
 			confort = float(a.trim_prefix("--confort="))
+		elif a.begins_with("--film="):
+			film = float(a.trim_prefix("--film="))
 		elif a.begins_with("--patience="):
 			patience = float(a.trim_prefix("--patience="))
 	_run.call_deferred()
@@ -131,8 +145,11 @@ func _run() -> void:
 	root.disable_3d = false
 	print("prêt en %.0f s, qualité %s, voiles %s" % [(Time.get_ticks_msec() - t0) / 1000.0, VisualSettings.quality(), raft.has_sails()])
 	server.set_world_time(heure)
-	for vue in vues:
-		await _rafale(vue, raft, data)
+	# À la dérive en dernier : le voisin s'en va, et n'est plus là pour les autres vues.
+	for derive: bool in [false, true]:
+		for vue in vues:
+			if vue.begins_with("file") == derive:
+				await _rafale(vue, raft, data)
 	game.free()
 	_vider(ProjectSettings.globalize_path("user://saves/" + NOM))
 	quit()
@@ -155,7 +172,7 @@ func _confort(raft: Raft, data: VehicleManager.RaftData) -> void:
 			for i in 40:
 				server.vehicles.set_input(1, 1.0, 0.0, Time.get_ticks_msec())
 				await physics_frame
-			server.request_stop_driving()
+			server.request_stop_driving(true)
 			await _pas(120)
 		var from := data.position
 		var pied := raft.global_transform.affine_inverse() * player.global_position
@@ -201,9 +218,38 @@ func _pret(vers: Vector3) -> bool:
 	return game.world.relief == null or (game.world.relief.is_idle() and game.forest.is_idle())
 
 
+## À la dérive, droit contre le vent, sa proue de biais : [sa route (rad), le radeau]. Le
+## courant du lieu se tait : c'est celui de l'essai qui le mène.
+func _file(vue: String, raft: Raft, data: VehicleManager.RaftData) -> void:
+	var contre := -server.vehicles.wind.normalized()
+	server.vehicles.current = null
+	if vue == "file_petit":
+		server.vehicles.set_structure(data, Raft.make_structure())
+	data.yaw = atan2(-contre.x, -contre.y) + BIAIS
+	data.driver_peer = 0
+	data.flow = contre * WS.CURRENT_SPEED
+	data.stream = data.flow
+	data.anchored = false
+	server.get_player(1).set_raft_position(raft.raft_id, Vector3(0, 1, 0)) # quelqu'un à bord
+	player.driving_raft = null
+	# Le voisin s'en va : on ne regarde que celui qui file.
+	for id: int in [43, 44, 46]:
+		if game.remote_players.has(id):
+			game.receive_player_left(id)
+	var petit: Raft = game.rafts[90]
+	petit.set_state([90, data.position + Vector3(0, 0, -200), 0.0, 0, 9, Raft.Pace.REST], true)
+	game.receive_vehicle_placed(data.state(), server._vehicle_info(data))
+	game.hud.visible = false
+	while not raft.is_drawn():
+		await process_frame
+
+
 func _rafale(vue: String, raft: Raft, data: VehicleManager.RaftData) -> void:
 	var v: Array = VUES[vue]
 	data.speed = 0.0 # la vue d'avant a pu le laisser sur son élan
+	var file := vue.begins_with("file")
+	if file:
+		await _file(vue, raft, data)
 	if vue == "nuit":
 		server.set_world_time(0.93)
 	if vue == "lit":
@@ -236,17 +282,29 @@ func _rafale(vue: String, raft: Raft, data: VehicleManager.RaftData) -> void:
 		player.rotation.y = raft.global_rotation.y - 0.5
 		player.head.rotation.x = -0.12
 	else:
-		var eye: Vector3 = raft.global_transform * (v[0] as Vector3)
-		var d: Vector3 = raft.global_transform * (v[1] as Vector3) - eye
-		player.global_position = eye - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
-		player.rotation.y = atan2(-d.x, -d.z)
-		player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+		_cadre(v, raft, file)
 	if vue == "lit" or vue == "large":
 		game.hud.visible = false
-	for i in 12:
+	for i in 12 if not file else 60: # l'eau met une seconde à savoir où il va
 		if vue == "barre_file":
 			server.vehicles.set_input(1, 1.0, 0.0, Time.get_ticks_msec())
+			player.lets_drift = true # la touche tenue, comme en jeu
+		_cadre(v, raft, file)
 		await process_frame
+	if film > 0.0:
+		game.swell_frozen = false
+		var t2 := 0.0
+		var k := 0
+		while t2 < film:
+			_cadre(v, raft, file)
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_jpg(out.path_join("%s_%04d.jpg" % [vue, k]), 0.9)
+			await process_frame
+			t2 += root.get_process_delta_time()
+			k += 1
+		game.swell_frozen = true
+		print("FILM %s : %d images, %.1f s ; à la dérive : %s" % [vue, k, t2, not data.anchored])
+		return
 	var ms := 0.0
 	for i in n:
 		game.swell_time = i * pas
@@ -254,6 +312,7 @@ func _rafale(vue: String, raft: Raft, data: VehicleManager.RaftData) -> void:
 		for k in 3:
 			if vue == "barre_file":
 				server.vehicles.set_input(1, 1.0, 0.0, Time.get_ticks_msec())
+			_cadre(v, raft, file)
 			await process_frame
 		ms += (Time.get_ticks_usec() - t1) / 3000.0 / n
 		await RenderingServer.frame_post_draw
@@ -261,7 +320,22 @@ func _rafale(vue: String, raft: Raft, data: VehicleManager.RaftData) -> void:
 		if trace:
 			print("  %s t=%.1f : monte %.3f, penche %.2f° et %.2f° ; œil %s" % [vue, i * pas, raft.lift_at(Vector3(0.5, 0, 1)).y,
 				rad_to_deg(raft.sway.basis.get_euler().x), rad_to_deg(raft.sway.basis.get_euler().z), player.camera.position])
-	print("VUE %s : %.0f ms par image" % [vue, ms])
+	print("VUE %s : %.0f ms par image%s" % [vue, ms, "" if not file else " ; à la dérive : %s, route %s, vent %s" % [not data.anchored, data.flow, server.vehicles.wind]])
+
+
+## L'œil en `v[0]`, tourné vers `v[1]` : dans le repère du radeau, ou, s'il file, dans celui
+## de sa route.
+func _cadre(v: Array, raft: Raft, file: bool) -> void:
+	if v.is_empty():
+		return
+	var repere := raft.global_transform
+	if file:
+		repere = Transform3D(Basis(Vector3.UP, raft.global_rotation.y - BIAIS), raft.global_transform * Vector3(raft.shape.deck.get_center().x, 0.0, raft.shape.deck.get_center().y))
+	var eye: Vector3 = repere * (v[0] as Vector3)
+	var d: Vector3 = repere * (v[1] as Vector3) - eye
+	player.global_position = eye - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
 
 
 func _vider(d: String) -> void:

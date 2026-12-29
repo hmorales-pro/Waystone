@@ -112,18 +112,7 @@ void fragment() {
 		float autour = ra_coque(i, l, vec2(0.0));
 		float o = max(1.0 - smoothstep(-0.25, 0.35, ra_coque(i, lo, vec2(0.0)) + (fin - 0.5) * 0.35), 1.0 - smoothstep(-0.10, 0.42, autour));
 		c = mix(c, c * vec3(0.30, 0.50, 0.58), o * 0.86);
-		// Rondins côte à côte, dans la longueur : l'écume suit chacun.
-		float bord_l = ra_coque(i, l, vec2(-0.12, 0.14));
-		float vit = clamp(tr.z * 0.35, 0.0, 1.0);
-		float large = 0.055 + 0.045 * sin(t * 1.3 + l.x * 2.1 + l.y * 1.7) + 0.10 * vit + (fin - 0.5) * 0.20;
-		large -= (radeaux_houle[i].x + dot(radeaux_houle[i].yz, l)) * 0.9; // là où il s'enfonce, elle s'élargit
-		mousse_ = max(mousse_, (1.0 - smoothstep(large, large + 0.05, bord_l)) * step(-0.12, bord_l));
-		// Une onde qui s'en va, brisée.
-		float onde = autour - 0.42 - 0.16 * sin(t * 0.7 + float(i));
-		mousse_ = max(mousse_, 0.60 * (1.0 - smoothstep(0.018, 0.055, abs(onde + (fin - 0.5) * 0.30))) * smoothstep(0.46, 0.60, b1));
-		// Le sillage, seulement quand il avance.
-		float sil = smoothstep(tr.y, tr.y + 0.6, l.y) * (1.0 - smoothstep(tr.y + 2.0, tr.y + 6.5, l.y)) * (1.0 - smoothstep(0.10, 0.45, abs(abs(l.x) - tr.x - (l.y - tr.y) * 0.22) + (fin - 0.5) * 0.4));
-		mousse_ = max(mousse_, sil * vit * 0.85);
+		mousse_ = max(mousse_, ra_ecume(i, l, cs, autour, radeaux_houle[i].x + dot(radeaux_houle[i].yz, l), t, fin, b1));
 	}
 	for (int i = 0; i < nombre_perches; i++) {
 		vec2 dp = xz - perches[i].xy;
