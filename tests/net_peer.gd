@@ -178,6 +178,7 @@ const DRAGON_FILE := "user://__test_reseau_dragon.json"
 const DRAGON_MORNING := 2.4
 const DRAGON_EVERY := 0.2
 const DRAGON_GAP := 1.0
+const SPYGLASS := "waystone:spyglass"
 const DRAGON_PATIENCE := 4
 ## Dit par chaque hôte quand son monde est prêt : tools/run_net_test.sh lance alors
 ## le client (à tenir d'accord avec lui).
@@ -2482,6 +2483,10 @@ func _run_dragon_host() -> void:
 	server.set_world_time(DRAGON_MORNING)
 	var me := server.get_player(WS.SERVER_PEER_ID)
 	await _bring(me, _before_stone(server, stone, 1.0), player)
+	_equip(me)
+	player.toggle_worn(BOOTS)
+	player.toggle_worn(LAMP)
+	player.interaction.assign_to_selected(SPYGLASS)
 	_log("le dragon dort, sa pierre aussi")
 	_log(CLIENT_AWAITED)
 	if not await _until_alone(func() -> bool: return server.players.size() == 2):
@@ -2493,6 +2498,7 @@ func _run_dragon_host() -> void:
 	if not await _until(player, func() -> bool: return guest.arrived):
 		return _fail("le client n'est pas arrivé")
 	await _bring(guest, _before_stone(server, stone, -1.0), player)
+	_equip(guest)
 	# Où il est chez l'hôte, à chaque image.
 	var clocks := PackedFloat64Array()
 	var places := PackedVector3Array()
@@ -2532,6 +2538,8 @@ func _run_dragon_host() -> void:
 		worst = maxf(worst, here.distance_to(Vector3(r[1], r[2], r[3])))
 		moved = maxf(moved, here.distance_to(great.nest.place.origin))
 		count += 1
+	if guest.equipment != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP} or not Items.same_entry(guest.held_entry(), SPYGLASS):
+		return _fail("le client devrait porter bottes et lanterne, longue-vue en main (%s, %s)" % [guest.equipment, guest.held_entry()])
 	_log("%d relevés comparés, %d chemins refaits en vol, écart %.2f bloc au plus" % [count, seen["bends"], worst])
 	if count < 100 or moved < 60.0 or seen["bends"] < 1 or worst > DRAGON_GAP:
 		return _fail("le client ne voit pas le dragon là où il est")
@@ -2567,6 +2575,15 @@ func _run_dragon_client() -> void:
 	if not await _until_later(player, func() -> bool: return field.beasts[GreatBeasts.DRAGON]["scene"] != null):
 		return _fail("son réveil n'arrive pas au client")
 	physics_frame.connect(note)
+	# Équipés tous les deux, sous ses yeux.
+	if not await _until(player, func() -> bool: return _game.inventory.has_item(SPYGLASS)):
+		return _fail("le client n'a pas reçu son équipement")
+	player.toggle_worn(BOOTS)
+	player.toggle_worn(LAMP)
+	player.interaction.assign_to_selected(SPYGLASS)
+	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)
+	if not await _until(player, func() -> bool: return host_avatar.avatar.worn.size() == 2 and Items.same_entry(host_avatar.held, SPYGLASS)):
+		return _fail("le client devrait voir l'hôte équipé (%s, %s)" % [host_avatar.avatar.worn, host_avatar.held])
 	if not await _until_later(player, func() -> bool: return field.is_awake() and field.beasts[GreatBeasts.DRAGON]["scene"] == null):
 		return _fail("il ne finit pas de se réveiller chez le client")
 	if not _game.journal.has(Journal.GRANDES, GreatBeasts.DRAGON):
@@ -2592,6 +2609,13 @@ func _run_dragon_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## De quoi s'équiper, dans son sac.
+func _equip(p: ServerPlayer) -> void:
+	for key: String in [BOOTS, LAMP, SPYGLASS]:
+		p.inventory.add_item(key)
+	_game.server._send_inventory(p)
 
 
 ## Devant la pierre du dragon, du côté où il viendra se poser ; `side` : 1 ou -1.
