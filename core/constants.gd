@@ -98,7 +98,8 @@ const WORLDGEN_VERSION := 2
 ## 46 : les grandes créatures : receive_great, request_great et world_info["great"] ;
 ## 47 : en main et sur soi. Un objet dans la barre et dans la main, par sa clé : request_set_hotbar,
 ## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
-## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur).
+## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur ;
+## receive_great dit aussi la marche du géant de mousse, « walk »).
 const PROTOCOL_VERSION := 47
 
 # --- Ids de blocs -------------------------------------------------------------
