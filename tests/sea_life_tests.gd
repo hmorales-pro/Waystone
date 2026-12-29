@@ -329,6 +329,7 @@ func _test_budgets() -> void:
 		for i in range(1, herbier.size()):
 			suite = suite and herbier[i][3] == herbier[i - 1][4]
 		t.check(suite, "%s : les rangs d'herbiers se suivent jusqu'au bout" % q)
+		t.check(herbier.all(func(n: Array) -> bool: return float(n[4]) - float(n[3]) > fonds.RELAIS), "%s : chaque rang a la place de se fondre dans le suivant" % q)
 		var cout := {"herbier": _triangles(herbier), "fonds": (r["fonds"] as Vector2).y}
 		for cle: String in ["laminaires", "massifs", "bancs", "poissons", "grains", "rayons"]:
 			cout[cle] = float(r[cle])
@@ -341,6 +342,14 @@ func _test_budgets() -> void:
 		t.check(n > 100 and n <= 900, "bouquet %d : %d triangles" % [k, n])
 	var pads := PasseurMesh.mesh_triangles(fonds.nenuphar())
 	t.check(pads < 160, "nénuphars : %d triangles" % pads)
+	var f: Node3D = fonds.new()
+	f._semis.append(fonds._semer_quart(fonds._ruban(3, 1, 0.15), 100))
+	f._semis_grandes = fonds._semer_par_touffes(fonds._ruban(6, 8, 0.095, true), 10, 4, 0.9)
+	f._eclaircir(false)
+	t.check(f._semis[0].visible_instance_count == 60 and f._semis_grandes.visible_instance_count == 6, "du bord, une part des touffes seulement")
+	f._eclaircir(true)
+	t.check(f._semis[0].visible_instance_count == -1 and f._semis_grandes.visible_instance_count == -1, "sous l'eau, toutes")
+	f.free()
 
 
 func _triangles(rangs: Array) -> float:

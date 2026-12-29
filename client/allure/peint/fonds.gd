@@ -15,8 +15,10 @@ const HERBE_MIN := 0.10 # densité sous laquelle un carré n'a pas d'herbier
 const HAUTE_MIN := 0.45 # … pas de grandes algues
 const MASSIF_MIN := 0.16
 const VU_DU_BORD := 0.75 # part de la portée gardée quand l'œil est hors de l'eau
+const DU_BORD := 0.6 # part de ce qui pousse que l'on dessine quand l'œil est hors de l'eau : le fond peint fait le reste
 const SECOND := 0.55 # portée du second bouquet d'un carré, sous l'eau seulement : les massifs pèsent le plus
 const CHOIX_PAS := 1.0
+const RELAIS := 3.7 + CHOIX_PAS # blocs où deux rangs d'herbier se dessinent ensemble (fond.gdshader : relais)
 const NENUPHARS := 40 # par carré d'eau douce, par groupes de quatre
 const PEAU: Array[Color] = [Color("e8735c"), Color("f0a24e"), Color("f2dcb4"), Color("a4557c"), Color("4f9b98"), Color("e9b6a0")]
 const GALETS: Array[Color] = [Color("cdbfae"), Color("9d9a94"), Color("e0d0b8"), Color("b59c84"), Color("8f9a9c")]
@@ -54,6 +56,7 @@ func _ready() -> void:
 	_semis_grandes = _semer_par_touffes(_ruban(6, 8, 0.095, true), laminaires, 4, 0.9)
 	for k in 4:
 		_semis_massifs.append(_semer_par_touffes(bouquet(k), massifs, 3, 2.4))
+	_eclaircir(dans_l_eau)
 	_semis_nenuphars = _semer_par_touffes(nenuphar(), NENUPHARS, 4, 1.7)
 	for m: ShaderMaterial in [matiere_herbe, matiere_grande, matiere_massif, matiere_nenuphar]:
 		m.set_shader_parameter("portee", portee)
@@ -116,6 +119,9 @@ func _carre(k: Vector2i, j: Vector3) -> Node3D:
 				mi.position = ou
 				mi.rotation.y = float((h >> (8 + q * 2)) & 3) * PI * 0.5
 				mi.set_meta("rang", i)
+				var c := node.transform * ou
+				# Du bord, le second rang tient aussi la place du premier (ajuster) : -.
+				mi.set_instance_shader_parameter(&"relais", Vector4(c.x, c.z, -herbier[i][3] if i == 1 else herbier[i][3], herbier[i][4] if i + 1 < herbier.size() else 1.0e6))
 	if j.x > HAUTE_MIN:
 		_instance(node, _semis_grandes, matiere_grande, 0.0, portee.y)
 	if j.z > 0.5 and j.x > HERBE_MIN:
@@ -172,6 +178,7 @@ func _nuage(mesh: Mesh, nombre: int, mat: Material) -> MultiMeshInstance3D:
 func ajuster(oeil: Vector3, dedans: bool) -> void:
 	if dedans != dans_l_eau:
 		dans_l_eau = dedans
+		_eclaircir(dedans)
 		_choisi = Vector3.INF
 		for n in _nuages:
 			n.visible = dedans
@@ -191,12 +198,20 @@ func ajuster(oeil: Vector3, dedans: bool) -> void:
 				if mi.has_meta("rang"):
 					var milieu := n.transform * mi.position
 					m = Vector2(milieu.x - oeil.x, milieu.z - oeil.z).length()
-					if not dedans and herbier.size() > 2: # l'eau brouille tout : le rang d'après suffit, de plus près
-						p = Vector2(p.y, p.x) if mi.get_meta("rang") == 0 else (Vector2(0.0, p.y) if mi.get_meta("rang") == 1 else p)
+					if not dedans and herbier.size() > 1: # l'eau brouille tout : le rang d'après suffit, de plus près
+						p = Vector2(p.y, 0.0) if mi.get_meta("rang") == 0 else (Vector2(0.0, p.y) if mi.get_meta("rang") == 1 else p)
+					p.x -= RELAIS
 				if mi.has_meta("second"):
 					mi.visible = (dedans or mi.get_meta("second")) and d < p.y
 					continue
 				mi.visible = m >= p.x and (m < p.y or p.y >= portee.y - 0.5) and (d < portee.y * part or mi.has_meta("flotte"))
+
+
+## Du bord, une part seulement de chaque semis : les premières touffes sont déjà bien
+## réparties. Les nénuphars, eux, flottent : tous.
+func _eclaircir(dedans: bool) -> void:
+	for mm: MultiMesh in _semis + _semis_massifs + [_semis_grandes]:
+		mm.visible_instance_count = -1 if dedans else ceili(mm.instance_count * DU_BORD)
 
 
 ## Vrai s'il n'y a rien à montrer autour.
@@ -227,7 +242,7 @@ static func _ruban(brins: int, pans: int, large: float, ondes := false) -> Array
 		for i in pans + 1:
 			var u := float(i) / pans
 			var c := pied + Vector3.UP * h * u + d * penche * u * u
-			var demi := large * 0.5 * (0.12 + 1.20 * sin(PI * minf(u * 0.85 + 0.06, 1.0))) if i < pans else 0.0
+			var demi := large * 0.5 * (0.12 + 1.20 * sin(PI * minf(u * 0.85 + 0.06, 1.0)) if pans > 1 else 1.0) if i < pans else 0.0
 			if ondes and i < pans:
 				demi *= 1.0 + 0.25 * sin(u * 23.0 + k)
 			for s: float in ([-1.0, 1.0] if i < pans else [0.0]):

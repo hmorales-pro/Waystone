@@ -2204,7 +2204,7 @@ const PEINT_PRESETS := {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
 		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "copeaux": 5, "detail": false,
-		"herbier": [[1120, 5, 2, 0.0, 9.0, 0.085], [520, 3, 1, 9.0, 17.0, 0.150]], "laminaires": 6, "massifs": 7, "fonds": Vector2(11.0, 17.0), "bancs": 20.0, "poissons": 0.6, "grains": 0, "rayons": 0,
+		"herbier": [[1120, 5, 2, 0.0, 11.0, 0.085], [1000, 3, 1, 11.0, 17.0, 0.150]], "laminaires": 6, "massifs": 7, "fonds": Vector2(11.0, 17.0), "bancs": 20.0, "poissons": 0.6, "grains": 0, "rayons": 0,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],

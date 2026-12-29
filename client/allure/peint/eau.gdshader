@@ -143,6 +143,8 @@ void fragment() {
 
 	// Chemin de lumière : larges touches, rares au loin.
 	float spec = pow(max(dot(r, allure_soleil.xyz), 0.0), 60.0);
+	// Tout près, le reflet du soleil se brise en touches : d'un seul tenant, c'est du lait.
+	spec *= mix(0.12 + 0.88 * smoothstep(0.50, 0.64, fin), 1.0, smoothstep(14.0, 50.0, dist));
 	float eclats = smoothstep(0.50, 0.66, mix(b1, touche, smoothstep(30.0, 90.0, dist)));
 	vec3 or_ = mix(vec3(1.0, 0.86, 0.60), vec3(0.62, 0.72, 0.86), allure_heure.z);
 	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour) * allure_soleil.w;
@@ -214,6 +216,10 @@ void fragment() {
 	// De près et de haut, l'eau laisse voir : le fond a déjà pris sa couleur
 	// (relief.gdshader, pe_a_travers), et un banc qui passe se devine.
 	float clair_ = (1.0 - smoothstep(12.0, 34.0, dist)) * smoothstep(0.16, 0.62, vue.y);
+	// Au bout du monde le fond s'arrête : là où le regard passerait à côté, elle se ferme.
+	vec2 pose = xz - vue.xz * (prof / max(vue.y, 0.05));
+	pose = min(pose, monde_cote - pose);
+	clair_ *= smoothstep(0.0, 50.0, min(pose.x, pose.y));
 	float voile = 1.0 - exp(-prof * mix(1.35, 0.10, clair_));
 	voile = min(voile, mix(1.0, 0.24, clair_));
 	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);

@@ -42,6 +42,9 @@ float ra_ecume(int i, vec2 l, vec2 cs, float autour, float monte, float t, float
 	vec2 v = ra_local(radeaux_vitesse[i], cs);
 	float s = length(v);
 	float va = smoothstep(0.06, 0.45, s);
+	if (va <= 0.0 && autour > 1.0) {
+		return 0.0; // au repos, rien qu'un ourlet
+	}
 	float vite = clamp((s - 0.6) * 0.35, 0.0, 1.0);
 	vec2 d = s > 0.01 ? v / s : vec2(0.0, -1.0);
 	vec2 cote = vec2(-d.y, d.x);

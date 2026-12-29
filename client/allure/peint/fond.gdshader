@@ -11,6 +11,9 @@ uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec4 nageurs[4]; // les pieds, rayon de fuite des poissons (bancs.gd)
 uniform vec2 portee = vec2(26.0, 36.0);
 uniform float grande = 0.0; // 1 : laminaires
+// Où ce rang d'herbier prend la main, puis la passe au suivant (fonds.gd) : milieu du quart
+// (x, z), et ces deux distances ; la première négative : sous l'eau seulement.
+instance uniform vec4 relais = vec4(0.0, 0.0, 0.0, 1.0e6);
 
 varying vec3 couleur;
 varying vec3 droit;
@@ -36,6 +39,13 @@ void vertex() {
 	} else {
 		taille = mix(0.60, 1.25, h.y) * mix(0.62, 1.35, smoothstep(0.30, 0.62, nappe)) * mix(0.45, 1.0, smoothstep(0.10, 0.65, dense));
 		taille = min(taille, prof - 0.35) * step(h.x * 0.94 + 0.04, dense);
+		// D'un rang au suivant, les brins de l'un se lèvent un à un, puis ceux de l'autre se
+		// couchent : quand le quart change de rang, plus rien n'est à échanger. Les levés
+		// ont de l'avance, sinon le jardin s'éclaircirait entre les deux.
+		float cede = fract(h.x * 13.7 + h.w * 5.3);
+		float ici = distance(relais.xy, CAMERA_POSITION_WORLD.xz) - cede;
+		float de = relais.z < 0.0 && peint_eau.a > 0.0 ? -relais.z : relais.z;
+		taille *= smoothstep(de - 3.7, de - 2.7, ici) * (1.0 - smoothstep(relais.w - 3.0, relais.w - 2.0, ici));
 	}
 	taille *= (1.0 - smoothstep(portee.x, portee.y, d)) * peint_carte.w;
 	taille = taille < 0.20 ? 0.0 : taille; // jamais un brin coupé au ras du sable
