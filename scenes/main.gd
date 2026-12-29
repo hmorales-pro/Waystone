@@ -101,6 +101,10 @@ var _seen_worlds := []
 ## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
 ## par un monde existant, dont le choix montre alors les règles).
 var _chosen_rules: String = WS.RULES_DEFAULT
+## Ses options, de même (clé -> bool) ; repliées sous les règles.
+var _chosen_options := WorldRules.new_world_options()
+var new_options: WorldOptions
+var options_button: Button
 
 
 func _ready() -> void:
@@ -131,6 +135,7 @@ func _ready() -> void:
 	var body_group := ButtonGroup.new()
 	keep_body_choice.button_group = body_group
 	no_body_choice.button_group = body_group
+	_build_new_options()
 	_show_rules(WS.RULES_DEFAULT)
 	balade_choice.toggled.connect(func(on: bool) -> void:
 		if on and not balade_choice.disabled:
@@ -691,6 +696,24 @@ func selected_rules() -> String:
 	return _chosen_rules
 
 
+## Options choisies pour un nouveau monde.
+func selected_options() -> Dictionary:
+	return _chosen_options.duplicate()
+
+
+## Sous les règles d'un monde neuf : une ligne, qui déplie ses options.
+func _build_new_options() -> void:
+	new_options = WorldOptions.for_new(_chosen_options)
+	new_options.visible = false
+	new_options.changed.connect(func(key: String, on: bool) -> void: _chosen_options[key] = on)
+	options_button = MenuPage.button(WorldTexts.NEW_OPTIONS, func() -> void:
+		new_options.visible = not new_options.visible
+		options_button.text = WorldTexts.NEW_OPTIONS_CLOSE if new_options.visible else WorldTexts.NEW_OPTIONS, UiStyle.QUIET_BUTTON)
+	options_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	%RulesBox.add_child(options_button)
+	%RulesBox.add_child(new_options)
+
+
 ## Vrai si l'hôte a choisi « Voyage sans forces ni appétit » pour un monde
 ## Voyage d'avant les forces du Passeur (choix montré seulement alors).
 func without_body() -> bool:
@@ -867,6 +890,7 @@ func _launch(hosting: bool, force := false, mine := false) -> void:
 			return
 	else:
 		Session.start_solo(_world, seed_value, selected_rules(), without_body())
+	Session.options = {} if known else selected_options()
 	Session.must_exist = known
 	Session.force_open = force
 	Session.claim_local = mine

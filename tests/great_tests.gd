@@ -27,6 +27,8 @@ func run() -> void:
 	t._test("grandes créatures : le serveur les place et les garde", _test_keeper)
 	t._test("grandes créatures : ce qui ne se lit pas reste", _test_unreadable)
 	t._test("grandes créatures : jamais sur une base ni un ouvrage", _test_free)
+	t._test("grandes créatures : l'option d'un monde", _test_option)
+	t._test("grandes créatures : décocher, puis recocher", _test_option_again)
 	t._test("grandes créatures : chez le joueur, la même place", _test_player)
 	t._test("grandes créatures : le dos du dragon, et son dessin", _test_nest)
 	t._test("grandes créatures : le corps du dragon se tient", _test_body)
@@ -78,7 +80,7 @@ func _path(seed_: int, n: int, more := {}) -> GreatRoute:
 
 func _test_rule() -> void:
 	for preset: String in WS.RULES_PRESETS:
-		t.check(not WorldRules.with_preset(preset).great_beasts_enabled(), "%s : pas encore de grandes créatures" % preset)
+		t.check(not WorldRules.with_preset(preset).great_beasts_enabled(), "%s : un monde qui existe n'en a pas de lui-même" % preset)
 	var r := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_GREAT_BEASTS: true}})
 	t.check(r.great_beasts_enabled() and WorldRules.from_network(r.to_network()).great_beasts_enabled(), "réglage explicite, lu chez le joueur")
 	r.overrides[WS.RULE_GREAT_BEASTS] = "oui"
@@ -276,6 +278,86 @@ func _test_off() -> void:
 	_start(false)
 	t._stop_server_only()
 	t.check(FileAccess.get_file_as_string(_file()) == text, "décochée : son fichier ne change pas")
+	t._cleanup_test_world()
+
+
+func _open(options := {}) -> GameServer:
+	t._ws_world = World.new()
+	t._ws_server = GameServer.new()
+	t._ws_server.world = t._ws_world
+	t.root.add_child(t._ws_server)
+	if t._ws_server.start(t.TEST_WORLD, t.TEST_SEED, WS.RULES_DEFAULT, false, {WS.RULE_ANIMALS: false}, false, false, options) != OK:
+		t.check(false, "démarrage du serveur de test")
+	return t._ws_server
+
+
+func _rules_kept() -> Dictionary:
+	return SafeFile.read_json(WorldSave.world_dir(t.TEST_WORLD).path_join(WorldSave.WORLD_FILE))["rules"]
+
+
+func _test_option() -> void:
+	t._cleanup_test_world()
+	var fresh := WorldRules.new_world_options()
+	t.check(fresh == {WS.RULE_GREAT_BEASTS: true, WS.RULE_WAYSTONE_TRAVEL: false}, "monde neuf : cochée d'avance, elle seule (%s)" % [fresh])
+	# Un monde neuf la garde ; l'annonce, une fois par joueur.
+	var server := _open(fresh)
+	t.check(_rules_kept()["overrides"] == {WS.RULE_GREAT_BEASTS: true} and server.rules().great_beasts_enabled(), "écrite dans ce monde (%s)" % [_rules_kept()])
+	t.check(server.rules().summary() == "vol libre permis · grandes créatures", "dite avec ses règles (%s)" % server.rules().summary())
+	var p := _player()
+	t.check(server.world_info_for(p, [])["great_new"] == true, "l'annonce part")
+	p.great["told"] = true
+	var back := _player()
+	back.load_dict(p.to_dict())
+	t.check(server.world_info_for(back, [])["great_new"] == false, "une seule fois, même en revenant")
+	var odd := _player()
+	odd.load_dict({"great": "autrement"})
+	t.check(server.world_info_for(odd, [])["great_new"] == false and odd.to_dict()["great"] == "autrement", "champ d'une autre version : gardé, et rien ne se répète")
+	server.great_keeper.status = GreatKeeper.Status.UNREADABLE
+	t.check(server.world_info_for(_player(), [])["great_new"] == false, "fichier illisible : rien d'annoncé")
+	t._stop_server_only()
+	t._cleanup_test_world()
+	# Décochée à la création ; puis le monde existe : ce que l'on demande en l'ouvrant ne compte plus.
+	for on: bool in [false, true]:
+		server = _open({WS.RULE_GREAT_BEASTS: on})
+		t.check(server.great_keeper == null and _rules_kept()["overrides"] == {} and server.world_info_for(_player(), [])["great_new"] == false,
+			"éteinte, un monde qui existe garde ses règles (%s)" % [_rules_kept()])
+		t._stop_server_only()
+	t._cleanup_test_world()
+	# Un essai a ses propres mots.
+	server = _start()
+	t.check(server.world_info_for(_player(), [])["great_new"] == false, "réglage de la partie : pas d'annonce")
+	t._stop_server_only()
+	t._cleanup_test_world()
+	# Aucune demande d'un joueur ne parle des options ; aucun mot ne dit laquelle on verra.
+	for m: Dictionary in (load("res://server/game_server.gd") as GDScript).get_script_method_list():
+		t.check(not (m["name"] as String).begins_with("request_") or not (m["name"] as String).contains("option"), "%s ne change pas les options" % m["name"])
+	var game: Dictionary = (load("res://scenes/game.gd") as GDScript).get_script_constant_map()
+	var words := " ".join(PackedStringArray(WorldTexts.OPTIONS[WS.RULE_GREAT_BEASTS]) + PackedStringArray([game["GREAT_NOTICE_TITLE"], game["GREAT_NOTICE_TEXT"], game["GREAT_NOTICE_HOST"]])).to_lower()
+	for secret: String in ["dragon", "tortue", "géant", "nid", "trois"]:
+		t.check(not words.contains(secret), "« %s » ne se lit nulle part avant de l'avoir vu" % secret)
+	t.check(t._forbidden_words(PackedStringArray([words])).is_empty(), "aucun mot interdit")
+
+
+func _test_option_again() -> void:
+	t._cleanup_test_world()
+	var server := _open({WS.RULE_GREAT_BEASTS: true})
+	t.check(await _found(server.great_keeper), "lieux trouvés")
+	server.save_all()
+	var beasts: Dictionary = server.great_keeper.saved.duplicate(true)
+	var other_rules := _rules_kept()
+	t._stop_server_only()
+	var was := FileAccess.get_file_as_string(_file())
+	t.check(WorldShelf.set_options(t.TEST_WORLD, {WS.RULE_GREAT_BEASTS: false})["ok"], "décochée sur sa fiche")
+	server = _open()
+	t.check(server.great_keeper == null and server.world_info_for(_player(), [])["great"] == null, "elles ne sont plus là")
+	server.save_all()
+	t._stop_server_only()
+	t.check(not was.is_empty() and FileAccess.get_file_as_string(_file()) == was, "leur fichier ne bouge pas")
+	t.check(WorldShelf.set_options(t.TEST_WORLD, {WS.RULE_GREAT_BEASTS: true})["ok"] and _rules_kept() == other_rules, "recochée : les mêmes règles qu'avant")
+	server = _open()
+	t.check(await _found(server.great_keeper) and JSON.stringify(server.great_keeper.saved, "", true) == JSON.stringify(JSON.parse_string(JSON.stringify(beasts)), "", true),
+		"et chacune retrouve sa place et ce qu'elle a vécu (%s ; %s)" % [server.great_keeper.saved, beasts])
+	t._stop_server_only()
 	t._cleanup_test_world()
 
 

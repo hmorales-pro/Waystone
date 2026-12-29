@@ -18664,6 +18664,19 @@ func _test_menu_rules() -> void:
 	check(status.text == "« %s » t'attend là où tu l'as laissé. Voyage : sans vol libre · forces et appétit." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
+	# Ses options : cochées pour un monde neuf, sous une ligne repliée ; un monde qui existe
+	# a les siennes sur sa fiche.
+	check(not menu.options_button.is_visible_in_tree() and not menu.new_options.is_visible_in_tree(), "monde existant : pas d'options ici")
+	var great_box: CheckBox = menu.new_options.box_of(WS.RULE_GREAT_BEASTS)
+	check(great_box.button_pressed and not great_box.disabled and not menu.new_options.visible
+		and menu.selected_options() == {WS.RULE_GREAT_BEASTS: true, WS.RULE_WAYSTONE_TRAVEL: false}, "monde neuf : grandes créatures cochées, repliées (%s)" % [menu.selected_options()])
+	menu.options_button.pressed.emit()
+	check(menu.new_options.visible and menu.options_button.text == WorldTexts.NEW_OPTIONS_CLOSE, "la ligne se déplie")
+	great_box.button_pressed = false
+	menu.new_options.box_of(WS.RULE_WAYSTONE_TRAVEL).button_pressed = true
+	check(menu.selected_options() == {WS.RULE_GREAT_BEASTS: false, WS.RULE_WAYSTONE_TRAVEL: true}, "ce que l'on coche est retenu (%s)" % [menu.selected_options()])
+	menu.options_button.pressed.emit()
+	check(not menu.new_options.visible and menu.options_button.text == WorldTexts.NEW_OPTIONS, "et se replie")
 	# Jalon 10 (question 11) : un monde Voyage d'avant les forces du Passeur
 	# propose un choix unique ; un monde du jalon 10 ou Balade, rien.
 	var body_choice: Control = menu.get_node("%BodyChoice")

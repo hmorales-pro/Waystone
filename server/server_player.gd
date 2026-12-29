@@ -101,8 +101,8 @@ var glean: Variant = null
 ## Présents reçus des bêtes (AnimalGifts) ; aucun champ « animal_gifts » écrit
 ## tant qu'il n'y en a pas.
 var animal_gifts := AnimalGifts.new()
-## Ce que les grandes créatures lui ont déjà dit (GreatKeeper) : « breath » ; aucun champ
-## « great » écrit tant qu'il est vide.
+## Ce que les grandes créatures lui ont déjà dit (GreatKeeper) : « breath », et « told »,
+## l'annonce de leur option lue ; aucun champ « great » écrit tant qu'il est vide.
 var great := {}
 var _great_unread: Variant = null
 ## Bases où il est déjà venu, tenues par TravelKeeper, et ce que le jeu lui a déjà dit des
@@ -164,6 +164,12 @@ const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "ya
 ## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
 ## relu puis réécrit perd ses dernières décimales.
 const SAME_PLACE := 0.01
+
+
+## Faux si on lui a déjà parlé des grandes créatures de ce monde (`great.told`), ou si ce
+## champ ne se lit pas : on ne pourrait pas noter que c'est dit.
+func great_can_be_told() -> bool:
+	return _great_unread == null and not great.has("told")
 
 
 func _init(p_peer_id: int, p_nickname: String, p_proof: String) -> void:

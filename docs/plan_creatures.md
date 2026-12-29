@@ -1,6 +1,6 @@
 # Les grandes créatures : dragon des cimes, tortue-île, géant de mousse
 
-État : silhouettes choisies (§11, question 3) ; volumes d'essai dans `tools/creatures/`, images par `tools/silhouettes.gd`. Le socle est dans le jeu, sa règle fausse partout : rien ne se voit, rien ne se sauvegarde. L'avancement de chaque étape est au §9.
+État : silhouettes choisies (§11, question 3) ; volumes d'essai dans `tools/creatures/`, images par `tools/silhouettes.gd`. Dans le jeu : le socle, le dragon qui dort, s'éveille et vole, et la case « Grandes créatures » d'un monde (cochée d'avance pour un monde neuf, éteinte pour un monde qui existait). L'avancement de chaque étape est au §9.
 Étape **sans numéro**, « Grandes créatures », comme l'étape « sauvegardes sûres » : les jalons 11 à 15 gardent leur numéro et leur contenu.
 
 Repères dans ce texte :
@@ -224,6 +224,7 @@ Il n'a **aucune collision**. Si quelqu'un est à 2 blocs du prochain pas, il gar
 
 ### 4.2 Mondes existants
 
+- **Changé en G2** : un monde existant ne change jamais de lui-même. La clé absente vaut « faux » ; la case s'y propose, éteinte, sur sa fiche ; un monde neuf l'écrit cochée (`WorldRules.NEW_WORLD`). Ce qui suit est la première idée.
 - Rien à migrer : la clé absente vaut « vrai » pour les créatures et « faux » pour farouches ([LU] `core/world_rules.gd:81-90`). Un monde existant gagne donc trois créatures **paisibles**, et rien de dur.
 - À la première ouverture, une carte : « De très grandes bêtes, rares et paisibles, vivent quelque part sur l'île. » L'hôte seul lit en plus : « Tu peux les retirer dans Options du monde. »
 - Cocher « Dragons farouches » dans un monde existant demande la confirmation « durcir » du jalon 15.
@@ -539,7 +540,7 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - outils : `tools/creatures/dragon_banc.gd` (ses poses), `tools/creatures/reveil.gd` (la scène vue par un joueur, à pas fixe ; `--nid` : à son nid, et l'on y grimpe) ;
 - non vérifié : la fluidité sur un vrai ordinateur, le moteur Compatibility, deux vrais joueurs reliés par le réseau.
 
-**G4 fait au 29 décembre 2026** (règle toujours fausse partout ; `--essai-dragon` le montre) :
+**G4 fait au 29 décembre 2026** (`--essai-dragon` le montre tout de suite) :
 - un vol, `core/dragon_flight.gd` (pur, envoyé dans `receive_great`, champ `flight`) ; où passer, dans quel ordre, à quelle hauteur, `core/dragon_round.gd` (pur, dans un fil : 0,2 s au plus) ; quand, `server/great_keeper.gd` (« Ses vols ») ; à regarder par `tools/creatures/ronde.gd` ; tests `tests/great_flight_tests.gd` ;
 - **l'ombre à 4 blocs au plus** de chaque joueur immobile (24 mondes, huit joueurs dispersés servis en 4 rondes au plus). Qui marche : il infléchit son chemin en vol, au plus une fois par seconde, jusqu'à 2,5 s avant de passer. Un demi-tour juste à cet instant la fait manquer : il revient le lendemain, trois essais en tout ;
 - **écart avec le §3.1** : 150 s et 15 h 30 valent pour le dernier passage d'ombre, pas pour son retour. Un joueur à plus de 800 blocs du nid n'aurait sinon jamais eu son ombre ; il rentre alors en 245 s au plus. Sa promenade à lui, elle, tient en 150 s ;
@@ -549,7 +550,15 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - au-dessus de l'eau, qui ne reçoit pas les ombres, la sienne est peinte dans `eau.gdshader` (`Allure.ombre_en_vol`) : elle glisse sur les vagues et rejoint celle du sable ; vue d'un radeau, en `basse` aussi ;
 - pas vérifié : à deux vrais ordinateurs, la fluidité sur un vrai Mac, le style blocs à l'écran (la direction du soleil y est testée).
 
-**Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord. G2 attend l'option du monde (étapes b2.1 et b2.2 du jalon 11) : d'ici là, la règle « grandes créatures » reste **fausse partout**, rien ne se voit et rien ne se sauvegarde ; seuls les tests l'allument. G5 suit. G6 et G7 attendent la fin des transports.
+**G2 fait au 29 décembre 2026** :
+
+- à la création, sous les deux cartes, une ligne « Ses options… » repliée ; dépliée, « Grandes créatures » est cochée, « Voyager entre les pierres de chemin » ne l'est pas. Le choix s'écrit dans `rules.overrides` du monde neuf (`GameServer.start(…, options)`), et ne compte plus dès que le monde existe ;
+- un monde existant garde ses règles : la même case l'attend, éteinte, sur sa fiche (« Ses options… »). Décochée, le gardien n'existe pas et `great_beasts.json` ne bouge pas d'un octet ; recochée, chacune retrouve sa place et ce qu'elle a vécu ;
+- une carte d'annonce, une fois par joueur et par monde (`great.told` du fichier joueur), sans dire laquelle ; l'hôte y lit aussi où l'éteindre. Aucune demande d'un joueur ne parle des options ;
+- tant que le dragon est seul à se montrer, les mots parlent d'**une** très grande bête : à revoir en G5 et G6 ;
+- « Changer de carte remet les options de la carte » n'est pas fait : les deux cartes ont les mêmes.
+
+**Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 attendent la fin des transports.
 
 Un commit par étape, en français. Après chacune : `tools/run_tests.sh` ; après chaque changement de protocole : `tools/run_net_test.sh`.
 

@@ -87,6 +87,9 @@ func _run() -> void:
 	if _veut("menu"):
 		var menu := await _menu(NEUF)
 		await _photo("menu")
+		menu.options_button.pressed.emit()
+		await _poser(POSE)
+		await _photo("menu_options")
 		menu.free()
 	for e: Array in [["menu_mondes", "%WorldsButton"], ["menu_plusieurs", "%TogetherButton"]]:
 		if _veut(e[0]):

@@ -23,6 +23,9 @@ var without_body := false
 ## sur ceux du monde, jamais écrits dans sa sauvegarde ; vides d'ordinaire
 ## (tests et captures : {WS.RULE_ANIMALS: false}, une partie sans bêtes).
 var session_overrides := {}
+## Options demandées pour un nouveau monde (clé de WorldRules.OPTIONS -> bool), pour la
+## prochaine ouverture seulement. Ignorées si le monde existe.
+var options := {}
 ## Pour la prochaine ouverture seulement (opening_done les remet à faux) : le monde doit
 ## exister (WorldGuard.open) ; l'ouvrir même si un jeu qui ne répond pas le tenait ;
 ## « c'est moi, reprendre son sac » (GameServer.claim_local).
@@ -320,6 +323,7 @@ func opening_done() -> void:
 	must_exist = false
 	force_open = false
 	claim_local = false
+	options = {}
 
 
 ## Prépare une partie solo : serveur local invisible, sans socket réseau.

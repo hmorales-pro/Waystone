@@ -136,15 +136,15 @@ var world_time: float = WS.NEW_WORLD_TIME
 ## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
 ## une fois la question réglée. `session_overrides` : réglages de cette
 ## partie seulement (WorldRules.session_overrides), jamais écrits. `must_exist`, `force` :
-## voir WorldGuard.open.
+## voir WorldGuard.open. `options` : celles d'un nouveau monde (WorldRules.OPTIONS).
 func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
-		without_body := false, session_overrides := {}, must_exist := false, force := false) -> Error:
+		without_body := false, session_overrides := {}, must_exist := false, force := false, options := {}) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
 	guard = WorldGuard.for_world(self, world_name)
 	start_error = guard.open(world_name, must_exist, force) if guard != null else ""
 	if not start_error.is_empty():
 		return ERR_LOCKED
-	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard)
+	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard, options)
 	if save == null:
 		start_error = WorldSave.last_open_error
 		if guard != null:
@@ -446,6 +446,8 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
+	if _great_is_news(p):
+		p.great["told"] = true
 	p.body_new = false # la carte d'annonce est partie avec world_info
 	# Son radeau n'a que son pont d'origine : ce qu'il y a bâti n'est pas perdu.
 	var own := vehicles.raft_of_owner(p.key)
@@ -524,12 +526,22 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		"animals": animal_keeper.network_info(),
 		# Grandes créatures (protocole 42) : leur horloge et ce qu'elles font ; null sans elles.
 		"great": great_keeper.network_state() if great_keeper != null else null,
+		# L'annonce de leur option, à qui ne l'a pas encore lue dans ce monde.
+		"great_new": _great_is_news(p),
 		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
 		# qu'on lui en avait dit ; null si bases.json est illisible.
 		"passages": travel_keeper.info_for(p),
 		# Arbres abattus qui repoussent (protocole 44) : [[x, z, jour de la chute], …].
 		"stumps": grove_keeper.network_state(),
 	}
+
+
+## Vrai si ce monde a l'option « Grandes créatures » et que `p` ne l'a pas encore lu. Pas
+## pour un essai (réglage de la partie), qui a ses propres mots, ni quand elles se taisent
+## (fichier illisible, place remise à plus tard).
+func _great_is_news(p: ServerPlayer) -> bool:
+	return great_keeper != null and great_keeper.status in [GreatKeeper.Status.ACTIVE, GreatKeeper.Status.SEARCHING] \
+		and not rules().session_overrides.has(WS.RULE_GREAT_BEASTS) and p.great_can_be_told()
 
 
 ## Corps du joueur envoyé avec le monde : {health, appetite, new}, ou null

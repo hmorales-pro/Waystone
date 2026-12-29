@@ -183,7 +183,7 @@ func get_dir() -> String:
 ## conflit) n'est jamais réécrit : null, et la raison dans last_open_error.
 ## `guard` : le gardien qui le tient déjà.
 static func load_or_create(p_world_name: String, p_seed: Variant,
-		rules_preset: String = WS.RULES_DEFAULT, guard: WorldGuard = null) -> WorldSave:
+		rules_preset: String = WS.RULES_DEFAULT, guard: WorldGuard = null, options := {}) -> WorldSave:
 	last_open_error = ""
 	var save := WorldSave.new(p_world_name)
 	if guard != null:
@@ -202,6 +202,10 @@ static func load_or_create(p_world_name: String, p_seed: Variant,
 		save.world_seed = p_seed if p_seed != null else SeedUtil.random_seed()
 		save.created_at = Time.get_datetime_string_from_system(true)
 		save.rules = WorldRules.with_preset(rules_preset)
+		if WorldRules.option_refusal(options, save.rules.to_dict()) == WorldShelf.Why.NONE:
+			save.rules = WorldRules.from_dict(WorldRules.with_options(options, save.rules.to_dict()), false)
+		else:
+			push_warning("Options d'un nouveau monde refusées : %s" % [options])
 		save.body_offered = true # monde du jalon 10 : rien à choisir
 		save.near_offerings = true
 	if save.uid.is_empty(): # nouveau monde, ou monde d'avant les identifiants

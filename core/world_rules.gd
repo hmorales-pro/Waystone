@@ -19,7 +19,9 @@ const DISPLAY_NAMES := {
 ## Les réglages que le joueur change dans un monde qui existe, monde fermé
 ## (WorldShelf.set_options) : oui ou non, écrits dans `overrides`. Leurs mots :
 ## WorldTexts.OPTIONS.
-const OPTIONS: Array[String] = [WS.RULE_WAYSTONE_TRAVEL]
+const OPTIONS: Array[String] = [WS.RULE_GREAT_BEASTS, WS.RULE_WAYSTONE_TRAVEL]
+## Celles qui sont cochées d'avance quand on commence un monde.
+const NEW_WORLD := {WS.RULE_GREAT_BEASTS: true}
 
 ## Clé du préréglage (peut être inconnue de cette version).
 var preset: String = WS.RULES_DEFAULT
@@ -133,7 +135,7 @@ func animals_enabled() -> bool:
 
 
 ## Grandes créatures ? Une valeur qui n'est pas un booléen compte comme celle du
-## préréglage (faux partout pour l'instant).
+## préréglage.
 func great_beasts_enabled() -> bool:
 	return _bool_setting(WS.RULE_GREAT_BEASTS)
 
@@ -171,6 +173,11 @@ static func with_options(options: Dictionary, current: Variant) -> Dictionary:
 		else:
 			r.overrides[key] = options[key]
 	return r.to_dict()
+
+
+## Les options d'un monde qu'on va commencer, tant qu'on n'y touche pas : clé -> bool.
+static func new_world_options() -> Dictionary:
+	return options_of(null).merged(NEW_WORLD, true)
 
 
 ## Ce que vaut chaque option dans `current` : clé -> bool.
@@ -279,9 +286,11 @@ func display_name() -> String:
 ## Résumé en clair, d'après les valeurs résolues (pas le nom du
 ## préréglage) : « vol libre permis », « sans vol libre », et avec le corps du
 ## Passeur (jalon 10) « sans vol libre · forces et appétit » (sans appétit :
-## « · forces »), et s'il se peut « · voyage entre pierres » (jalon 11).
+## « · forces »), puis les options allumées : « · grandes créatures », « · voyage entre
+## pierres » (jalon 11).
 func summary() -> String:
-	return _body_summary() + (" · voyage entre pierres" if waystone_travel() else "")
+	return _body_summary() + (" · grandes créatures" if great_beasts_enabled() else "") \
+		+ (" · voyage entre pierres" if waystone_travel() else "")
 
 
 func _body_summary() -> String:

@@ -902,8 +902,9 @@ const RULE_ANIMALS := "waystone:animals"
 ## Réservé : la chasse (aucun code, aucune valeur dans les préréglages : rien
 ## ne meurt jamais).
 const RULE_HUNTING := "waystone:hunting"
-## Réglage : les grandes créatures (docs/plan_creatures.md). Faux partout tant qu'elles
-## ne sont pas finies : rien ne s'en montre ni ne s'en sauvegarde.
+## Réglage : les grandes créatures (docs/plan_creatures.md). Faux dans les préréglages, pour
+## qu'un monde qui existe ne change pas de lui-même : c'est une option (WorldRules.OPTIONS),
+## cochée d'avance pour un monde neuf (WorldRules.NEW_WORLD). Fausse, rien ne s'en montre.
 const RULE_GREAT_BEASTS := "waystone:great_beasts"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
