@@ -29,6 +29,14 @@ func _ready() -> void:
 			for k: int in [0, 1, 2, 0, 2, 3]:
 				pos.append(p[k])
 				nrm.append(Vector3.UP)
+	# Le trou est carré, le sol montré est rond : ses quatre coins, en cases d'un chunk.
+	for c in coins():
+		var o := Vector3(c.x, 0, c.y) * PAS
+		var d := PAS * 0.5
+		var p := [o + Vector3(-d, 0, -d), o + Vector3(d, 0, -d), o + Vector3(d, 0, d), o + Vector3(-d, 0, d)]
+		for k: int in [0, 1, 2, 0, 2, 3]:
+			pos.append(p[k])
+			nrm.append(Vector3.UP)
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = pos
@@ -36,6 +44,22 @@ func _ready() -> void:
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	mesh = m
+
+
+## Cases du trou que le relief ne montre pas (ReliefView.squares_around), comptées de celle
+## du joueur : sans elles, le ciel se voit au travers de la mer.
+static func coins() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var rond := {}
+	var loin := WS.WORLD_SIZE / int(PAS) / 2 # au milieu du monde : aucun bord n'en ôte
+	for k in ReliefView.squares_around(Vector2i.ONE * loin, WS.VIEW_DISTANCE / int(PAS)):
+		rond[k - Vector2i.ONE * loin] = true
+	var n := floori(ANNEAUX[0] / PAS)
+	for z in range(-n, n + 1):
+		for x in range(-n, n + 1):
+			if not rond.has(Vector2i(x, z)):
+				out.append(Vector2i(x, z))
+	return out
 
 
 func _process(_delta: float) -> void:
