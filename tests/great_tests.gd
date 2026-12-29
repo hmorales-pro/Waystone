@@ -255,6 +255,9 @@ func _test_journal() -> void:
 	var p: ServerPlayer = _player()
 	server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.DRAGON)
 	t.check(p.journal.has(Journal.GRANDES, GreatBeasts.DRAGON) and server.save.discoveries.to_network().get(Journal.GRANDES, {}).is_empty(), "notée, jamais réclamée comme découverte")
+	var tab := JournalPanel.TAB_CATEGORIES.find(Journal.GRANDES)
+	var pages := func(j: Journal) -> Array: return JournalPanel.page_entries(tab, j, false).map(func(e: Dictionary) -> String: return e["key"])
+	t.check(pages.call(Journal.new()) == [] and pages.call(p.journal) == [GreatBeasts.DRAGON], "ni page vide, ni promesse de celles qui ne se montrent pas (%s)" % [pages.call(p.journal)])
 	for key: String in Animals.keys():
 		t.check(not p.journal.has(Journal.ETAPES, Journal.ALL_ANIMALS), "« toutes les bêtes » attend les bêtes")
 		server.journal_keeper.note(p, Journal.BETES, key)

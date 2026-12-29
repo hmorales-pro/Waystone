@@ -430,6 +430,9 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 		return beast_entries(j, rules)
 	if cat == Journal.GRANDES and (j == null or not CarnetContent.keys_of(cat).any(func(k: String) -> bool: return j.has(cat, k))):
 		return out
+	if cat == Journal.GRANDES:
+		return _group_entries(cat, CarnetContent.keys_of(cat).filter(func(k: String) -> bool:
+			return k in GreatBeasts.MET_HERE or j.has(cat, k)), j, "")
 	if cat != Journal.SAVOIR_FAIRE:
 		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
 		return out
