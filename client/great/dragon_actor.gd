@@ -17,10 +17,14 @@ var _allure: Allure
 var eyes := 0.0
 var shed := 0.0
 var vein := 0.0
+## Le jardin de son creux : là tant qu'il est couché, on y marche ; il se replie quand il se
+## lève, et repousse où il se couche.
+var grown := 1.0
 
 var _asleep: DragonPose
 var _curled: DragonBody # son corps roulé, là où il se couche
 var _left: DragonPose # roulé, là d'où il est parti
+var _garden := Vector3.ZERO
 var _flight: DragonFlight
 var _off := Transform3D.IDENTITY # ce qui reste d'un écart, effacé peu à peu
 var _where := Transform3D.IDENTITY
@@ -130,7 +134,6 @@ func play(now: float, delta: float) -> void:
 	var pose: DragonPose
 	var open := 0.0
 	_curl()
-	var garden := _curled.garden_at()
 	var flight: DragonFlight = d.get("flight")
 	if flight != _flight:
 		if flight != null and flight.rolling and _flight != null: # son chemin plie : pas lui
@@ -145,7 +148,7 @@ func play(now: float, delta: float) -> void:
 		var flown := _fly(flight, now - flight.start, delta)
 		pose = flown[0]
 		open = flown[1]
-		garden.y -= 26.0
+		grown = 1.0 - smoothstep(0.8, 3.0, now - flight.start) if not flight.rolling else 0.0
 		_was_asleep = false
 		_watches = WATCHES
 	elif scene != null:
@@ -153,12 +156,15 @@ func play(now: float, delta: float) -> void:
 		var played := _play_scene(scene, now - scene.start, delta)
 		pose = played[0]
 		open = played[1]
-		garden.y -= smoothstep(DragonWaking.STIR + 1.5, DragonWaking.STIR + 5.0, now - scene.start) * 26.0
+		grown = 1.0 - smoothstep(DragonWaking.STIR + 1.5, DragonWaking.STIR + 5.0, now - scene.start)
 		_was_asleep = false
 	else:
 		_off = Transform3D.IDENTITY
 		transform = (d["route"] as GreatRoute).transform_at(now)
 		pose = _lying(d["activity"] != GreatRoute.Activity.ASLEEP, delta)
+		grown = move_toward(grown, 1.0, delta * 0.6)
+	if flight == null:
+		_garden = _curled.garden_at()
 	var eye := get_viewport().get_camera_3d()
 	if eye != null:
 		var away := eye.global_position.distance_to(global_position)
@@ -169,7 +175,7 @@ func play(now: float, delta: float) -> void:
 			_far = far
 			view.set_fineness(VisualSettings.quality(), far)
 	_head = pose.bones(1.0)[DragonPose.BONE_HEAD].origin
-	view.show_pose(pose, eyes, vein, shed, garden, open)
+	view.show_pose(pose, eyes, vein, shed, _garden, open, grown)
 	_shade_water(pose, open)
 
 

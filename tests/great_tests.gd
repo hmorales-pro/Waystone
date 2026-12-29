@@ -506,9 +506,10 @@ func _test_nest() -> void:
 func _test_body() -> void:
 	for level: String in ["basse", "moyenne", "haute"]:
 		DragonView.prepare(level)
-	for case: Array in [[0, 1310], [1, 3700], [2, 6000], [3, 9000]]:
+	for case: Array in [[0, 1540], [1, 3700], [2, 6000], [3, 9000]]:
 		var n := (DragonView._meshes[case[0]] as ArrayMesh).surface_get_array_index_len(0) / 3
 		t.check(n <= case[1], "finesse %d : %d triangles, %d au plus" % [case[0], n, case[1]])
+		_check_lids(case[0])
 	var pose := DragonPose.asleep(_nest().body)
 	for k in 5:
 		var mixed := pose.copy().mix(DragonPose.flying(), k / 4.0)
@@ -517,6 +518,44 @@ func _test_body() -> void:
 		for b in mixed.bones(1.0):
 			good = good and b.is_finite()
 		t.check(good, "déroulé aux %d quarts" % k)
+
+
+## Où sa paupière est baissée, fermée ou à demi, aucun coin de l'œil ne passe au travers ; et le
+## jardin où l'on marche est dessiné, mousse tombée comprise.
+func _check_lids(fine: int) -> void:
+	var arrays := (DragonView._meshes[fine] as ArrayMesh).surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var kinds: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var more: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM1]
+	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var eyes := 0
+	var through := 0
+	for case: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 0.28), Vector2(0, 0.55), Vector2(0, 0.8), Vector2(0, 1)]:
+		var bone := DragonPose.BONE_LID + int(case.x)
+		var lid: Transform3D = DragonMesh.rest()[bone] # les os de fabrication ont les yeux fermés
+		var turned := DragonPose.flying().bones(case.y)[bone]
+		var lids := PackedVector3Array()
+		for k in index:
+			if kinds[k * 4 + 3] == DragonMesh.Kind.LID and kinds[k * 4] == bone:
+				lids.append(turned * (lid.affine_inverse() * points[k]))
+		for i in points.size():
+			if kinds[i * 4 + 3] != DragonMesh.Kind.EYE or points[i].distance_to(lid.origin) > DragonPose.EYE_SIZE * 1.5:
+				continue
+			var way := points[i] - lid.origin
+			if way.normalized().dot(-turned.basis.z.normalized()) < 0.15: # là, elle est relevée
+				continue
+			eyes += 1
+			var over := false
+			var aside := way + lid.basis.x * 0.002 + lid.basis.y * 0.001 # jamais juste sur une arête
+			for k in range(0, lids.size(), 3):
+				over = over or Geometry3D.segment_intersects_triangle(lid.origin + aside * 1.004, lid.origin + aside * 2.0, lids[k], lids[k + 1], lids[k + 2]) != null
+			through += int(not over)
+	t.check(eyes > 20 and through == 0, "finesse %d : %d points d'yeux, %d à travers leurs paupières" % [fine, eyes, through])
+	var garden := 0
+	for i in points.size():
+		if kinds[i * 4 + 3] == DragonMesh.Kind.MOSS and kinds[i * 4] == DragonPose.BONE_GARDEN and more[i * 4 + 3] >= DragonMesh.STAYS:
+			garden += 1
+	t.check(garden > 8, "finesse %d : le jardin de son creux se voit, éveillé aussi" % fine)
 
 
 ## Une minute de scène, sur de vrais pays : il ne traverse rien, ne saute jamais, et se

@@ -41,9 +41,10 @@ func set_fineness(level: String, far: bool) -> void:
 	mesh = _meshes[0 if far else FINE[level]]
 
 
-## `eyes` : 0 fermés à 1 ouverts ; `vein`, `shed` (mousse tombée) : 0 à 1.
-func show_pose(pose: DragonPose, eyes: float, vein: float, shed: float, garden: Vector3, open: float) -> void:
-	var bones := pose.bones(eyes, garden)
+## `eyes` : 0 fermés à 1 ouverts ; `vein`, `shed` (mousse tombée) : 0 à 1 ; `grown` : son
+## jardin, en `garden`, de rien à tout entier.
+func show_pose(pose: DragonPose, eyes: float, vein: float, shed: float, garden: Vector3, open: float, grown := 1.0) -> void:
+	var bones := pose.bones(eyes, garden, grown)
 	for i in DragonPose.BONES:
 		var t := bones[i] * _rest_inverse[i]
 		var b := t.basis
