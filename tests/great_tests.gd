@@ -34,6 +34,8 @@ func run() -> void:
 	t._test("grandes créatures : le nid se garde, le dos porte", _test_kept)
 	t._test("grandes créatures : quand il se réveille, et une seule fois", _test_waking)
 	t._test("grandes créatures : réveils sans pierre, sans témoin", _test_waking_alone)
+	t._test("grandes créatures : partis avant ses yeux ouverts, tout est à refaire", _test_missed)
+	t._test("grandes créatures : on a bâti à son nid", _test_built_home)
 	t._test("grandes créatures : le dragon à l'écran", _test_actor)
 	t._test("grandes créatures : des dessins faits dans un fil, sans attendre une image", _test_no_readback)
 	t._test("grandes créatures : l'essai du dragon, joué", _test_trial)
@@ -449,6 +451,8 @@ func _test_nest() -> void:
 	var down := nest.ray(Vector3(at.x, at.y + 6, at.z), Vector3.DOWN, 10.0)
 	t.check(absf(at.y + 6.0 - down - nest.top_at(at.x, at.z)) < 0.2 and nest.ray(at + Vector3.UP * 6, Vector3.UP, 10.0) == INF
 		and nest.ray(at + Vector3(12, 1.5, 0), Vector3.LEFT, 12.0) < 9.0, "la visée touche ce dos")
+	var gallery := at + Vector3.DOWN * 9.0
+	t.check(nest.ray(gallery, Vector3.RIGHT, 6.0) == INF and nest.ray(gallery, Vector3.UP, 4.0) == INF, "dans une galerie bien plus bas, on ne le vise pas")
 	var drawn := _skinned(DragonPose.asleep(nest.body), nest.body.garden_at())
 	var gaps: Array[float] = []
 	var low := INF
@@ -592,6 +596,15 @@ func _test_kept() -> void:
 	p.position = Vector3(at.x, top + 0.02, at.z)
 	var support := server._support_at(p, -20.0)
 	t.check(support != null and absf(support.floor_y - top) < 0.05, "debout sur son dos (%.2f blocs au-dessus du sol)" % (top - at.y))
+	# Il se couche : qui est là se retrouve à côté, qui creuse loin dessous n'en sait rien.
+	server.players[p.peer_id] = p
+	p.position = at + Vector3(0, -12, 0)
+	keeper._put_down_riders(GreatKeeper.ROOM_TEXT, true)
+	t.check(p.position == at + Vector3(0, -12, 0), "dans une galerie douze blocs plus bas, personne ne remonte d'un coup")
+	p.position = at
+	keeper._put_down_riders(GreatKeeper.ROOM_TEXT, true)
+	t.check(Vector2(p.position.x - at.x, p.position.z - at.z).length() > DragonNest.HALF, "dans son nid, si")
+	server.players.erase(p.peer_id)
 	_stop(server)
 	t._cleanup_test_world()
 
@@ -641,7 +654,13 @@ func _test_waking() -> void:
 	await _wait(keeper, func() -> bool: return is_finite(keeper.waking.opened), 3.0)
 	t.check(is_finite(keeper.waking.opened) and keeper.waking.watch == [ana.peer_id] and ana.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "elle se tourne : il ouvre les yeux, la regarde, et la page est à elle")
 	t.check(int(JSON.parse_string(FileAccess.get_file_as_string(_file()))["beasts"][GreatBeasts.DRAGON]["awake_day"]) == 2, "écrit tout de suite")
+	var bo := ServerPlayer.new(3, "Bo", "") # il est allé voir le nid vide
+	bo.arrived = true
+	bo.position = keeper.nest.place.origin
+	server.players[bo.peer_id] = bo
 	await _wait(keeper, func() -> bool: return keeper.waking == null)
+	t.check(Vector2(bo.position.x - keeper.nest.place.origin.x, bo.position.z - keeper.nest.place.origin.z).length() > DragonNest.HALF, "il rentre : qui était dans son nid se retrouve à côté, pas dans son corps")
+	server.players.erase(bo.peer_id)
 	t.check(keeper.waking == null and keeper.doing[GreatBeasts.DRAGON]["activity"] == GreatRoute.Activity.REST, "il est rentré, couché, les yeux ouverts")
 	await _laid(keeper)
 	t.check(keeper.build_refusal(Vector3i(keeper.nest.place.origin.floor())) == GreatKeeper.LYING_REFUSAL, "on ne creuse toujours pas sous lui")
@@ -693,6 +712,82 @@ func _test_waking_alone() -> void:
 	await _wait(keeper, func() -> bool: return keeper.waking != null, 10.0)
 	t.check(keeper.waking != null and not keeper.waking.flies_in() and keeper.waking.stage == keeper.nest.place.origin, "sans pierre : il se lève là où il dort")
 	server.players.erase(ana.peer_id)
+	_stop(server)
+	t._cleanup_test_world()
+
+
+## Elle le réveille, puis s'en va : il rentre sans ouvrir les yeux, et recommence quand
+## elle revient.
+func _test_missed() -> void:
+	var server := await _ready_server()
+	var keeper := server.great_keeper
+	var stone := keeper._stone()
+	stone.lit = true
+	var ana := _player()
+	ana.arrived = true
+	ana.position = Vector3(stone.pos) + Vector3(2.5, 0, 0.5)
+	server.players[ana.peer_id] = ana
+	await _wait(keeper, func() -> bool: return keeper.waking != null, 10.0)
+	ana.position = Vector3(stone.pos) + Vector3(0.5, 0, 0.5) + (Vector3(stone.pos) - keeper.waking.stage).normalized() * 130.0
+	var home := keeper.nest.place.origin
+	await _wait(keeper, func() -> bool: return keeper.waking == null)
+	t.check(keeper.waking == null and not keeper.is_awake() and not ana.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "personne devant lui : ni yeux ouverts, ni page")
+	t.check(keeper.doing[GreatBeasts.DRAGON]["activity"] == GreatRoute.Activity.ASLEEP and keeper.nest.place.origin.distance_to(home) < 0.01, "il s'est rendormi chez lui")
+	await _laid(keeper)
+	ana.position = Vector3(stone.pos) + Vector3(2.5, 0, 0.5)
+	await _wait(keeper, func() -> bool: return keeper.waking != null, 10.0)
+	t.check(keeper.waking != null, "elle revient de jour : tout recommence")
+	await _wait(keeper, func() -> bool: return keeper.waking == null)
+	t.check(keeper.is_awake() and ana.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "et cette fois elle le voit, sa page est à elle")
+	server.players.erase(ana.peer_id)
+	_stop(server)
+	t._cleanup_test_world()
+
+
+## Bâtit une cabane pleine en `c` (la case au-dessus du sol) ; ses cases.
+func _build(server: GameServer, c: Vector3i, half: int, high: int) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for x in range(-half, half + 1):
+		for z in range(-half, half + 1):
+			for y in high:
+				out.append(c + Vector3i(x, y, z))
+				server.world.edits.set_block(out[-1], Blocks.PLANKS, Blocks.AIR)
+	return out
+
+
+func _stands(server: GameServer, cells: Array[Vector3i]) -> bool:
+	return cells.all(func(c: Vector3i) -> bool: return server.world.edits.get_block(c) == Blocks.PLANKS)
+
+
+## Règle éteinte, on bâtit où il veut ; rallumée, il ne se couche pas dans une maison. Mais
+## une lanterne posée tout contre lui ne le fait pas partir.
+func _test_built_home() -> void:
+	var server := await _ready_server()
+	var home: Vector3i = server.great_keeper._home()
+	var facing := server.great_keeper.nest.place.basis.get_euler().y
+	var beside := Vector3i.ZERO
+	for i in 64: # au plus près de lui, là où il laisse bâtir
+		var c := Vector3i((Vector3(home) + Vector3(0.5, 0, 0.5) + Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 64.0) * 6.0).floor())
+		c.y = server.world.shape.surface_height(c.x, c.z) + 1
+		if server.great_keeper.build_refusal(c) == "":
+			beside = c
+			break
+	t.check(beside != Vector3i.ZERO, "tout contre lui, on bâtit")
+	server.world.edits.set_block(beside, Blocks.LANTERN, Blocks.AIR)
+	server.store_blocks()
+	_stop(server)
+	server = await _ready_server()
+	t.check(server.great_keeper._home() == home and absf(angle_difference(server.great_keeper.nest.place.basis.get_euler().y, facing)) < 0.001, "une lanterne à côté de lui : rouvert, il est là")
+	_stop(server)
+	server = _start(false)
+	var hut := _build(server, home, 2, 3)
+	server.store_blocks()
+	t._stop_server_only()
+	server = await _ready_server()
+	var keeper := server.great_keeper
+	t.check(keeper.nest != null and Vector2(keeper.nest.place.origin.x - home.x, keeper.nest.place.origin.z - home.z).length() > 2.0 * DragonNest.HALF, "une maison à son nid, règle rallumée : il dort ailleurs")
+	t.check(_stands(server, hut) and hut.all(func(c: Vector3i) -> bool: return keeper.build_refusal(c) == ""), "elle est entière, et se reprend")
+	t.check(keeper._home() == Vector3i(keeper.nest.place.origin.floor()) and keeper._stone() != null and not keeper.is_awake(), "ce nid est le sien, avec sa pierre")
 	_stop(server)
 	t._cleanup_test_world()
 

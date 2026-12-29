@@ -3180,6 +3180,8 @@ const GREAT_NEST_TOP := 3.5
 const GREAT_NEST_DROP := 4
 const GREAT_NEST_DROP_MOST := 5
 const GREAT_NEST_CLEAR := 9
+## Blocs pris là où il se couche, au-delà desquels il va ailleurs ; un seul posé suffit.
+const GREAT_NEST_DUG := 8
 const GREAT_NEST_STEP := 8
 const GREAT_NEST_NEAR := 72.0
 const GREAT_NEST_FAR := 160

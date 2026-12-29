@@ -120,9 +120,15 @@ func kept_columns() -> Rect2i:
 	return Rect2i(Vector2i(floori(at.x), floori(at.z)) - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
 
 
-## Le bloc `cell` est-il gardé par son corps ? Le serveur refuserait.
+## Le bloc `cell` est-il gardé par son corps, ou par la place où il va se coucher ? Le
+## serveur refuserait (GreatKeeper.build_refusal).
 func keeps(cell: Vector3i) -> bool:
-	return is_lying() and nest.keeps(cell)
+	if is_lying():
+		return nest.keeps(cell)
+	if not beasts.has(GreatBeasts.DRAGON):
+		return false
+	var d: Dictionary = beasts[GreatBeasts.DRAGON]
+	return (d["flight"] != null or d["scene"] != null) and DragonNest.awaits((d["route"] as GreatRoute).points[0], cell)
 
 
 ## Distance du dragon couché sur le rayon de visée, INF s'il n'y est pas.
@@ -151,7 +157,8 @@ func _keep_nest() -> void:
 	if nest == null:
 		if Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length() > _view() or not world.is_ready_for_play():
 			return
-		nest = GreatKeeper.nest_at(world, (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).transform_at(clock.time))
+		nest = DragonNest.begin((beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).transform_at(clock.time))
+	elif _laying < 0 and _body == null and GreatKeeper.survey(nest, world):
 		_laying = WorkerThreadPool.add_task(nest.lay, true, "Dos du dragon")
 	elif _laying >= 0 and WorkerThreadPool.is_task_completed(_laying):
 		WorkerThreadPool.wait_for_task_completion(_laying)
@@ -175,7 +182,7 @@ func _view() -> float:
 
 
 func _keep_actor() -> void:
-	if actor != null or nest == null and beasts[GreatBeasts.DRAGON]["flight"] == null:
+	if actor != null or _body == null and beasts[GreatBeasts.DRAGON]["flight"] == null:
 		return
 	if _preparing < 0:
 		_preparing = WorkerThreadPool.add_task(DragonView.prepare.bind(VisualSettings.quality()), true, "Corps du dragon")

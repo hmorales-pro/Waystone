@@ -57,7 +57,7 @@ func _ready() -> void:
 
 ## Sa pose roulée suit le sol où il se couche ; loin de nous, un sol plat suffit.
 func _curl() -> void:
-	var body := field.nest.body if field.nest != null else (_curled if _curled != null else DragonBody.asleep())
+	var body := field.nest.body if field.nest != null and field.nest.is_laid() else (_curled if _curled != null else DragonBody.asleep())
 	if body != _curled:
 		_left = _asleep
 		_curled = body
@@ -245,7 +245,7 @@ func _fly(f: DragonFlight, t: float, delta: float) -> Array:
 ## La scène du réveil à `t` secondes : [pose, ailes ouvertes (0 à 1)].
 func _play_scene(w: DragonWaking, t: float, delta: float) -> Array:
 	var touch := w.landed()
-	var opened := w.opened - w.start
+	var opened := w.opened - w.start if not w.missed else INF
 	var leave := w.leaves()
 	var flight := DragonPose.flying()
 	var open := 0.0
@@ -320,6 +320,8 @@ func _scene_state(w: DragonWaking, t: float, touch: float, opened: float, home: 
 		eyes = lerpf(eyes, 0.8 * eyes, home)
 		vein = smoothstep(1.0, 4.0, s)
 	shed = 0.55 * smoothstep(DragonWaking.STIR + 0.5, DragonWaking.RISE, t) + 0.45 * smoothstep(touch + 0.7, touch + 2.4, t)
+	if w.missed: # il se rendort sous sa mousse
+		shed *= 1.0 - home
 	var falling := t > DragonWaking.STIR + 0.3 and t < DragonWaking.RISE + 2.0
 	var shaking := t > touch + 0.7 and t < touch + 2.2
 	_flakes.emitting = falling or shaking

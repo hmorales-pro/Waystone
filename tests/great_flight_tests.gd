@@ -15,8 +15,11 @@ func run() -> void:
 	t._test("grandes créatures, vol : du réveil le matin à la première ronde", _test_first_day)
 	t._test("grandes créatures, vol : à l'abri, puis un jour sur deux", _test_sheltered)
 	t._test("grandes créatures, vol : le soir près d'une pierre, le matin au nid", _test_perch)
+	t._test("grandes créatures, vol : le soir, jamais sur les rochers d'un filon", _test_perch_rocks)
 	t._test("grandes créatures, vol : une base trop près, il change de nid", _test_moves)
 	t._test("grandes créatures, vol : son chemin plié, le même chez les joueurs", _test_bent_seen)
+	t._test("grandes créatures, vol : on a bâti chez lui pendant qu'il dormait ailleurs", _test_built_while_away)
+	t._test("grandes créatures, vol : personne n'est encore là", _test_nobody_yet)
 	t._test("grandes créatures, vol : son ombre sur l'eau", _test_water_shade)
 	t._test("grandes créatures, vol : le dragon en vol à l'écran", _test_actor_flight)
 
@@ -342,6 +345,7 @@ func _test_perch() -> void:
 	t.check(found, "près d'une pierre rallumée, il y a un replat")
 	var ends := keeper.flight.transform_at(keeper.flight.start + 999.0)
 	await _live(server, func() -> bool: return keeper.flight == null, 250.0)
+	await _laid(keeper)
 	t.check(keeper.nest.place.is_equal_approx(ends), "couché là où son vol finit, tourné pareil")
 	var to_stone := Vector3(stone.pos) + Vector3(0.5, 0, 0.5) - ends.origin
 	var head := ends.basis * keeper.nest.body.head.origin
@@ -349,7 +353,17 @@ func _test_perch() -> void:
 	var lies := keeper.nest.place.origin
 	var far := Vector2(lies.x - stone.pos.x, lies.z - stone.pos.z).length()
 	t.check(far >= WS.GREAT_PERCH_NEAR - 1 and far <= WS.GREAT_PERCH_FAR + 1, "il s'est couché à %.0f blocs d'elle" % far)
-	await _laid(keeper)
+	var late := ServerPlayer.new(21, "Venu plus tard", "")
+	late.arrived = true
+	late.position = lies + Vector3(20, 0, 0)
+	late.position.y = maxf(late.position.y, server.world.shape.surface_height(floori(late.position.x), floori(late.position.z)) + 1.0)
+	late.yaw = -PI * 0.5 # le dos tourné
+	server.players[21] = late
+	await _live(server, func() -> bool: return false, 2.0)
+	t.check(not late.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "passer sans le voir ne donne pas sa page")
+	late.yaw = PI * 0.5
+	await _live(server, func() -> bool: return late.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), 5.0)
+	t.check(late.journal.has(Journal.GRANDES, GreatBeasts.DRAGON), "qui n'était pas à son réveil a sa page en le trouvant là")
 	var refused := func(at: Vector3) -> bool: # le milieu du rond peut être vide
 		return range(-5, 6).any(func(x: int) -> bool: return keeper.build_refusal(Vector3i(at.floor()) + Vector3i(x, 0, 0)) == GreatKeeper.LYING_REFUSAL)
 	t.check(refused.call(lies) and not refused.call(nest), "là, on ne creuse pas sous lui ; son nid vide est libre")
@@ -359,6 +373,40 @@ func _test_perch() -> void:
 	t.check(keeper.flight != null, "au matin, il rentre")
 	await _live(server, func() -> bool: return keeper.flight == null, 250.0)
 	t.check(keeper.nest.place.origin.distance_to(nest) < 0.01, "à son nid")
+	_end(server)
+
+
+## Les rochers veinés montrent un filon à suivre : il ne s'y couche pas.
+func _test_perch_rocks() -> void:
+	var server := await _awake(0.45, [])
+	var keeper := server.great_keeper
+	var state := server.waystone_keeper.state
+	var p := ServerPlayer.new(20, "Joueur", "")
+	p.arrived = true
+	server.players[20] = p
+	server.set_world_time(WS.GREAT_PERCH_FROM + 0.001)
+	keeper.set_physics_process(false)
+	var perches := 0
+	var over := 0
+	for key in keeper._stone_keys():
+		for other in keeper._stone_keys():
+			state.stones[other].lit = other == key
+		p.position = Vector3(state.stones[key].pos) + Vector3(3.5, 0, 0.5)
+		keeper._prepare_perch()
+		while not WorkerThreadPool.is_task_completed(keeper._planning):
+			await t.process_frame
+		WorkerThreadPool.wait_for_task_completion(keeper._planning)
+		keeper._planning = -1
+		if not keeper._planned.has("to"):
+			continue
+		perches += 1
+		var to: Vector3 = keeper._planned["to"].origin
+		for rocks: Array in state.veins.values():
+			for r: Dictionary in rocks:
+				over += int(Vector2(r["pos"].x + 0.5 - to.x, r["pos"].z + 0.5 - to.z).length() < WS.GREAT_NEST_HALF)
+	keeper._planned = {}
+	keeper.set_physics_process(true)
+	t.check(perches > 3 and over == 0, "%d places près de %d pierres, rochers recouverts : %d" % [perches, state.stones.size(), over])
 	_end(server)
 
 
@@ -408,6 +456,72 @@ func _test_bent_seen() -> void:
 	t.check(seen["gap"] < 0.5, "le dragon qu'elle voit est celui du serveur, à %.2f bloc près" % seen["gap"])
 	field.free()
 	_end(server)
+
+
+## Le soir il dort près d'une pierre ; on bâtit à son nid ; le matin il s'en trouve un autre.
+func _test_built_while_away() -> void:
+	var server := await _awake(0.45, [])
+	var keeper := server.great_keeper
+	var home: Vector3i = keeper._home()
+	var p := ServerPlayer.new(20, "Joueur", "")
+	p.arrived = true
+	p.great["shadow"] = 1
+	p.position = Vector3(home) + Vector3(90, 0, 0)
+	server.players[20] = p
+	# Couché ailleurs, comme le soir.
+	server.set_world_time(1.9)
+	var away: Vector3 = _meadows(server, [150.0])[0]
+	keeper._rest(GreatBeasts.DRAGON, away, 0.0)
+	await _laid(keeper)
+	var hut := _build(server, home, 2, 3)
+	var cut := keeper.nest.place.origin.distance_to(away)
+	server.set_world_time(2.0 + WS.WAKE_PHASE + 0.02)
+	await _live(server, func() -> bool: return keeper.flight != null, 10.0)
+	t.check(cut < 0.1 and keeper.flight != null and keeper._new_nest != null, "une cabane à son nid : au matin, il en cherche un autre")
+	# Où il va se coucher, on ne bâtit plus : ce serait sous lui.
+	var lands := Vector3i((keeper.doing[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0].floor())
+	t.check(keeper.build_refusal(lands + Vector3i.UP) == GreatKeeper.COMING_REFUSAL and keeper.build_refusal(lands + Vector3i(0, 1, 9)) == ""
+		and GameServer.is_refusal_text(GameServer.refusal_text(GreatKeeper.COMING_REFUSAL)), "en vol, sa place l'attend : « %s »" % GameServer.refusal_text(GreatKeeper.COMING_REFUSAL))
+	var field := GreatField.new()
+	field.setup(bytes_to_var(var_to_bytes(keeper.network_state())))
+	var agree := true
+	for x in range(-8, 9):
+		for y in range(-9, 9, 3):
+			for z in range(-8, 9):
+				var c := lands + Vector3i(x, y, z)
+				agree = agree and field.keeps(c) == (keeper.build_refusal(c) != "")
+	t.check(agree, "le joueur et le serveur refusent les mêmes blocs")
+	field.free()
+	await _live(server, func() -> bool: return keeper.flight == null, 330.0)
+	await _laid(keeper)
+	t.check(keeper.flight == null and keeper._home() == Vector3i(keeper.nest.place.origin.floor()) and keeper._home() != home, "il y est, c'est le sien")
+	t.check(_stands(server, hut) and hut.all(func(c: Vector3i) -> bool: return keeper.build_refusal(c) == ""), "la cabane est entière, et se reprend")
+	_end(server)
+
+
+## Un monde qu'on rouvre à midi et demi, ou le soir : le temps que quelqu'un arrive, rien ne
+## se perd de ce qu'il a à faire ce jour-là.
+func _test_nobody_yet() -> void:
+	for evening: bool in [false, true]:
+		var server := await _awake(0.45, [])
+		var keeper := server.great_keeper
+		for key in keeper._stone_keys():
+			server.waystone_keeper.state.stones[key].lit = true
+		var p := ServerPlayer.new(20, "Joueur", "")
+		var spot := {}
+		for key in keeper._stone_keys():
+			var foot: Vector3i = server.waystone_keeper.state.stones[key].pos
+			if spot.is_empty() and GreatSites.perch(server.world.shape, foot).x >= 0:
+				spot = {"at": Vector3(foot) + Vector3(3.5, 0, 0.5)}
+		p.position = spot["at"] if evening else _meadows(server, [220.0])[0]
+		server.players[20] = p # il charge encore
+		keeper._dragon()["round_day"] = 1 if not evening else 3 # sa ronde est due, ou faite
+		server.set_world_time(2.0 + (WS.GREAT_PERCH_FROM if evening else WS.GREAT_ROUND_FROM) + 0.001)
+		await _live(server, func() -> bool: return keeper.flight != null, 8.0)
+		t.check(keeper.flight == null, "%s, personne n'est arrivé : il attend" % ("le soir" if evening else "à midi et demi"))
+		p.arrived = true
+		t.check(await _live(server, func() -> bool: return keeper.flight != null, 8.0), "il arrive : %s" % ("il vient dormir près de sa pierre" if evening else "sa ronde commence"))
+		_end(server)
 
 
 func _test_moves() -> void:
