@@ -987,13 +987,13 @@ func _ride_swell(delta: float) -> void:
 		swell_time = fposmod(sky.time * WS.DAY_LENGTH, WS.SWELL_CYCLE)
 	elif not swell_frozen:
 		swell_time = Swell.clock(swell_time, sky.time, delta)
-	swell_sea = Swell.waves(swell_time, wind())
+	swell_sea = Swell.waves(swell_time, wind(), swell_strength)
 	for id: int in remote_players:
 		(remote_players[id] as RemotePlayer).sea = swell_sea if hud.swell_on else PackedVector4Array()
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
 		if local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE:
-			raft.ride(swell_sea, world.shape, swell_strength if hud.swell_on else 0.0, swell_time, delta)
+			raft.ride(swell_sea, world.shape, 1.0 if hud.swell_on else 0.0, swell_time, delta)
 
 
 ## Les voiles que l'on peut voir prennent le vent ; plus loin, elles gardent leur dernier pli.

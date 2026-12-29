@@ -28,8 +28,8 @@ static func clock(now: float, world_time: float, delta: float) -> float:
 
 
 ## Les vagues de l'instant `t` : quatre Vector4 (kx, kz, phase, hauteur en blocs), les
-## dernières nulles s'il y en a moins.
-static func waves(t: float, wind: Vector2) -> PackedVector4Array:
+## dernières nulles s'il y en a moins. `strength` : autant de fois WS.SWELL_HEIGHT (essais).
+static func waves(t: float, wind: Vector2, strength := 1.0) -> PackedVector4Array:
 	var out := PackedVector4Array()
 	var force := wind.length()
 	var total := 0.0
@@ -43,7 +43,7 @@ static func waves(t: float, wind: Vector2) -> PackedVector4Array:
 			out.append(Vector4(k.x, k.y, fposmod(w.w - fposmod(t, WS.SWELL_CYCLE) * w.z / WS.SWELL_CYCLE, 1.0) * TAU, part))
 			total += part
 	for i in out.size():
-		out[i].w *= WS.SWELL_HEIGHT * lerpf(0.6, 1.0, force) / total
+		out[i].w *= WS.SWELL_HEIGHT * strength * lerpf(0.6, 1.0, force) / total
 	out.resize(SHOWN)
 	return out
 

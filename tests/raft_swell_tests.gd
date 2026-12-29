@@ -43,6 +43,16 @@ func run() -> void:
 func _test_swell() -> void:
 	var wind := Vector2(0.6, 0.5)
 	t.check(Swell.waves(12.0, wind) == Swell.waves(12.0, wind) and Swell.waves(12.0, wind).size() == Swell.SHOWN, "même instant, mêmes vagues")
+	# Une autre force (tools/houle.gd --hauteur) : les mêmes vagues, et le même plafond.
+	var strong := Swell.waves(12.0, wind, 0.16 / WS.SWELL_HEIGHT)
+	t.check(range(strong.size()).all(func(i: int) -> bool: return Vector3(strong[i].x, strong[i].y, strong[i].z) == Vector3(Swell.waves(12.0, wind)[i].x, Swell.waves(12.0, wind)[i].y, Swell.waves(12.0, wind)[i].z) \
+			and is_equal_approx(strong[i].w * WS.SWELL_HEIGHT, Swell.waves(12.0, wind)[i].w * 0.16)), "plus forte : plus haute, et rien d'autre")
+	var high := 0.0
+	for i in 400:
+		var s := Swell.under(RaftShape.original(), Transform3D(Basis.IDENTITY, Vector3(300, 63.65, 400)), Swell.waves(i * 0.45, wind, 0.16 / WS.SWELL_HEIGHT))
+		for c: Vector2 in [RaftShape.original().deck.position, RaftShape.original().deck.end]:
+			high = maxf(high, absf((s * Vector3(c.x, 0, c.y)).y))
+	t.check(high <= WS.SWELL_HULL_MAX + 0.01, "plus forte aussi, aucun coin ne sort de l'eau (%.2f)" % high)
 	var loop := true
 	for w in Swell.WAVES:
 		loop = loop and is_equal_approx(w.z, roundf(w.z))

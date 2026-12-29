@@ -3,6 +3,8 @@ extends "res://tools/vues.gd"
 ##   godot --path . --resolution 1280x720 -s tools/vues_eau.gd -- --out=DOSSIER --eau=fond,large
 ##   --rafale=N : N images de plus par vue, à --pas images l'une de l'autre (mouvement ;
 ##   lancer Godot avec --fixed-fps). Hauteur de l'œil comptée depuis la mer.
+##   --film=SECONDES (avec --fixed-fps 24) : NOM_%04d.jpg, une image par pas. « jardin » : on
+##   y glisse à la nage ; « ecart » : quelqu'un traverse un banc, qui s'ouvre et se referme.
 ## --eau=banc_dore_cote : un poisson de près (banc_argentin, banc_dore, banc_raye ; _face,
 ##   _cote, _dessus), ou son banc entier (_loin), là où il nage à cet instant.
 ## Du pont : l'œil du Passeur debout (WS.PLAYER_EYE_HEIGHT) sur le radeau ; trou… : une fosse dans la
@@ -47,9 +49,11 @@ const SORTES := {"argentin": Bancs.Sorte.ARGENTIN, "dore": Bancs.Sorte.DORE, "ra
 const ANSE := Vector2(834.0, 1108.0)
 ## D'où l'on regarde un poisson, dans son repère : à sa droite, au-dessus, devant (blocs).
 const COTES := {"face": Vector3(0.25, 0.10, 1.45), "cote": Vector3(1.50, 0.15, 0.10), "dessus": Vector3(0.0, 1.70, -0.60), "loin": Vector3(3.6, 0.3, 1.6)}
+const GLISSE := 0.8 # blocs/s
 var _eau := PackedStringArray()
 var _rafale := 0
 var _pas := 2
+var _film := 0.0
 var _creuse := false
 var _bati := false
 
@@ -62,6 +66,8 @@ func _initialize() -> void:
 			_rafale = int(a.trim_prefix("--rafale="))
 		elif a.begins_with("--pas="):
 			_pas = int(a.trim_prefix("--pas="))
+		elif a.begins_with("--film="):
+			_film = float(a.trim_prefix("--film="))
 	super()
 	for sorte: String in SORTES:
 		for cote: String in COTES:
@@ -141,7 +147,11 @@ func photo(nom: String, oeil: Vector3, vers: Vector3, champ: float, heure: float
 		await _photo_banc(nom, champ, heure)
 	else:
 		await super(nom, oeil, vers, champ, heure)
-	if nom == "ecart" and _rafale > 0:
+	if _film > 0.0 and nom == "ecart":
+		await _film_ecart(nom)
+	elif _film > 0.0:
+		await _film_glisse(nom, oeil, vers)
+	elif nom == "ecart" and _rafale > 0:
 		await _photo_ecart(nom)
 	else:
 		for i in _rafale:
@@ -213,6 +223,69 @@ func _photo_ecart(nom: String) -> void:
 			var u := float(i * _pas + k) / (_rafale * _pas)
 			(game.remote_players[id] as RemotePlayer).set_state([id, de.lerp(a, u) - Vector3(0, 0.9, 0), atan2(de.x - a.x, de.z - a.z), 0.0, Blocks.AIR])
 		await _garder(nom, i)
+
+
+func _regarder(o: Vector3, c: Vector3) -> void:
+	var d := c - o
+	player.global_position = o - Vector3(0, WS.PLAYER_EYE_HEIGHT, 0)
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+
+
+## Une image de film, puis le pas suivant : ce qu'il a duré (s).
+func _image(nom: String, k: int) -> float:
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_jpg(out.path_join("%s_%04d.jpg" % [nom, k]), 0.92)
+	await process_frame
+	return root.get_process_delta_time()
+
+
+## L'heure du film, d'un coup : ni le ciel ni les poissons n'ont rien à rattraper.
+func _mettre_a_l_heure() -> void:
+	game.sky.running = false
+	server.set_world_time(server.world_time)
+	VisualSettings.allure().bancs._heure = NAN
+	for i in 3:
+		await process_frame
+
+
+## L'œil glisse vers ce qu'il regarde, un peu de côté, à la nage.
+func _film_glisse(nom: String, oeil: Vector3, vers: Vector3) -> void:
+	var va := Vector3(vers.x - oeil.x, 0.0, vers.z - oeil.z).normalized()
+	va = va.rotated(Vector3.UP, 0.7) * GLISSE
+	await _mettre_a_l_heure()
+	var t := 0.0
+	var k := 0
+	while t < _film:
+		_regarder(oeil + va * (t - _film * 0.5), vers + va * (t - _film * 0.5) * 0.6)
+		t += await _image(nom, k)
+		k += 1
+	print("FILM %s : %d images, %.1f s" % [nom, k, t])
+
+
+## Quelqu'un traverse un banc à la nage ordinaire : il s'ouvre, puis se referme derrière.
+func _film_ecart(nom: String) -> void:
+	var bancs: Node = VisualSettings.allure().bancs
+	var b := _banc(Bancs.Sorte.ARGENTIN)
+	await _mettre_a_l_heure()
+	const ATTEND := 1.5
+	const LARGE := 6.5 # de part et d'autre du banc
+	var duree := 2.0 * LARGE / (WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR)
+	var c: Vector3 = Bancs.place(b, -1, 1, float(bancs._heure) + ATTEND + duree * 0.5)[0]
+	var cote := _cote_du_large(c)
+	var travers := Vector3(-cote.z, 0.0, cote.x)
+	var o := c + cote * 6.5 + Vector3(0.0, 0.5, 0.0)
+	var id := passeur("Noam", c.x + travers.x * LARGE, c.z + travers.z * LARGE, c, "", Blocks.AIR, c.y - 0.9)
+	var t := 0.0
+	var k := 0
+	while t < _film:
+		var ici: Vector3 = Bancs.place(b, -1, 1, float(bancs._heure))[0]
+		_regarder(o, c.lerp(ici, 0.6))
+		var u := clampf((t - ATTEND) / duree, 0.0, 1.0)
+		(game.remote_players[id] as RemotePlayer).set_state([id, c + travers * LARGE * (1.0 - 2.0 * u) - Vector3(0, 0.9, 0), atan2(travers.x, travers.z), 0.0, Blocks.AIR])
+		t += await _image(nom, k)
+		k += 1
+	print("FILM %s : %d images, %.1f s" % [nom, k, t])
 
 
 ## Le côté d'où l'on voit `c` avec le plus d'eau derrière soi.
