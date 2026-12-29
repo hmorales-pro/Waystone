@@ -57,6 +57,20 @@ func _init() -> void:
 			profile = arg.trim_prefix("--profil=").validate_filename()
 
 
+## Le programme se ferme (seul moment où un autoload s'en va, après toute la partie).
+func _exit_tree() -> void:
+	finish_tasks()
+
+
+## Attend que les calculs peu pressés encore en file soient passés, les nôtres comme ceux du
+## moteur (il prépare ainsi les matières pour la carte graphique, surtout en arrivant dans un
+## monde). S'il en reste un quand il arrête ses fils, ceux qui dorment déjà ne lui répondent
+## plus, et il les attend pour toujours : la fenêtre reste là, figée. Cette file se vide dans
+## l'ordre : une tâche vide mise au bout, une fois faite, dit que tout le reste est parti.
+static func finish_tasks() -> void:
+	WorkerThreadPool.wait_for_task_completion(WorkerThreadPool.add_task(func() -> void: pass))
+
+
 ## Chemin d'un fichier du profil (« user://profil.cfg » → « user://profil_nom.cfg »).
 func _profile_path(base: String) -> String:
 	if profile.is_empty():

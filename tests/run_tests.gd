@@ -377,6 +377,7 @@ func _list_tests() -> void:
 	_test("barre : remplissage, échange, validation, sauvegarde", _test_hotbar)
 	_test("vocabulaire : aucun mot interdit dans les textes du jeu", _test_vocabulary)
 	_test("démarrage : module du terrain absent, message clair", _test_startup_check)
+	await _test_async("fermeture : des calculs peu pressés attendent encore, le programme se ferme", _test_close_busy)
 	_test("versions à télécharger : tout le jeu, rien d'autre, les mêmes mondes", _test_packages)
 	_test("menu : avertissement de version du monde", _test_world_version_notice)
 	_test("cycle jour/nuit : jour, nuit, crépuscule, horloge", _test_day_cycle)
@@ -18716,6 +18717,31 @@ func _test_menu_rules() -> void:
 
 ## Sans Voxel Tools, aucun script du terrain ne se charge : le contrôle doit
 ## passer avant tout le reste et n'employer aucune classe du projet.
+## Un vrai programme (tests/close_peer.gd) : figé, il ne se fermerait jamais.
+func _test_close_busy() -> void:
+	const PATIENCE := 30.0
+	const TRIES := 3
+	var mine := "fermeture-%d" % OS.get_process_id()
+	var said := OS.get_user_data_dir().path_join("essai_fermeture.log")
+	DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir())
+	var stuck := 0
+	for i in TRIES:
+		var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
+			"--log-file", said, "-s", "tests/close_peer.gd", "--", "--son=non", "--donnees=" + mine])
+		var start := Time.get_ticks_msec()
+		while OS.is_process_running(pid) and Time.get_ticks_msec() - start < PATIENCE * 1000.0:
+			await create_timer(0.1).timeout
+		if OS.is_process_running(pid):
+			stuck += 1
+			OS.kill(pid)
+		check(FileAccess.get_file_as_string(said).contains("FERMETURE : il se ferme"), "il va jusqu'au bout")
+		if stuck > 0:
+			break
+	check(stuck == 0, "il se ferme, la file encore pleine")
+	DirAccess.remove_absolute(said)
+	_remove_dir(OS.get_data_dir().path_join(DATA_DIR).path_join(mine))
+
+
 func _test_startup_check() -> void:
 	var path := "res://core/startup_check.gd"
 	var script: GDScript = load(path)
