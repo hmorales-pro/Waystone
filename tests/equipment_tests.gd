@@ -303,8 +303,16 @@ func _test_play() -> void:
 			await t._frames(1)
 			t.check(me.inventory.get_item(BERRIES) == 0 and hand.is_hand_empty() and hand.hotbar.find(BERRIES) == 5, "la dernière mangée : main vide, la case la garde")
 		else:
-			t.check(not hand.press_place() and me.inventory.get_item(BERRIES) == 2 and said.size() == 1 and "pas besoin de manger" in said[0],
-				"Balade : rien ne se mange, et on le dit (%s)" % [said])
+			t.check(not hand.press_place() and me.inventory.get_item(BERRIES) == 2 and said.size() == 1 and "pas besoin de manger" in said[0] and not "bêtes" in said[0],
+				"Balade : rien ne se mange, et on le dit ; sans bêtes ici, on n'en parle pas (%s)" % [said])
+			var beasts := {}
+			player.rules = WorldRules.new() # celles d'un monde qui a des bêtes
+			for key: String in [BERRIES, "waystone:mushroom", "waystone:egg", "waystone:baked_egg", TART, "waystone:seed_cake"]:
+				said.clear()
+				hand._new_press()
+				hand.use_item(key)
+				beasts[key] = "bêtes" in str(said)
+			t.check(beasts.keys().filter(func(k: String) -> bool: return beasts[k]) == [BERRIES, "waystone:mushroom"], "les bêtes : seulement pour ce qu'elles aiment (%s)" % beasts)
 		# Un bloc pris va dans la main vide, pas à la place de la hache.
 		hand.select_slot(4)
 		hand.step_slot(1)

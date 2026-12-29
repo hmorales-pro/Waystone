@@ -68,7 +68,9 @@ const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag
 ## Ce que fait le clic droit avec un objet en main, par usage (Items.act_of).
 const USES := {WS.ITEM_ACT_EAT: &"_use_eat", WS.ITEM_ACT_LOOK_FAR: &"_use_look_far"}
 const NOT_PLACED_TEXT := "« %s » ne se pose pas : pour bâtir, choisis un bloc ({slot_1} à {slot_9})."
-const NO_APPETITE_TEXT := "« %s » : ici, on n'a pas besoin de manger. Les bêtes, elles, aiment bien ({interact})."
+const NO_APPETITE_TEXT := "« %s » : ici, on n'a pas besoin de manger."
+## À la suite, pour ce qu'une bête accepte.
+const LIKED_TEXT := " Les bêtes, elles, aiment bien ({interact})."
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
@@ -962,7 +964,8 @@ func use_item(key: String) -> bool:
 
 func _use_eat(key: String) -> bool:
 	if not player.rules.appetite_enabled():
-		_refuse(NO_APPETITE_TEXT % Items.display_name(key))
+		var liked := player.rules.animals_enabled() and Animals.is_liked(key)
+		_refuse(NO_APPETITE_TEXT % Items.display_name(key) + (LIKED_TEXT if liked else ""))
 		return false
 	player.eat(key)
 	item_used.emit(GestureLessons.EAT)
