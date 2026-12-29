@@ -8,6 +8,7 @@ const SEEDS := 50
 const NEST := [700, 90, 640]
 
 var t: Object
+var _opened := "" # l'essai qui a ouvert le monde de test en dernier
 
 
 func _init(tests: Object) -> void:
@@ -45,7 +46,9 @@ func _file() -> String:
 	return WorldSave.world_dir(t.TEST_WORLD).path_join(WorldSave.GREAT_FILE)
 
 
+## Un monde neuf à la première ouverture de chaque essai : celui d'avant a pu l'abîmer exprès.
 func _start(on: Variant = true) -> GameServer:
+	_fresh()
 	t._ws_world = World.new()
 	t._ws_server = GameServer.new()
 	t._ws_server.world = t._ws_world
@@ -56,6 +59,18 @@ func _start(on: Variant = true) -> GameServer:
 	if t._ws_server.start(t.TEST_WORLD, t.TEST_SEED, WS.RULES_DEFAULT, false, overrides) != OK:
 		t.check(false, "démarrage du serveur de test")
 	return t._ws_server
+
+
+func _fresh() -> void:
+	if _opened != t._current:
+		_opened = t._current
+		t._cleanup_test_world()
+
+
+## Le fichier des grandes créatures, écrit avant d'ouvrir le monde.
+func _store(text: String) -> void:
+	_fresh()
+	t._ws_store_file(text, WorldSave.GREAT_FILE)
 
 
 ## Une joueuse, hors de la liste des présents : rien ne lui part.
@@ -280,7 +295,7 @@ func _test_off() -> void:
 		t.check(not FileAccess.file_exists(_file()), "ni fichier")
 	# Un fichier déjà là (règle décochée) reste à l'octet près.
 	var text := "{\"format\": 1, \"clock\": 7.25, \"beasts\": {\"waystone:peak_dragon\": {\"nest\": [1, 2, 3]}}}"
-	t._ws_store_file(text, WorldSave.GREAT_FILE)
+	_store(text)
 	_start(false)
 	t._stop_server_only()
 	t.check(FileAccess.get_file_as_string(_file()) == text, "décochée : son fichier ne change pas")
@@ -332,7 +347,7 @@ static func _as_json(v: Variant) -> Variant:
 
 func _test_unreadable() -> void:
 	for text: String in ["{\"format\": 1, \"clo", "[1, 2]", "{\"format\": 2, \"beasts\": {}}", "{\"format\": 1, \"beasts\": 4}"]:
-		t._ws_store_file(text, WorldSave.GREAT_FILE)
+		_store(text)
 		var server := _start()
 		await t._frames(3)
 		t.check(server.great_keeper.status == GreatKeeper.Status.UNREADABLE and server.great_keeper.doing.is_empty(), "%s : aucune créature" % text)
@@ -343,7 +358,7 @@ func _test_unreadable() -> void:
 	var full := {"format": 1, "clock": 41.5, "songe": [1, "deux"], "beasts": {
 		GreatBeasts.DRAGON: {"nest": NEST, "stone": "waystone:stone.1_2", "robe": "verte"},
 		GreatBeasts.TURTLE: {"mooring": "ailleurs"}, "pack:kraken": {"bras": 8}}}
-	t._ws_store_file(JSON.stringify(full), WorldSave.GREAT_FILE)
+	_store(JSON.stringify(full))
 	var server := _start()
 	await t._frames(3)
 	t.check(server.great_keeper.doing.keys() == [GreatBeasts.DRAGON], "seule celle qui se lit est là")
@@ -378,8 +393,8 @@ func _test_free() -> void:
 
 
 func _test_player() -> void:
-	t._ws_store_file(JSON.stringify({"format": 1, "clock": 300.0, "beasts": {
-		GreatBeasts.DRAGON: {"nest": NEST, "stone": ""}, GreatBeasts.TURTLE: {"mooring": [300, 310]}}}), WorldSave.GREAT_FILE)
+	_store(JSON.stringify({"format": 1, "clock": 300.0, "beasts": {
+		GreatBeasts.DRAGON: {"nest": NEST, "stone": ""}, GreatBeasts.TURTLE: {"mooring": [300, 310]}}}))
 	# Monde neuf avec ce fichier : la partie entière, le joueur et le serveur ensemble.
 	t._session = t.root.get_node("Session")
 	t._session.start_solo(t.TEST_WORLD, t.TEST_SEED, WS.RULES_DEFAULT, false, {WS.RULE_ANIMALS: false, WS.RULE_GREAT_BEASTS: true})
