@@ -125,6 +125,8 @@ const GLEAN_SEARCH := 96
 const GLEAN_TREE_HEIGHT := 20
 ## Hache donnée au client, et hauteur du tronc qu'il coupe avec.
 const AXE := "waystone:axe"
+const BOOTS := "waystone:walking_boots"
+const LAMP := "waystone:pocket_lantern"
 const TART := "waystone:berry_tart"
 const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 ## Ce qu'il en a : la souche reste (Felling).
@@ -534,6 +536,10 @@ func _run_host() -> void:
 		return _fail("l'hôte ne peut pas voler en Balade")
 	player.toggle_fly()
 	_log("règles du monde : Balade, l'hôte vole (F)")
+	# Il met ses bottes avant que personne n'arrive ; la lanterne, plus tard, sous leurs yeux.
+	_game.server.get_player(WS.SERVER_PEER_ID).inventory.add_item(BOOTS)
+	_game.server.get_player(WS.SERVER_PEER_ID).inventory.add_item(LAMP)
+	player.toggle_worn(BOOTS)
 	var mine := host_target(world.shape)
 	if _game.server.handle_break(WS.SERVER_PEER_ID, mine) != "":
 		return _fail("l'hôte ne peut pas casser %s" % mine)
@@ -662,7 +668,10 @@ func _run_host() -> void:
 	player.interaction.select_slot(host_slot)
 	if not await _sees_held(avatar, client_drop):
 		return _fail("le client devrait reprendre son bloc")
-	_log("l'hôte a montré sa hache, puis sa tourte")
+	player.toggle_worn(LAMP)
+	if player.worn() != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP}:
+		return _fail("l'hôte devrait porter bottes et lanterne (%s)" % player.worn())
+	_log("l'hôte a montré sa hache, puis sa tourte, et porte sa lanterne")
 	# Carnet : « had_guests », et la découverte des planches par le client,
 	# annoncée à tous (receive_discovery).
 	if not _game.server.save.had_guests:
@@ -1016,6 +1025,8 @@ func _run_client() -> void:
 	if host_avatar.gesture_counts.size() != 1:
 		return _fail("gestes inattendus de l'hôte : %s" % host_avatar.gesture_counts)
 	_log("le client voit l'hôte tenir des planches et creuser")
+	if host_avatar.avatar.worn.get(WS.EQUIP_FEET) != BOOTS:
+		return _fail("le client, en arrivant, devrait voir les bottes de l'hôte (%s)" % host_avatar.avatar.worn)
 	for step: Array in [[-1, AXE], [drop_slot, TART], [-1, Blocks.PLANKS]]:
 		player.interaction.select_slot(step[0] if step[0] >= 0 else player.interaction.hotbar.slots.find(Blocks.AIR))
 		if not await _sees_held(host_avatar, step[1]):
@@ -1024,6 +1035,12 @@ func _run_client() -> void:
 			return _fail("%s : pas la même forme que chez l'hôte" % [step[1]])
 	player.interaction.select_slot(drop_slot)
 	_log("le client voit la hache, puis la tourte, dans la main de l'hôte")
+	t0 = Time.get_ticks_msec()
+	while host_avatar.avatar.worn.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if host_avatar.avatar.worn != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP}:
+		return _fail("le client devrait voir la lanterne que l'hôte vient de prendre (%s)" % host_avatar.avatar.worn)
+	_log("le client voit la lanterne de l'hôte")
 
 	# Artisanat : l'hôte nous donne des troncs ; on en fait des planches.
 	t0 = Time.get_ticks_msec()

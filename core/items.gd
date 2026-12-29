@@ -128,9 +128,10 @@ static func food_value(key: String, reg: Variant = null) -> int:
 
 
 ## Vrai si l'objet se tient en main, et va donc dans la barre : une provision, un outil,
-## ou ce qui sert dans la main (longue-vue). Ni une matière, ni un objet inconnu.
+## ou ce qui sert dans la main (longue-vue). Ni une matière, ni ce qui se porte sur soi, ni un
+## objet inconnu.
 static func goes_in_bar(key: String, reg: Variant = null) -> bool:
-	return is_known(key, reg) and kind(key, reg) in WS.ITEM_KINDS_IN_HAND
+	return is_known(key, reg) and kind(key, reg) in WS.ITEM_KINDS_IN_HAND and wear_of(key, reg).is_empty()
 
 
 ## Outil : {family, effect, extra} ; {} si ce n'en est pas un, ou si son effet
@@ -147,6 +148,11 @@ static func use_of(key: String, reg: Variant = null) -> String:
 ## Ce que fait le clic droit avec cet objet en main (une des WS.ITEM_ACTS) ; "" : rien.
 static func act_of(key: String, reg: Variant = null) -> String:
 	return def(key, reg)["act"]
+
+
+## Place où l'objet se porte (une des WS.EQUIP_SLOTS) ; "" : il ne se porte pas.
+static func wear_of(key: String, reg: Variant = null) -> String:
+	return def(key, reg)["wear"]
 
 
 ## Nombre maximum qu'on porte de cet objet (au plus WS.STACK_MAX).
@@ -245,6 +251,10 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	if d["food"] > 0 and d["act"].is_empty():
 		d["act"] = WS.ITEM_ACT_EAT
 	d["max"] = _int(src, "max", WS.STACK_MAX, 1, WS.STACK_MAX, at, warnings)
+	d["wear"] = _one_of(src, "wear", WS.EQUIP_SLOTS, at, warnings)
+	d["effect"] = _one_of(src, "effect", WS.WEAR_EFFECTS, at, warnings)
+	var light: Variant = src.get("light", 0.0)
+	d["light"] = clampf(light, 0.0, 1.0) if light is float or light is int else 0.0
 	d["tool"] = _tool(src, at, warnings) if d["kind"] == WS.ITEM_KIND_TOOL else {}
 	d["icon"] = _icon(src, at, warnings)
 	return d
@@ -265,6 +275,15 @@ static func _text(src: Dictionary, field: String, fallback: String, at: String, 
 		_warn(warnings, "%s : « %s » illisible" % [at, field])
 		return fallback
 	return v
+
+
+## Texte de `field` s'il est dans `known`, sinon "" (avec un avertissement s'il y en avait un).
+static func _one_of(src: Dictionary, field: String, known: Array[String], at: String, warnings: Variant) -> String:
+	var v := _text(src, field, "", at, warnings)
+	if v.is_empty() or known.has(v):
+		return v
+	_warn(warnings, "%s : « %s » vaut « %s », inconnu ici" % [at, field, v])
+	return ""
 
 
 ## Entier de `field` ramené dans [lo, hi] (avec un avertissement s'il en sort).

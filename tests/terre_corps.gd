@@ -17,6 +17,7 @@ const TOLD := 4 # lieux de fautes gardés
 var tree: SceneTree
 var world: World
 var body := CharacterBody3D.new()
+var boots: Boots # ses bottes de marche, null : il n'en porte pas
 var lifted := 0 # fois où un sol refait a relevé le corps, comme en jeu
 var _ground := StaticBody3D.new()
 var _faces := CollisionShape3D.new()
@@ -138,6 +139,12 @@ func step(way := Vector2.ZERO, jump := false) -> void:
 	var up := body.velocity.y - WS.PLAYER_GRAVITY * _dt
 	if jump and body.is_on_floor():
 		up = WS.PLAYER_JUMP_VELOCITY
+	elif boots != null and body.is_on_floor():
+		var dir := Vector3(way.x, 0.0, way.y).normalized()
+		var against := false
+		for i in body.get_slide_collision_count():
+			against = against or body.get_slide_collision(i).get_normal().dot(dir) < -WS.HOIST_ASKEW
+		up += boots.lift(body, dir, against, _dt)
 	body.velocity = Vector3(way.x, up, way.y)
 	body.move_and_slide()
 
@@ -327,16 +334,36 @@ func walls(sites: Array, high: int, thick: int, jump: bool) -> Dictionary:
 	return out
 
 
+## Un muret d'un bloc au bord d'un vide de quatre : combien de fois on passe par-dessus en
+## marchant.
+func parapets(sites: Array) -> Dictionary:
+	var out := _new()
+	for c: Vector3i in sites:
+		for z in range(-6, 7):
+			put(Vector3i(c.x + 2, c.y, c.z + z), Blocks.DIRT)
+			for x in range(3, 7):
+				dig(range(c.y - 4, top(c.x + x, c.z + z)).map(func(y: int) -> Vector3i: return Vector3i(c.x + x, y, c.z + z)))
+		await build(c)
+		stand(Vector3(c) + Vector3(0.5, 0.6, 0.5))
+		for k in 150:
+			step(Vector2(WS.PLAYER_WALK_SPEED, 0))
+		out["n"] += 1
+		if here().x > c.x + 2.2:
+			_told(out, [c, snappedf(here().x - c.x, 0.01)])
+		restore()
+	return out
+
+
 ## Une fosse de deux blocs de fond et de `side` de côté : combien de fois on en sort en
 ## sautant.
-func pits(sites: Array, side: int) -> Dictionary:
+func pits(sites: Array, side: int, jump := true) -> Dictionary:
 	var out := _new()
 	for c: Vector3i in sites:
 		_dig_pit(c, side, 2)
 		await build(c)
 		stand(Vector3(c) + Vector3(0.5, 0.5, 0.5))
 		for k in 150:
-			step(Vector2(WS.PLAYER_WALK_SPEED, 0), true)
+			step(Vector2(WS.PLAYER_WALK_SPEED, 0), jump)
 		out["n"] += 1
 		if here().x > c.x + 1.5 + side / 2:
 			_told(out, c)
@@ -351,7 +378,7 @@ func _dig_pit(c: Vector3i, side: int, deep: int) -> void:
 
 
 ## Des marches d'un bloc taillées dans le sol : combien de fois on ne les monte pas en sautant.
-func stairs(sites: Array) -> Dictionary:
+func stairs(sites: Array, jump := true) -> Dictionary:
 	var out := _new()
 	for c: Vector3i in sites:
 		for k in range(-2, 6):
@@ -360,7 +387,7 @@ func stairs(sites: Array) -> Dictionary:
 		await build(c)
 		stand(Vector3(c.x - 1.0, c.y - 3.5, c.z + 0.5))
 		for k in 200:
-			step(Vector2(WS.PLAYER_WALK_SPEED, 0), true)
+			step(Vector2(WS.PLAYER_WALK_SPEED, 0), jump)
 		out["n"] += 1
 		if here().x <= c.x + 5.0:
 			_told(out, [c, snappedf(here().x - c.x, 0.01)])

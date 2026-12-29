@@ -280,6 +280,18 @@
 			"hint": "Deux verres l'un derrière l'autre, et ce qui est loin l'est moins.",
 			"log": "Regardé au loin dans la première longue-vue."
 		},
+		"waystone:pocket_lantern": {
+			"name": "Lanterne de poche",
+			"text": "Une petite lanterne pendue à la ceinture par un bout de bois de mue. La nuit marche alors avec toi, et tes mains restent libres.",
+			"hint": "Une lanterne, un crochet taillé dans un bois de mue : la nuit, elle te suivrait.",
+			"log": "Accroché la première lanterne de poche."
+		},
+		"waystone:walking_boots": {
+			"name": "Bottes de marche",
+			"text": "Doublées de toison, à grosse semelle. Une marche d'un bloc se monte sans y penser ; pas deux.",
+			"hint": "Deux toisons, et les pieds ne craindraient plus les cailloux.",
+			"log": "Lacé les premières bottes de marche."
+		},
 		"waystone:baked_egg": {
 			"name": "Œuf cuit",
 			"text": "Un œuf, un feu de camp, un peu de patience.",

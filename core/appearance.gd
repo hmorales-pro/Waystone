@@ -30,6 +30,10 @@ const _SALT_HAIR := 41
 const _SALT_COAT := 53
 const _SALT_TROUSERS := 67
 
+## Ce que le Passeur porte (Equipment.look), rangé avec son apparence pour le dessiner :
+## jamais envoyé ni choisi ici (sanitize l'écarte).
+const WORN := "worn"
+
 
 ## Apparence tirée du pseudo : toujours la même pour un même joueur
 ## (insensible à la casse, comme sa sauvegarde), sur toutes les machines.
@@ -237,7 +241,7 @@ static func cuff_color(coat: Color, skin: Color, shade: float) -> Color:
 
 ## Texte stable qui identifie l'apparence (cache des maillages).
 static func cache_key(a: Dictionary) -> String:
-	var parts := PackedStringArray()
+	var parts := PackedStringArray([str(a.get(WORN, ""))])
 	for key: String in WS.AVATAR_KEYS:
 		parts.append(str(a.get(key, "")))
 	return "|".join(parts)

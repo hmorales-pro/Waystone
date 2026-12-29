@@ -104,6 +104,11 @@ func setup(p_peer_id: int, p_nickname: String, p_world: World = null, p_rafts: D
 	_build(Appearance.sanitize(appearance, nickname))
 
 
+## Ce qu'il porte sur lui, reçu du serveur, vérifié ici aussi.
+func set_worn(worn: Variant) -> void:
+	avatar.set_worn(Equipment.worn(worn))
+
+
 func _build(appearance: Dictionary) -> void:
 	avatar = Passeur.new()
 	avatar.name = "Passeur"

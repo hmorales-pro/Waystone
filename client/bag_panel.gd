@@ -59,6 +59,11 @@ const MISSING_COLOR := UiStyle.INK_SOFT
 ## nom, nombre), deux par ligne.
 const PROVISIONS_TITLE := "Provisions et trouvailles"
 const TOOLS_TITLE := "Outils"
+## Ce qui se porte sur soi : un clic la met, un autre l'ôte ; où elle est, selon sa place.
+const WORN_TITLE := "Sur moi"
+const WORN_AT := {WS.EQUIP_BELT: "à la ceinture", WS.EQUIP_FEET: "aux pieds"}
+const WORN_AWAY := "dans le sac"
+const BOOTS_TEXT := "Monter les marches sans sauter"
 const PROVISION_COLUMNS := 2
 const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
@@ -253,6 +258,7 @@ func setup(p_inventory: Inventory, p_interaction: BlockInteraction) -> void:
 	interaction = p_interaction
 	inventory.changed.connect(_refresh)
 	interaction.hotbar_changed.connect(_refresh)
+	interaction.player.worn_changed.connect(_refresh)
 	interaction.selection_changed.connect(func(_s: int) -> void: _refresh())
 
 
@@ -357,8 +363,17 @@ func item_keys(tools: bool) -> Array[String]:
 	var out: Array[String] = []
 	if inventory != null:
 		for key in inventory.item_keys():
-			if (Items.kind(key) == WS.ITEM_KIND_TOOL) == tools:
+			if (Items.kind(key) == WS.ITEM_KIND_TOOL) == tools and Items.wear_of(key).is_empty():
 				out.append(key)
+	return out
+
+
+## Ce que l'on a et qui se porte sur soi, dans l'ordre des places.
+func wearable_keys() -> Array[String]:
+	var out: Array[String] = []
+	for slot in WS.EQUIP_SLOTS:
+		if inventory != null:
+			out.append_array(inventory.item_keys().filter(func(k: String) -> bool: return Items.wear_of(k) == slot))
 	return out
 
 
@@ -374,7 +389,9 @@ static func info_text(entry: Variant) -> String:
 	if entry is String and Items.kind(entry) == WS.ITEM_KIND_TOOL:
 		return tool_text(entry)
 	var said := where_text(entry)
-	if not said.is_empty():
+	if entry is String and Items.kind(entry) == WS.ITEM_KIND_GEAR:
+		said = KeyLabels.fill(CarnetContent.field_of(Journal.SAVOIR_FAIRE, entry, CarnetContent.FIELD_TEXT))
+	elif not said.is_empty():
 		said = "%s : %s" % ["se trouve" if entry is int else ("présent" if Glean.sources(entry).is_empty() else "se glane"), said]
 	else:
 		var key := Items.entry_save_key(entry)
@@ -424,7 +441,7 @@ func _refresh() -> void:
 	_clear_button.visible = slot != Hotbar.TOTEM_SLOT and not Hotbar.is_empty_entry(chosen)
 	if _clear_button.visible:
 		_clear_button.text = "Ôter « %s » de la barre" % Items.entry_name(chosen)
-	var key := str([inventory.to_network(), interaction.hotbar.slots, slot])
+	var key := str([inventory.to_network(), interaction.hotbar.slots, slot, interaction.player.worn()])
 	if key != _shown:
 		_shown = key
 		_rebuild_grid()
@@ -445,10 +462,14 @@ func _rebuild_grid() -> void:
 	var ids := block_ids()
 	var provisions := item_keys(false)
 	var tools := item_keys(true)
-	_empty_label.visible = ids.is_empty() and provisions.is_empty() and tools.is_empty()
+	var wearable := wearable_keys()
+	_empty_label.visible = ids.is_empty() and wearable.is_empty() and provisions.is_empty() and tools.is_empty()
 	_grid.visible = not ids.is_empty()
 	for id in ids:
 		_grid.add_child(_make_item(id))
+	_add_section(WORN_TITLE, wearable, PROVISION_COLUMNS)
+	if wearable.any(func(k: String) -> bool: return Items.def(k)["effect"] == WS.WEAR_EFFECT_STEP):
+		_items_box.add_child(_make_boots_box())
 	_add_section(PROVISIONS_TITLE, provisions, PROVISION_COLUMNS)
 	if not rules.appetite_enabled() and provisions.any(func(k: String) -> bool: return Items.food_value(k) > 0):
 		_add_note(NO_HUNGER_NOTE)
@@ -765,7 +786,8 @@ func _unhover(entry: Variant) -> void:
 ## bouton) ; de la nourriture, là où l'appétit compte, a aussi le sien (« Manger »).
 func _make_provision(key: String, columns: int) -> Control:
 	var count := inventory.get_item(key)
-	var pick := Items.goes_in_bar(key)
+	var slot := Items.wear_of(key)
+	var pick := Items.goes_in_bar(key) or not slot.is_empty()
 	var cell: Control = Button.new() if pick else PanelContainer.new()
 	cell.name = "Provision_%s" % node_key(key)
 	cell.custom_minimum_size = Vector2(
@@ -777,7 +799,7 @@ func _make_provision(key: String, columns: int) -> Control:
 	cell.add_child(line)
 	if pick:
 		cell.focus_mode = Control.FOCUS_NONE
-		(cell as Button).pressed.connect(func() -> void: click_item(key))
+		(cell as Button).pressed.connect(func() -> void: click_item(key) if slot.is_empty() else interaction.player.toggle_worn(key))
 		line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, UiStyle.ROW_MARGIN)
 	var icon := ItemIcons.swatch(key, PROVISION_ICON_SIZE)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -798,10 +820,13 @@ func _make_provision(key: String, columns: int) -> Control:
 	var said := PackedStringArray([str(count)] if Items.max_of(key) > 1 else [])
 	if in_bar >= 0:
 		said.append("touche %d" % (in_bar + 1))
+	var on_me: bool = not slot.is_empty() and interaction.player.worn().get(slot) == key
+	if not slot.is_empty():
+		said.append(WORN_AT[slot] if on_me else WORN_AWAY)
 	if not said.is_empty():
 		var count_label := _item_label("\n".join(said))
 		count_label.add_theme_constant_override("line_spacing", -4)
-		if in_bar >= 0:
+		if in_bar >= 0 or on_me:
 			count_label.theme_type_variation = UiStyle.DONE_LABEL
 		count_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		line.add_child(count_label)
@@ -820,6 +845,17 @@ func _make_provision(key: String, columns: int) -> Control:
 	cell.mouse_entered.connect(func() -> void: hover(key))
 	cell.mouse_exited.connect(func() -> void: _unhover(key))
 	return cell
+
+
+## Case des bottes de marche : les laisser monter les marches d'elles-mêmes, ou pas (profil).
+func _make_boots_box() -> CheckBox:
+	var box := CheckBox.new()
+	box.name = "Boots"
+	box.text = BOOTS_TEXT
+	box.focus_mode = Control.FOCUS_NONE
+	box.button_pressed = interaction.player.boots.on
+	box.toggled.connect(interaction.player.set_boots)
+	return box
 
 
 ## `room` : largeur (pixels) où le texte doit tenir.

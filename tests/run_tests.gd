@@ -14394,7 +14394,7 @@ func _test_inventory() -> void:
 func _test_items_content() -> void:
 	var warnings: Array = []
 	var reg := Items.load_path(WS.ITEMS_CONTENT_PATH, warnings)
-	check(warnings.is_empty() and reg.size() == 14, "items.json : 14 objets, aucun avertissement (%d, %s)" % [reg.size(), warnings])
+	check(warnings.is_empty() and reg.size() == 16, "items.json : 16 objets, aucun avertissement (%d, %s)" % [reg.size(), warnings])
 	check(Items.registry() == reg and Items.registry().is_read_only(), "registre du jeu : le même, figé")
 	var ok := true
 	for key: String in reg:
@@ -16288,7 +16288,7 @@ func _test_journal_texts() -> void:
 	check(JournalPanel.material_uses_text("waystone:egg") == "Sert à : œuf cuit et tourte aux baies."
 		and JournalPanel.material_uses_text("waystone:mushroom").begins_with("Sert à : grignoter")
 		and JournalPanel.material_uses_text("waystone:feather") == "Sert à : coussin de plumes."
-		and JournalPanel.material_uses_text("waystone:shed_antler") == "Sert à : hache et pioche."
+		and JournalPanel.material_uses_text("waystone:shed_antler") == "Sert à : hache, pioche et lanterne de poche."
 		and JournalPanel.material_uses_text("pack:galet") == ""
 		and JournalPanel.material_found_text("waystone:berries") == "Se glane : feuillage."
 		and JournalPanel.material_found_text("waystone:egg") == "Présent : outarde des prés, dans les plaines.", "objets : à quoi ils servent, où ils se glanent")

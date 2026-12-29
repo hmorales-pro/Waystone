@@ -952,7 +952,7 @@ func _feux() -> void:
 			continue
 		l.visible = part > 0.01
 		l.light_color = Color("ff9038") if feu else Color("ffb45c")
-		l.omni_range = 15.0 if feu else 9.0
+		l.omni_range = (15.0 if feu else 9.0) * sources[i].part
 		l.position = sources[i].place(Vector3(0.5, 1.15 if feu else 0.6, 0.5))
 		# Le feu respire : à peine, jamais un clignotement.
 		var souffle := 1.0 + (0.07 * sin(t * 5.3 + i) + 0.05 * sin(t * 8.9 + i * 2.0) if feu else 0.0)

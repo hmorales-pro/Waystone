@@ -9,6 +9,9 @@ const BERRIES := "waystone:berries"
 const FEATHER := "waystone:feather"
 const GLASS := "waystone:spyglass"
 const UNKNOWN := "pack:boussole"
+const LAMP := "waystone:pocket_lantern"
+const BOOTS := "waystone:walking_boots"
+const Corps := preload("res://tests/terre_corps.gd")
 
 var t: Object
 
@@ -24,6 +27,10 @@ func run() -> void:
 	t._test("en main : une forme par objet, la même chez soi et chez les autres", _test_item_shapes)
 	t._test("en main : dans le poing, dans la paume, jusqu'à la bouche", _test_hold_item)
 	t._test("en main : la longue-vue, sa recette et son image", _test_spyglass)
+	t._test("sur soi : une pièce par place, gardée et rendue telle quelle", _test_equipment)
+	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
+	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
+	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
 	await t._test_async("en main, en partie : la barre, le clic droit, le sac", _test_play)
 
 
@@ -276,3 +283,140 @@ func _test_play() -> void:
 		hand.refused.disconnect(note)
 		await t._stop_game()
 		t._remove_world(world)
+
+
+func _test_equipment() -> void:
+	var inv := Inventory.new()
+	inv.add_item(LAMP)
+	inv.add_item(BOOTS)
+	inv.add_item(AXE)
+	var both := {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS}
+	t.check(Equipment.worn(both, inv) == both and Equipment.worn({WS.EQUIP_FEET: LAMP, WS.EQUIP_BELT: AXE, "pack:dos": BOOTS}, inv) == {}, "chaque pièce à sa place, et là seulement")
+	t.check(Equipment.worn(both, Inventory.new()) == {} and Equipment.worn(null) == {} and Equipment.worn({WS.EQUIP_BELT: 4}) == {}, "rien sans l'avoir, ni d'illisible")
+	t.check(not Items.goes_in_bar(LAMP) and not Items.goes_in_bar(BOOTS) and Hotbar.sanitize([LAMP])[0] == 0, "ce qui se porte ne va pas dans la barre")
+	t.check(Equipment.light(both) == 0.7 and Equipment.climbs(both) and Equipment.light({WS.EQUIP_FEET: BOOTS}) == 0.0 and not Equipment.climbs({WS.EQUIP_BELT: LAMP}), "la lanterne éclaire, les bottes montent")
+	var warnings := []
+	var odd := Items.item_def("pack:x", {"wear": "pack:dos", "effect": "pack:voler", "light": "fort"}, warnings)
+	t.check(odd["wear"] == "" and odd["effect"] == "" and odd["light"] == 0.0 and warnings.size() == 2, "place ou effet inconnu : aucun (%s)" % [warnings])
+	for r: Array in [["pocket_lantern", {Blocks.LANTERN: 1, "waystone:shed_antler": 1}], ["walking_boots", {"waystone:fleece": 2}]]:
+		t.check(Recipes.find(r[0])["in"] == r[1] and Recipes.find(r[0])["station"] == Recipes.STATION_BENCH, "%s : sa recette" % r[0])
+	# Le fichier du joueur : aller-retour, inconnus gardés, rien d'écrit sans rien porter.
+	var p := ServerPlayer.new(1, "Tom", "")
+	t.check(not p.to_dict().has("equipment"), "rien porté : rien d'écrit")
+	p.inventory.load_dict({LAMP: 1, BOOTS: 1})
+	var saved := {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: "pack:palmes", "pack:dos": "pack:cape"}
+	var d := p.to_dict()
+	d["equipment"] = saved
+	var q := ServerPlayer.new(1, "Tom", "")
+	q.load_dict(d)
+	t.check(q.worn() == {WS.EQUIP_BELT: LAMP} and q.to_dict()["equipment"] == saved, "inconnus gardés, jamais montrés (%s)" % q.to_dict()["equipment"])
+	q.equipment[WS.EQUIP_FEET] = BOOTS
+	q.equipment_unknown.erase(WS.EQUIP_FEET)
+	t.check(q.to_dict()["equipment"] == {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS, "pack:dos": "pack:cape"}, "remplacé par ce qu'il choisit")
+	q.inventory.load_dict({LAMP: 1})
+	t.check(q.worn() == {WS.EQUIP_BELT: LAMP} and q.network_entry()["equipment"] == q.worn(), "plus dans le sac : plus sur lui")
+	d["equipment"] = "autre chose"
+	q.load_dict(d)
+	t.check(q.worn() == {} and q.to_dict()["equipment"] == "autre chose", "illisible : gardé tel quel")
+
+
+func _test_equipment_mesh() -> void:
+	var a := Appearance.from_nickname("Tom")
+	t.check(not Appearance.sanitize(a.merged({Appearance.WORN: "waystone:boots"}), "Tom").has(Appearance.WORN), "jamais pris dans une apparence reçue")
+	var bare := PasseurMesh.triangle_count(a, false)
+	for piece: Array in [[LAMP, WS.EQUIP_BELT, "pelvis"], [BOOTS, WS.EQUIP_FEET, "shin"]]:
+		var look := a.duplicate()
+		look[Appearance.WORN] = Equipment.look({piece[1]: piece[0]})
+		var more := (PasseurMesh.triangle_count(look, false) - bare) / (2 if piece[2] == "shin" else 1)
+		t.check(more > 0 and more <= WS.EQUIP_TRIANGLES_MAX, "%s : %d triangles de plus" % [piece[0], more])
+		t.check(PasseurMesh.triangle_count(look, true) == PasseurMesh.triangle_count(a, true), "%s : rien de plus au loin" % piece[0])
+		t.check(PasseurMesh.parts(look, false)[piece[2]].get_aabb() != PasseurMesh.parts(a, false)[piece[2]].get_aabb(), "%s : sa silhouette change" % piece[0])
+	PasseurMesh.release(a)
+	var p := Passeur.new()
+	p.setup(a)
+	p.set_worn({WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS})
+	var dressed := p._look
+	t.check(PasseurMesh.is_cached(dressed) and not PasseurMesh.is_cached(a) and p.appearance == a, "il les porte, l'ancien dessin est oublié")
+	p.set_worn({})
+	t.check(p._look.get(Appearance.WORN) == "" and not PasseurMesh.is_cached(dressed), "ôtées : comme avant")
+	p.free()
+
+
+## Le vrai corps, dans un sol qu'on creuse et qu'on bâtit (plus de lieux : tools/passages.gd).
+func _test_auto_step() -> void:
+	var world := World.new()
+	world.shape = WorldShape.new(183137)
+	world.edits = ChunkEdits.new()
+	var corps := Corps.new(t, world)
+	var flat := Corps.places(world.shape, 6, 0, 0)
+	corps.boots = Boots.new()
+	var one := await corps.walls(flat, 1, 1, false)
+	t.check(one["bad"] >= one["n"] - 1, "un bloc : monté en marchant (%s)" % one)
+	var said := {"deux blocs": await corps.walls(flat, 2, 1, false), "une fosse de deux blocs": await corps.pits(flat, 3, false),
+		"un muret au bord du vide": await corps.parapets(flat)}
+	for what: String in said:
+		t.check(said[what]["bad"] == 0, "%s : jamais passé (%s)" % [what, said[what]])
+	var stairs := await corps.stairs(flat, false)
+	t.check(stairs["bad"] == 0, "un escalier : monté (%s)" % stairs)
+	corps.boots.on = false
+	var off := await corps.walls(flat, 1, 1, false)
+	t.check(off["bad"] <= 1, "case décochée : on s'arrête (%s)" % off)
+	corps.put_away()
+	world.free()
+	for id: int in [Blocks.WORKBENCH, Blocks.CAMPFIRE, Blocks.LANTERN, Blocks.BUNK, Blocks.TOTEM]:
+		t.check(not Blocks.is_step(id), "%s : on s'en approche sans monter dessus" % Blocks.get_display_name(id))
+	t.check(Blocks.is_step(Blocks.DIRT) and Blocks.is_step(Blocks.PLANKS) and Blocks.is_step(Blocks.CUT_STONE), "la terre, une planche : une marche")
+
+
+func _test_worn_play() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	var game: Node = t._game
+	var me: ServerPlayer = game.server.get_player(WS.SERVER_PEER_ID)
+	var hud: Hud = game.hud
+	hud.open_bag()
+	await t._frames(1)
+	var bag: BagPanel = hud.bag_panel
+	t.check(not BagPanel.WORN_TITLE in t._label_texts(bag), "rien à porter : le sac n'en parle pas")
+	me.inventory.load_dict({LAMP: 1, BOOTS: 1, "waystone:stone": 2})
+	game.server._send_inventory(me)
+	await t._frames(2)
+	t.check(BagPanel.WORN_TITLE in t._label_texts(bag) and t._label_texts(bag).count(BagPanel.WORN_AWAY) == 2 and player.worn() == {}
+		and not BagPanel.PROVISIONS_TITLE in t._label_texts(bag), "reçues : dans « Sur moi », pas mises toutes seules (%s)" % [t._label_texts(bag)])
+	for key: String in [LAMP, BOOTS]:
+		(bag.find_child("Provision_%s" % BagPanel.node_key(key), true, false) as Button).pressed.emit()
+		await t._frames(2)
+	t.check(me.worn() == {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS} and player.worn() == me.worn() and "à la ceinture" in t._label_texts(bag)
+		and "aux pieds" in t._label_texts(bag) and me.inventory.get_item(LAMP) == 1, "un clic les met, elles restent dans le sac")
+	var box := bag.find_child("Boots", true, false) as CheckBox
+	var was: bool = player.boots.on
+	box.button_pressed = not was
+	t.check(player.boots.on != was, "la case règle les bottes")
+	box.button_pressed = was
+	t.check(game.server.handle_equip(1, WS.EQUIP_FEET, AXE) != "" and game.server.handle_equip(1, "pack:dos", LAMP) != "" and game.server.handle_equip(99, WS.EQUIP_FEET, "") != ""
+		and me.worn().size() == 2, "le serveur refuse le reste")
+	bag.close_bag()
+	# La nuit, elle éclaire autour de soi, et suit ; ce n'est une lumière pour aucune règle.
+	game.server.world_time = 0.0
+	game.sky.sync_time(0.0)
+	await t._frames(3)
+	var lights: BlockLights = game.block_lights
+	lights.refresh()
+	var own := lights.lit_sources().filter(func(s: BlockLights.Source) -> bool: return s.carrier == player.avatar)
+	t.check(own.size() == 1 and lights.get_sources().is_empty() and lights.get_visible_count() == 1 and lights.get_halo_count() == 0, "une lampe, sur soi (%d)" % own.size())
+	if own.size() == 1:
+		var i := lights.lit_sources().find(own[0])
+		t.check(lights._lights[i].position.distance_to(player.avatar.lamp_place()) < 0.2 and lights._lights[i].position.distance_to(player.global_position) < 1.6, "elle est là où il est")
+	await t._stop_game()
+	player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	t.check(player != null and player.worn() == {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS}, "au retour, il les porte toujours")
+	if player != null:
+		player.toggle_worn(LAMP)
+		await t._frames(2)
+		t._game.block_lights.refresh()
+		t.check(player.worn() == {WS.EQUIP_FEET: BOOTS} and t._game.block_lights.lit_sources().is_empty(), "ôtée : plus de lumière")
+		await t._stop_game()
+	t._remove_world(t.TEST_WORLD)

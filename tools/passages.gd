@@ -69,6 +69,18 @@ func _run() -> void:
 	_say("mur de deux blocs, épais de deux : passé en sautant", await corps.walls(level, 2, 2, true), ceili(level.size() / 8.0))
 	_say("fosse de deux blocs : quittée en sautant", await corps.pits(level, 3), ceili(level.size() / 8.0))
 	_say("marches d'un bloc : pas montées en sautant", await corps.stairs(level), 0)
+	# Avec les bottes de marche : une marche se monte, rien d'autre ne s'ouvre.
+	corps.boots = Boots.new()
+	var short := await corps.walls(level, 1, 1, false)
+	short["bad"] = short["n"] - short["bad"]
+	_say("bottes : mur d'un bloc, pas monté en marchant", short, ceili(level.size() / 8.0))
+	_say("bottes : marches d'un bloc, pas montées en marchant", await corps.stairs(level, false), 0)
+	_say("bottes : mur de deux blocs, passé", await corps.walls(level, 2, 1, false), 0)
+	_say("bottes : fosse de deux blocs, quittée", await corps.pits(level, 3, false), 0)
+	_say("bottes : muret au bord du vide, passé", await corps.parapets(level), 0)
+	_say("bottes : galerie d'un bloc sur deux, arrêté", await corps.galleries(spots), 0)
+	_say("bottes : la même, qui tourne, arrêté", await corps.bends(spots), 0)
+	corps.boots = null
 	if skipped != "chutes":
 		var speeds := [1.5, WS.PLAYER_WALK_SPEED]
 		_say("chute dans une fosse : comptée de travers", await corps.falls(server, spots.slice(0, 16), [6, 8, 10, 13], speeds), 0)

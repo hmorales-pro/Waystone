@@ -143,6 +143,9 @@ var _body_yaw_set := false
 var _lean := Basis.IDENTITY
 var _catching := false
 var _retained := false
+## Ce qu'il porte sur lui (place -> clé d'objet).
+var worn := {}
+var _look := {} # son apparence, et ce qu'il porte (Appearance.WORN)
 ## Dictionnaires réutilisés d'une image à l'autre (pas d'allocation).
 var _pose := {}
 var _params := {}
@@ -153,7 +156,8 @@ var _weight_list: Array = []
 
 func setup(a: Dictionary) -> void:
 	appearance = a
-	PasseurMesh.retain(appearance)
+	_look = a
+	PasseurMesh.retain(_look)
 	_retained = true
 	for s in AvatarMotion.State.values():
 		_weights[s] = 1.0 if s == AvatarMotion.State.IDLE else 0.0
@@ -164,10 +168,29 @@ func setup(a: Dictionary) -> void:
 	update_motion(0.0, {})
 
 
+## Montre ce qu'il porte sur lui (Equipment.worn) : fondu dans ses pièces, comme un souvenir.
+func set_worn(pieces: Dictionary) -> void:
+	worn = pieces
+	var shown := Equipment.look(pieces)
+	if shown == _look.get(Appearance.WORN, ""):
+		return
+	var look := appearance.duplicate()
+	look[Appearance.WORN] = shown
+	PasseurMesh.retain(look)
+	PasseurMesh.release(_look)
+	_look = look
+	_apply_meshes()
+
+
+## Où éclaire la lanterne qu'il porte (monde).
+func lamp_place() -> Vector3:
+	return _pivots["hips"].global_transform * WS.CARRIED_LAMP_AT
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _retained:
 		_retained = false
-		PasseurMesh.release(appearance)
+		PasseurMesh.release(_look)
 
 
 func _build() -> void:
@@ -224,7 +247,7 @@ func _add_pivot(joint: String, parent: String, offset: Vector3) -> void:
 
 
 func _apply_meshes() -> void:
-	var meshes := PasseurMesh.parts(appearance, far)
+	var meshes := PasseurMesh.parts(_look, far)
 	part_count = 0
 	for entry: Array in _parts:
 		var mi: MeshInstance3D = entry[0]

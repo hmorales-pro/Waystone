@@ -44,6 +44,11 @@ func receive_player_gesture(_peer_id: int, _gesture: int) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
+func receive_player_equipment(_peer_id: int, _worn: Dictionary) -> void:
+	pass
+
+
+@rpc("authority", "call_local", "reliable")
 func receive_player_emote(_peer_id: int, _key: String) -> void:
 	pass
 

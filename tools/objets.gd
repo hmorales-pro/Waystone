@@ -2,7 +2,7 @@ extends SceneTree
 ## Planche de ce qui se tient et se porte (à l'écran) :
 ##   godot --path . --resolution 1600x900 -s tools/objets.gd -- --out=DOSSIER
 ## passeurs.png : un Passeur par objet, de près ; dix_blocs.png : les mêmes à dix blocs,
-## en couleurs puis en gris ; bras.png : la vue subjective ; icones.png. À regarder si on
+## en couleurs puis en gris ; sur_soi.png : lanterne et bottes ; bras.png : la vue subjective ; icones.png. À regarder si on
 ## touche à ItemMesh, ToolMesh ou à la façon de les tenir.
 
 const FOND := Color("9db8b0")
@@ -71,6 +71,23 @@ func _jouer() -> void:
 	deux.blit_rect(bande, Rect2i(Vector2i.ZERO, bande.get_size()), Vector2i.ZERO)
 	deux.blit_rect(gris, Rect2i(Vector2i.ZERO, gris.get_size()), Vector2i(0, bande.get_height()))
 	deux.save_png(out + "/dix_blocs.png")
+	for p in _passeurs:
+		p.visible = false
+	# Ce qui se porte : de face, de trois quarts, de côté, de dos, en marche ; et sans rien.
+	for i in mini(_passeurs.size(), 6):
+		var p := _passeurs[i]
+		p.visible = true
+		p.set_held(Blocks.AIR)
+		p.set_worn({} if i == 5 else {WS.EQUIP_BELT: "waystone:pocket_lantern", WS.EQUIP_FEET: "waystone:walking_boots"})
+		var tourne: float = PI + [0.0, 0.8, 1.6, PI, 0.6, 0.6][i]
+		(p.get_parent() as Node3D).rotation.y = tourne
+		(p.get_parent() as Node3D).position = Vector3((i - 2.5) * PAS, 0.0, 0.0)
+		for j in 14:
+			p.update_motion(0.05, {"velocity": Basis(Vector3.UP, tourne) * Vector3(0, 0, -4.0) if i == 4 else Vector3.ZERO, "on_ground": true, "look_yaw": tourne})
+	_camera.fov = 26.0
+	_camera.position = Vector3(0.0, 1.1, 8.6)
+	_camera.look_at(Vector3(0.0, 0.8, 0.0))
+	(await _prise()).save_png(out + "/sur_soi.png")
 	for p in _passeurs:
 		p.visible = false
 	# Les bras : une vue par objet.

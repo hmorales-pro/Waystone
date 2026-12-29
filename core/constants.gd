@@ -1006,6 +1006,10 @@ const LIGHT_REFRESH_DISTANCE := 4.0
 ## niveau de jour au-dessus duquel elles sont cachées.
 const DAY_LIGHT_FACTOR := 0.0
 const LIGHT_HIDE_DAYLIGHT := 0.95
+## Lanternes portées : la sienne toujours, et celles des « carried_lights » joueurs les plus
+## proches (QUALITY_PRESETS). Où elle éclaire, dans le repère du bassin du Passeur : devant
+## lui, jamais au-delà de son corps (un mur la cacherait).
+const CARRIED_LAMP_AT := Vector3(-0.1, 0.05, -0.24)
 
 # --- Pierres de chemin (jalon 9) ---------------------------------------------------
 # Blocs 22 à 26 (core/blocks.gd) : socle gravé, pierre de chemin endormie et
@@ -1441,7 +1445,17 @@ const TOOL_EXTRA_MAX := 16
 const ITEM_ICON_DEFAULT := "waystone:pouch"
 const ITEM_ICON_SHAPES: Array[String] = ["waystone:berries", "waystone:mushroom", "waystone:seeds", "waystone:egg",
 	"waystone:baked_egg", "waystone:tart", "waystone:cake", "waystone:antler", "waystone:feather", "waystone:fleece",
-	"waystone:shell", "waystone:axe", "waystone:pickaxe", "waystone:spyglass", ITEM_ICON_DEFAULT]
+	"waystone:shell", "waystone:axe", "waystone:pickaxe", "waystone:spyglass", "waystone:lantern",
+	"waystone:boots", ITEM_ICON_DEFAULT]
+## Places de ce que l'on porte sur soi (core/equipment.gd), dans l'ordre de « Sur moi » ; et
+## ce que peut faire une pièce portée (« effect » d'items.json).
+const EQUIP_BELT := "waystone:belt"
+const EQUIP_FEET := "waystone:feet"
+const EQUIP_SLOTS: Array[String] = [EQUIP_BELT, EQUIP_FEET]
+const WEAR_EFFECT_STEP := "waystone:step"
+const WEAR_EFFECTS: Array[String] = [WEAR_EFFECT_STEP]
+## Triangles qu'une pièce portée ajoute au Passeur, au plus (comme un souvenir).
+const EQUIP_TRIANGLES_MAX := 60
 ## Glanage (core/glean.gd) : objets glanés au plus par joueur et par jour de
 ## jeu. Atteint : plus rien jusqu'au lendemain, sans message (le glanage reste
 ## une surprise, jamais un compteur). GLEAN_SALT : sel de
@@ -2172,7 +2186,7 @@ const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_sma
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices"]
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "carried_lights"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2183,6 +2197,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
+		"carried_lights": 0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2194,6 +2209,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
+		"carried_lights": 3,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2205,6 +2221,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
+		"carried_lights": 6,
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus

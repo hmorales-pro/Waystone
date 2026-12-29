@@ -20,6 +20,12 @@ var hotbar := Hotbar.DEFAULT.duplicate()
 ## Entrées de la barre sauvegardée que ce jeu ne sait pas lire
 ## (Hotbar.unknown_entries) : jamais montrées, remises à la sauvegarde.
 var hotbar_unknown := {}
+## Ce qu'il a choisi de porter (Equipment : place -> clé d'objet) ; la pièce reste dans son
+## inventaire. `equipment_unknown` : ce que ce jeu ne sait pas porter, gardé tel quel ;
+## `equipment_unread` : ce champ, d'une forme inconnue, null sinon.
+var equipment := {}
+var equipment_unknown := {}
+var equipment_unread: Variant = null
 ## Entrée (bloc ou objet) que le joueur a choisi de tenir en main (request_hold) ; ce que les
 ## autres voient est held_entry() : seulement s'il l'a vraiment.
 var held_choice: Variant = Blocks.AIR
@@ -154,7 +160,7 @@ var _world_step := 0.0 # le dernier, vu du monde
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
 	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard",
-	"visited_bases", "passages_told"]
+	"visited_bases", "passages_told", "equipment"]
 
 
 ## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
@@ -208,7 +214,12 @@ func emote_moved() -> bool:
 ## receive_player_joined) : {id, nickname, state, appearance, emote}.
 func network_entry() -> Dictionary:
 	return {"id": peer_id, "nickname": nickname, "state": network_state(), "appearance": appearance,
-		"emote": emote}
+		"emote": emote, "equipment": worn()}
+
+
+## Ce qu'il porte sur lui et que tous voient : ce qu'il a choisi, s'il l'a encore.
+func worn() -> Dictionary:
+	return Equipment.worn(equipment, inventory)
 
 
 ## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_proof`
@@ -454,6 +465,11 @@ func to_dict() -> Dictionary:
 	}, true)
 	if not visited_unset:
 		d["visited_bases"] = visited.to_save()
+	var on_me := equipment_unknown.merged(equipment, true)
+	if equipment_unread != null and on_me.is_empty():
+		d["equipment"] = equipment_unread
+	elif not on_me.is_empty():
+		d["equipment"] = on_me
 	if body != null:
 		d["body"] = body.to_save()
 	if glean != null:
@@ -520,6 +536,14 @@ func load_dict(d: Dictionary) -> void:
 		var bar := Hotbar.new()
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
+	var on_me: Variant = d.get("equipment")
+	equipment_unread = null if on_me == null or on_me is Dictionary else SaveData.as_read(on_me)
+	equipment_unknown = Equipment.unknown_entries(on_me, inventory.items_registry)
+	equipment = {}
+	if on_me is Dictionary:
+		for slot: Variant in on_me:
+			if not equipment_unknown.has(slot):
+				equipment[slot] = on_me[slot]
 	home_base = maxi(SaveData.int_of(d.get("home_base")), 0)
 	home_base_unread = null if SaveData.is_number(d.get("home_base")) else SaveData.as_read(d.get("home_base"))
 	saved_aboard = aboard_of(d.get("aboard"), d.get("position"))

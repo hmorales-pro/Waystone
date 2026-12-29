@@ -341,6 +341,7 @@ func receive_world_info(info: Dictionary) -> void:
 	passages.setup(world, bases, info.get("passages"), local_player, waystones, journal, world_rules)
 	passage_boats.setup(world, local_player, passages)
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
+	local_player.set_worn(info.get("equipment"))
 	var look: Array = info.get("look", [])
 	if look.size() == 2:
 		local_player.rotation.y = float(look[0])
@@ -472,6 +473,24 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	if rp != null:
 		rp.play_gesture(gesture)
 		sounds.gesture_of(rp, gesture)
+
+
+## Ce qu'un joueur porte sur lui, soi compris.
+func receive_player_equipment(peer_id: int, worn: Dictionary) -> void:
+	if peer_id == multiplayer.get_unique_id():
+		if local_player != null:
+			local_player.set_worn(worn)
+	elif remote_players.has(peer_id):
+		(remote_players[peer_id] as RemotePlayer).set_worn(worn)
+	block_lights.rafts_changed() # une lanterne de plus, ou de moins
+
+
+## Les Passeurs de la partie, le sien d'abord (BlockLights : ceux qui portent une lanterne).
+func _passeurs() -> Array[Passeur]:
+	var out: Array[Passeur] = [local_player.avatar]
+	for id: int in remote_players:
+		out.append((remote_players[id] as RemotePlayer).avatar)
+	return out
 
 
 ## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
@@ -859,6 +878,7 @@ func _add_remote_player(entry: Dictionary) -> RemotePlayer:
 	rp.jumped.connect(passage_boats.seen_jump)
 	players.add_child(rp)
 	rp.set_state(state)
+	rp.set_worn(entry.get("equipment"))
 	var emote: Variant = entry.get("emote")
 	if emote is String and Emotes.is_loop(emote):
 		rp.play_emote(emote, true)
@@ -1195,6 +1215,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	hud.journal = journal
 	hud.waystones = waystones
 	block_lights.player = local_player
+	block_lights.carriers = _passeurs
 	waystone_beams.waystones = waystones
 	aurora.waystones = waystones
 	vein_field.waystones = waystones

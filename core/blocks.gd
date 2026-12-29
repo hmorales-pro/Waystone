@@ -482,6 +482,12 @@ static func is_home(id: int) -> bool:
 	return is_valid(id) and get_def(id).get("home", false)
 
 
+## Vrai si l'on monte dessus sans y penser (Boots) : ni un meuble ou un feu, dont on
+## s'approche pour s'en servir, ni ce qui se casse d'un rien.
+static func is_step(id: int) -> bool:
+	return not (is_carved(id) or is_home(id) or is_passage(id) or not light_of(id).is_empty())
+
+
 ## Vrai si le bloc est réservé à un jalon à venir (réglage « reserved »). S'il
 ## y en a dans une sauvegarde, une version plus récente les y a mis : on les
 ## garde comme un bloc inconnu (Inventory et Hotbar les mettent à part, sans

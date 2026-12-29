@@ -17,6 +17,8 @@ signal notice_requested(text: String)
 signal emoted(key: String)
 ## Il demande à fabriquer.
 signal crafting
+## Ce qu'il porte sur lui a changé (Equipment, tel que le serveur le confirme).
+signal worn_changed
 
 @export var world: World
 ## Serveur à qui envoyer la position (même nœud sur tous les pairs).
@@ -108,6 +110,9 @@ var _dive_hold := 0.0
 ## Il se hisse hors de l'eau, null sinon ; le bord devant lui, s'il y en a un à prendre
 ## (l'aide le dit), cherché de temps en temps.
 var hoist: Hoist = null
+## Ses bottes de marche, s'il en porte (affichage et geste chez lui seul).
+var boots := Boots.new()
+const BOOTS_OPTION := "bottes"
 var ledge: Hoist = null
 var _ledge_timer := 0.0
 var _ledge_for := 0.0 # depuis combien de secondes un bord se prend (_time_ledge)
@@ -212,6 +217,8 @@ func _ready() -> void:
 	camera_rig.player = self
 	add_child(camera_rig)
 	camera_rig.load_preferences()
+	var session := get_node_or_null("/root/Session")
+	boots.on = session == null or session.get_option(BOOTS_OPTION, true) != false
 	set_mouse_captured(true)
 
 
@@ -921,6 +928,32 @@ func craft(key: String, times: int) -> void:
 		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
 
 
+## Ce qu'il porte sur lui (place -> clé d'objet).
+func worn() -> Dictionary:
+	return avatar.worn if avatar != null else {}
+
+
+## Reçu du serveur.
+func set_worn(pieces: Variant) -> void:
+	avatar.set_worn(Equipment.worn(pieces))
+	worn_changed.emit()
+
+
+## Les bottes montent les marches d'elles-mêmes, ou pas (case de « Sur moi », profil).
+func set_boots(on: bool) -> void:
+	boots.on = on
+	var session := get_node_or_null("/root/Session")
+	if session != null:
+		session.set_option(BOOTS_OPTION, on)
+
+
+## Demande à porter `key` à sa place, ou à l'ôter s'il l'a déjà sur lui.
+func toggle_worn(key: String) -> void:
+	var slot := Items.wear_of(key)
+	if server != null and not slot.is_empty():
+		server.request_equip.rpc_id(WS.SERVER_PEER_ID, slot, "" if worn().get(slot) == key else key)
+
+
 ## Manger (touche « eat » : la nourriture du sac qui comble le mieux le creux ;
 ## bouton « Manger » du sac : `key`, celle qu'on a choisie). Seulement une
 ## demande : le serveur vérifie, et le Passeur mâche quand receive_body le dit
@@ -1275,6 +1308,8 @@ func _physics_process(delta: float) -> void:
 		if is_on_floor():
 			if jump and not _jump_spent:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
+			elif Equipment.climbs(worn()):
+				velocity.y += boots.lift(self, dir, _is_against(dir), delta, world)
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
 		# Qui saute à bord garde l'élan du radeau : il retombe où il a sauté, et une

@@ -92,6 +92,15 @@ const SIDES_HAND := Vector2i(6, 4)
 const BOOT_COLOR := Color("4a3324")
 const SOLE_COLOR := Color("261a12")
 const BELT_COLOR := Color("3b2a1e")
+## Lanterne de poche (portée à la ceinture, devant, du côté opposé à la sacoche) : sa place
+## dans le bassin (fois la carrure, en x), ses couleurs.
+const LANTERN_AT := Vector3(-0.085, -0.035, -0.178)
+const LANTERN_IRON := Color("4d443c")
+const LANTERN_GLASS := Color("ffd27a")
+## Bottes de marche : cuir clair, revers de toison, grosse semelle.
+const WALKING_COLOR := Color("a8743f")
+const WALKING_SOLE := Color("6b543b")
+const WALKING_WOOL := Color("efe8da")
 const BAG_COLOR := Color("8a6038")
 const BUCKLE_COLOR := Color("d9b75e")
 ## Œil : demi-tailles du blanc et de la pupille (le long du visage, en
@@ -356,6 +365,7 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	# ne change pas en passant avatar_lod_distance).
 	var worn := str(a.get("souvenir", WS.SOUVENIR_NONE))
 	var souvenir: String = WS.SOUVENIR_NONE if far else worn
+	var pieces: PackedStringArray = [] if far else str(a.get(Appearance.WORN, "")).split(",")
 	var out := {}
 
 	# Bassin : pans du manteau (évasés, ourlet replié vers les jambes), ceinture.
@@ -379,7 +389,10 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 			BAG_COLOR.darkened(0.25), bag)
 		_box(st, Vector3(BAG_SIZE.x * 0.6, BAG_SIZE.y * 0.12, 0.0), Vector3(0.012, 0.03, 0.03), BUCKLE_COLOR,
 			BUCKLE_COLOR, BUCKLE_COLOR.darkened(0.2), bag)
-	out["pelvis"] = st.commit()
+	if pieces.has("waystone:lantern"):
+		out["pelvis"] = _belt_lantern(st, w)
+	else:
+		out["pelvis"] = st.commit()
 
 	# Tronc : manteau, épaules larges, base du cou ; bandoulière de la sacoche.
 	st = _begin()
@@ -543,6 +556,14 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	if far:
 		shin = [shin[0], shin[3], shin[5]]
 		shin_colors = [SOLE_COLOR, BOOT_COLOR, trousers]
+	elif pieces.has("waystone:boots"):
+		shin = [
+			_ring(-SHIN, 0.075 * t, 0.116, -0.042), _ring(-0.425, 0.077 * t, 0.118, -0.042),
+			_ring(-0.42, 0.069 * t, 0.106, -0.036), _ring(-0.36, 0.063 * t, 0.072 * t, -0.006),
+			_ring(-0.24, 0.066 * t, 0.069 * t), _ring(-0.235, 0.087 * t, 0.089 * t), _ring(-0.165, 0.09 * t, 0.092 * t),
+			_ring(-0.15, 0.056 * t, 0.058 * t), _ring(0.03, 0.064 * t, 0.066 * t)]
+		shin_colors = [WALKING_SOLE.darkened(0.2), WALKING_SOLE, WALKING_COLOR.darkened(0.12), WALKING_COLOR,
+			WALKING_COLOR.lightened(0.06), WALKING_WOOL.darkened(0.12), WALKING_WOOL, trousers.darkened(LOW_SHADE * 0.5), trousers]
 	_lathe(st, shin, limb_sides, shin_colors, true, false)
 	out["shin"] = st.commit()
 
@@ -556,6 +577,23 @@ static func _build_parts(a: Dictionary, far: bool) -> Dictionary:
 	out["oar"] = st.commit()
 	set_surface_materials(out)
 	return out
+
+
+## Finit le bassin commencé dans `st` par une petite lanterne pendue à la ceinture : pied,
+## verre (une surface à part, qui luit), toit, crochet.
+static func _belt_lantern(st: SurfaceTool, w: float) -> ArrayMesh:
+	var at := LANTERN_AT * Vector3(w, 1.0, 1.0)
+	_box(st, at + Vector3(0.0, -0.05, 0.0), Vector3(0.078, 0.018, 0.078), LANTERN_IRON, LANTERN_IRON, LANTERN_IRON.darkened(0.2))
+	_lathe(st, [_ring(0.035, 0.06, 0.06), _ring(0.072, 0.016, 0.016)], 4, [LANTERN_IRON, LANTERN_IRON.lightened(0.12)],
+		true, true, Transform3D(Basis.IDENTITY, at), PI / 4.0)
+	_box(st, at + Vector3(0.0, 0.1, 0.012), Vector3(0.016, 0.07, 0.016), BAG_COLOR, BAG_COLOR, BAG_COLOR.darkened(0.2))
+	var mesh := st.commit()
+	var glass := _begin()
+	_lathe(glass, [_ring(-0.042, 0.043, 0.043), _ring(0.036, 0.043, 0.043)], 4, [LANTERN_GLASS, LANTERN_GLASS], false, false,
+		Transform3D(Basis.IDENTITY, at), PI / 4.0)
+	glass.commit(mesh)
+	mesh.surface_set_material(1, glow_material())
+	return mesh
 
 
 # --- Souvenirs (jalon 9) -----------------------------------------------------

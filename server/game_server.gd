@@ -503,6 +503,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Son apparence vérifiée (protocole 16) : son ombre, ses bras et sa
 		# troisième personne montrent la même que les autres voient.
 		"appearance": p.appearance,
+		# Ce qu'il porte sur lui (protocole 47).
+		"equipment": p.worn(),
 		# Pierres de chemin et Pierre-Mère (protocole 17) : la carte, le
 		# carnet et les refus prévus (zones protégées) ; vides sans état.
 		# La Mère complète (protocole 19) : embrasée, quel jour, à quelle
@@ -1431,6 +1433,36 @@ func handle_hold(peer_id: int, entry: Variant) -> String:
 	if p == null:
 		return "joueur inconnu"
 	p.set_held_choice(entry)
+	return ""
+
+
+## Ce que le joueur porte sur lui (protocole 47) : l'objet `item` à la place `slot`
+## (WS.EQUIP_SLOTS), "" pour ôter ce qui y est.
+@rpc("any_peer", "call_local", "reliable")
+func request_equip(slot: String, item: String) -> void:
+	if not _admit(&"request_equip"):
+		return
+	handle_equip(_sender(), slot, item)
+
+
+## Renvoie "" si c'est fait, sinon la raison (muette : son sac ne propose que ce qui se peut).
+## Tous l'apprennent, lui compris.
+func handle_equip(peer_id: int, slot: String, item: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := Equipment.refusal(slot, item, p.inventory)
+	if not refusal.is_empty():
+		return refusal
+	if p.equipment.get(slot, "") == item:
+		return ""
+	if item.is_empty():
+		p.equipment.erase(slot)
+	else:
+		p.equipment[slot] = item
+		p.equipment_unknown.erase(slot)
+	for id: int in players:
+		game.receive_player_equipment.rpc_id(id, peer_id, p.worn())
 	return ""
 
 

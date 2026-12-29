@@ -43,6 +43,7 @@ const MONDES := preload("res://tools/ecrans_mondes.gd")
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
+const OBJETS := {"waystone:berry_tart": 2, "waystone:pickaxe": 1, "waystone:spyglass": 1, "waystone:pocket_lantern": 1, "waystone:walking_boots": 1}
 const SAC_A_BORD := {"waystone:sail": 1, "waystone:bunk": 2}
 const MAISON := preload("res://tools/screenshot.gd")
 const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac", "radeau_carnet"]
@@ -289,6 +290,27 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _poser(POSE)
 		await _photo("touches")
 		hud.keys_panel.close()
+	if _veut("sac_objets"): # une barre de blocs et d'objets, et ce qui se porte
+		me.inventory.load_dict(SAC.merged(OBJETS))
+		server._send_inventory(me)
+		var mixte := BARRE.duplicate()
+		mixte[4] = "waystone:axe"
+		mixte[5] = "waystone:berry_tart"
+		mixte[6] = "waystone:spyglass"
+		player.interaction.setup_hotbar(mixte, game.inventory)
+		player.interaction.select_slot(4)
+		player.toggle_worn("waystone:pocket_lantern")
+		await _poser(POSE)
+		await _photo("sac_objets_barre")
+		hud.open_bag()
+		hud.bag_panel.hover("waystone:pocket_lantern")
+		await _poser(POSE)
+		await _photo("sac_objets")
+		hud.bag_panel.close_bag()
+		player.toggle_worn("waystone:pocket_lantern")
+		me.inventory.load_dict(SAC)
+		server._send_inventory(me)
+		player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
 	if _veut("sac"):
 		hud.open_bag()
 		hud.bag_panel.hover("waystone:seed_cake")
