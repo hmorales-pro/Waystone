@@ -8,7 +8,9 @@ extends Node3D
 
 const Prairie := preload("res://client/allure/peint/prairie.gd")
 const Roches := preload("res://client/allure/peint/roches.gd")
+const Carte := preload("res://client/allure/peint/carte.gd")
 const COTE := 16.0
+const QUART := COTE / 2.0 # l'herbe se dessine par quarts de carré : serrée tout près, et là seulement
 const HERBE_MIN := 0.10 # densité sous laquelle un carré n'a pas d'herbier
 const HAUTE_MIN := 0.45 # … pas de grandes algues
 const MASSIF_MIN := 0.16
@@ -48,7 +50,7 @@ var _nuages: Array[MultiMeshInstance3D] = [] # poussières et rayons : sous l'ea
 
 func _ready() -> void:
 	for n: Array in herbier:
-		_semis.append(Prairie._semer(_ruban(n[1], n[2], n[5]), n[0], 13.0))
+		_semis.append(_semer_quart(_ruban(n[1], n[2], n[5]), int(n[0]) / 4))
 	_semis_grandes = _semer_par_touffes(_ruban(6, 8, 0.095, true), laminaires, 4, 0.9)
 	for k in 4:
 		_semis_massifs.append(_semer_par_touffes(bouquet(k), massifs, 3, 2.4))
@@ -71,7 +73,7 @@ func _ready() -> void:
 ## La carte est neuve : ce qui a changé s'en va, ajuster() refait ce qui est à portée.
 func _revoir() -> void:
 	_jardins = carte._out.get("jardins", {})
-	_garder(func(k: Vector2i) -> bool: return _jardins.has(k) and _carres[k].get_meta("jardin") == _jardins[k])
+	_garder(func(k: Vector2i) -> bool: return _jardins.has(k) and _carres[k].get_meta("jardin") == _jardins[k] and _carres[k].get_meta("quarts") == _quarts(k))
 	_choisi = Vector3.INF
 
 
@@ -99,29 +101,49 @@ func _carre(k: Vector2i, j: Vector3) -> Node3D:
 	var node := Node3D.new()
 	node.position = Vector3((k.x + 0.5) * COTE, WS.SEA_LEVEL, (k.y + 0.5) * COTE)
 	node.rotation.y = float(posmod(k.x * 5 + k.y * 3, 4)) * PI * 0.5
+	var quarts := _quarts(k)
 	node.set_meta("jardin", j)
+	node.set_meta("quarts", quarts)
 	add_child(node)
+	var h := WorldFeatures.hash2(311, k.x, k.y)
 	if j.x > HERBE_MIN:
-		for i in herbier.size():
-			_instance(node, _semis[i], matiere_herbe, herbier[i][3], herbier[i][4]).set_meta("rang", i)
+		for q in 4:
+			if quarts & (1 << q) == 0:
+				continue
+			var ou := node.basis.inverse() * Vector3((q & 1) - 0.5, 0.0, (q >> 1) - 0.5) * QUART
+			for i in herbier.size():
+				var mi := _instance(node, _semis[i], matiere_herbe, herbier[i][3], herbier[i][4], QUART)
+				mi.position = ou
+				mi.rotation.y = float((h >> (8 + q * 2)) & 3) * PI * 0.5
+				mi.set_meta("rang", i)
 	if j.x > HAUTE_MIN:
 		_instance(node, _semis_grandes, matiere_grande, 0.0, portee.y)
 	if j.z > 0.5 and j.x > HERBE_MIN:
 		_instance(node, _semis_nenuphars, matiere_nenuphar, 0.0, portee.y).set_meta("flotte", true)
 	if j.y > MASSIF_MIN:
 		# Deux bouquets par carré : des galets presque partout, et des coraux.
-		var h := WorldFeatures.hash2(311, k.x, k.y)
 		_instance(node, _semis_massifs[h % 3], matiere_massif, 0.0, portee.y)
 		_instance(node, _semis_massifs[3] if h & 0x100 else _semis_massifs[(h + 1) % 3], matiere_galets if h & 0x100 else matiere_second, 0.0, portee.y * SECOND).set_meta("second", j.z > 0.5) # vrai : une mare, dont on voit le fond du bord
 	return node
 
 
-func _instance(node: Node3D, mm: MultiMesh, mat: Material, de: float, a: float) -> MultiMeshInstance3D:
+## Les quarts du carré `k` où pousse de l'herbe, un bit chacun ; hors de la carte, on ne
+## sait pas : comme s'il y en avait.
+func _quarts(k: Vector2i) -> int:
+	var out := 0
+	for i in 64:
+		var p := Vector2i(i % 8, i / 8) * 2 + k * int(COTE) - (carte.coin as Vector2i)
+		if p.x < 0 or p.y < 0 or p.x >= Carte.COTE or p.y >= Carte.COTE or Carte.herbier(carte._image.get_pixel(p.x, p.y)) > HERBE_MIN:
+			out |= 1 << ((i % 8) / 4 + (i / 32) * 2)
+	return out
+
+
+func _instance(node: Node3D, mm: MultiMesh, mat: Material, de: float, a: float, cote := COTE) -> MultiMeshInstance3D:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-COTE * 0.5 - 1.0, -23.0, -COTE * 0.5 - 1.0), Vector3(COTE + 2.0, 23.5, COTE + 2.0))
+	mi.custom_aabb = AABB(Vector3(-cote * 0.5 - 1.0, -23.0, -cote * 0.5 - 1.0), Vector3(cote + 2.0, 23.5, cote + 2.0))
 	mi.set_meta("plage", Vector2(de, a))
 	node.add_child(mi)
 	return mi
@@ -163,11 +185,14 @@ func ajuster(oeil: Vector3, dedans: bool) -> void:
 		var d := Vector2(maxf(absf(n.position.x - oeil.x) - COTE * 0.5, 0.0), maxf(absf(n.position.z - oeil.z) - COTE * 0.5, 0.0)).length()
 		n.visible = d < portee.y
 		if n.visible:
-			var m := Vector2(n.position.x - oeil.x, n.position.z - oeil.z).length()
 			for mi: MultiMeshInstance3D in n.get_children():
 				var p: Vector2 = mi.get_meta("plage")
-				if not dedans and mi.has_meta("rang"): # l'eau brouille tout : le rang d'après suffit, de plus près
-					p = Vector2(p.y, p.x) if mi.get_meta("rang") == 0 else (Vector2(0.0, p.y) if mi.get_meta("rang") == 1 else p)
+				var m := Vector2(n.position.x - oeil.x, n.position.z - oeil.z).length()
+				if mi.has_meta("rang"):
+					var milieu := n.transform * mi.position
+					m = Vector2(milieu.x - oeil.x, milieu.z - oeil.z).length()
+					if not dedans and herbier.size() > 2: # l'eau brouille tout : le rang d'après suffit, de plus près
+						p = Vector2(p.y, p.x) if mi.get_meta("rang") == 0 else (Vector2(0.0, p.y) if mi.get_meta("rang") == 1 else p)
 				if mi.has_meta("second"):
 					mi.visible = (dedans or mi.get_meta("second")) and d < p.y
 					continue
@@ -216,6 +241,21 @@ static func _ruban(brins: int, pans: int, large: float, ondes := false) -> Array
 		var e := o + (pans - 1) * 2
 		idx.append_array([e, e + 1, e + 2])
 	return Prairie._maille(pos, nrm, uv, uv2, idx)
+
+
+## `nombre` touffes sur un quart de carré, comme celles d'un pré.
+static func _semer_quart(mesh: Mesh, nombre: int) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = nombre
+	var tampon := Prairie.places(nombre, 13.0)
+	for i in nombre:
+		tampon[i * 16 + 3] *= QUART / COTE
+		tampon[i * 16 + 11] *= QUART / COTE
+	mm.buffer = tampon
+	return mm
 
 
 ## Semis d'un carré par groupes de `par`, serrés dans `rayon` blocs.

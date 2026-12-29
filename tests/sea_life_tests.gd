@@ -20,9 +20,16 @@ func run() -> void:
 	t._test("vie sous l'eau : des jardins et du sable nu", _test_gardens)
 	t._test("vie sous l'eau : rien près de ce qu'on bâtit", _test_clear)
 	t._test("vie sous l'eau : les bancs de poissons", _test_shoals)
+	t._test("vie sous l'eau : chaque jardin assez profond a son banc, en « basse » aussi", _test_garden_shoals)
+	t._test("vie sous l'eau : tous voient les mêmes poissons au même endroit", _test_shared_clock)
+	t._test("vie sous l'eau : un banc va d'un même côté", _test_shoal_heading)
+	t._test("vie sous l'eau : ce qui écarte un banc", _test_scare)
+	t._test("vie sous l'eau : la nage est la même dans le shader et ici", _test_same_swim)
 	t._test("vie sous l'eau : ce que ça coûte", _test_budgets)
 	t._test("vie sous l'eau : la carte se lit pareil partout", _test_channels)
 	t._test("vie sous l'eau : un trou à sec n'est pas un fond", _test_dry_hole)
+	t._test("vie sous l'eau : la surface passée dans les deux sens, et la partie quittée dessous", _test_surface)
+	t._test("vie sous l'eau : rien de tout cela avec les cubes", _test_cubes)
 
 
 func _carte(edits: ChunkEdits) -> Dictionary:
@@ -119,6 +126,198 @@ func _test_shoals() -> void:
 				n += bancs.combien(b, float(WS.PEINT_PRESETS[q_]["poissons"]))
 			plus = maxi(plus, n)
 	t.check(plus <= bancs.MAX, "tous les bancs à portée ont leur place (%d poissons sur %d)" % [plus, bancs.MAX])
+
+
+## Là où il y a de quoi faire un jardin sous assez d'eau, on voit un banc sans sortir de
+## l'herbe, dans chaque réglage, et jamais un poisson seul.
+func _test_garden_shoals() -> void:
+	var shape := WorldShape.new(GRAINE)
+	var bruits: Array[FastNoiseLite] = carte.bruits(shape)
+	var jardins := 0
+	var sans := []
+	var seuls := 0
+	for k in 400:
+		var case := Vector2i(6 + (k % 20) * 4, 6 + (k / 20) * 4)
+		var points := 0
+		for i in 11 * 11:
+			var p: Vector2i = case * int(bancs.CASE) + Vector2i(i % 11, i / 11) * 2
+			var c := shape.column(p.x, p.y)
+			var prof := float(WS.SEA_LEVEL - c.x)
+			if prof < bancs.FOND_MIN or prof > 22.0:
+				continue
+			var pente := 0.0
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(0, 1)]:
+				pente = maxf(pente, absf(shape.surface_height(p.x + d.x, p.y + d.y) - shape.surface_height(p.x - d.x, p.y - d.y)) * 0.5)
+			var j: Vector2 = carte.jardin(bruits, p, c, prof, pente)
+			points += int(maxf(j.x, j.y) >= 0.5) # galets d'une mare : j.y négatif, pas un jardin
+		if points < 14: # un septième du carré : un jardin, pas une touffe
+			continue
+		jardins += 1
+		var du_lieu: Array = bancs.bancs_de(shape, bruits, case).filter(func(b: Dictionary) -> bool: return b["sorte"] != bancs.Sorte.ARGENTIN)
+		if du_lieu.is_empty():
+			sans.append(case)
+			continue
+		var m: Vector3 = du_lieu[0]["milieu"]
+		for q: String in WS.QUALITY_LEVELS:
+			var r: Dictionary = WS.PEINT_PRESETS[q]
+			seuls += int(bancs.combien(du_lieu[0], float(r["poissons"])) < bancs.MOINS or float(r["bancs"]) < 12.0)
+		var ici: Array = bancs.autour(shape, ChunkEdits.new(), Vector2(m.x, m.z), 1.0)
+		seuls += int(ici.is_empty())
+	t.check(jardins >= 12 and sans.is_empty(), "%d jardins sous %.1f blocs d'eau et plus, chacun son banc (sans : %s)" % [jardins, bancs.FOND_MIN, sans])
+	t.check(seuls == 0, "cinq poissons au moins, dans les trois réglages (%d fautes)" % seuls)
+
+
+## Deux joueurs arrivés à deux moments, à deux cadences, chacun avec l'heure qu'il reçoit.
+func _test_shared_clock() -> void:
+	var tous: Array = bancs.autour(WorldShape.new(GRAINE), ChunkEdits.new(), Vector2(824.0, 1108.0), 60.0)
+	var depart := 37.0 + 0.31 # jours
+	var fin := 140.0 # s
+	var heures := []
+	for gens: Array in [[0.0, 1.0 / 60.0, 0.0], [96.7, 1.0 / 23.0, 0.012]]: # arrivée, une image, retard de l'heure reçue
+		var h := NAN
+		var s: float = gens[0]
+		while s < fin - 0.0001:
+			var pas := minf(gens[1], fin - s)
+			s += pas
+			h = bancs.a_l_heure(h, depart + (s - float(gens[2])) / WS.DAY_LENGTH, pas)
+		heures.append(h)
+	var pire := 0.0
+	var poissons := 0
+	for b: Dictionary in tous:
+		var n: int = bancs.combien(b, 0.6)
+		for i in n:
+			poissons += 1
+			pire = maxf(pire, (bancs.place(b, i, n, heures[0])[0] as Vector3).distance_to(bancs.place(b, i, n, heures[1])[0]))
+	t.check(poissons > 30 and pire < 0.05, "%d poissons, au pire à %.3f bloc l'un de l'autre" % [poissons, pire])
+	# Au pli de l'horloge, et quand l'heure reçue avance d'un coup.
+	var saut := 0.0
+	var h: float = WS.FISH_CYCLE - 1.0
+	var monde: float = (WS.FISH_CYCLE * 5.0 - 1.0) / WS.DAY_LENGTH
+	var plies := 0
+	for k in 180:
+		var pas := 1.0 / 60.0
+		monde += pas / WS.DAY_LENGTH
+		if k == 90:
+			monde += 1.5 / WS.DAY_LENGTH
+		var apres: float = bancs.a_l_heure(h, monde, pas)
+		plies += int(apres < h)
+		for b: Dictionary in tous:
+			saut = maxf(saut, (bancs.place(b, 0, 8, h)[0] as Vector3).distance_to(bancs.place(b, 0, 8, apres)[0]))
+		h = apres
+	t.check(plies == 1 and saut < 0.06, "l'horloge se replie sans que rien ne saute (%.3f bloc en une image)" % saut)
+	t.check(absf(bancs.retard(10.0, 25.0 / WS.DAY_LENGTH) - 15.0) < 0.001 and absf(bancs.retard(WS.FISH_CYCLE - 2.0, 3.0 / WS.DAY_LENGTH) - 5.0) < 0.001, "son retard se compte par le plus court")
+	# Une nuit que l'on dort : effacés, puis de nouveau là, à l'heure ; l'heure arrêtée : ils nagent.
+	var qui := Node3D.new()
+	var jeu := _Jeu.new(qui)
+	var b: Node = bancs.new()
+	b.jeu = jeu
+	b.matiere = ShaderMaterial.new()
+	var moins := [1.0, 1.0]
+	for essai in 2:
+		jeu.sky.running = essai == 1
+		for k in 1200:
+			if essai == 1:
+				jeu.sky.time += (1.0 / 60.0 + (300.0 if k == 60 else 0.0)) / WS.DAY_LENGTH
+			b._a_l_heure(1.0 / 60.0)
+			moins[essai] = minf(moins[essai], b._la)
+		b._heure = NAN if essai == 0 else b._heure
+	t.check(moins == [1.0, 0.0] and b._la == 1.0 and absf(bancs.retard(b._heure, jeu.sky.time)) < 0.1, "l'heure saute : ils s'effacent, puis reviennent à l'heure ; elle s'arrête : ils restent (%s)" % [moins])
+	b.free()
+	jeu.free()
+	qui.free()
+
+
+## Le cap de chacun est celui du banc, à vingt degrés près, et c'est là qu'il va.
+func _test_shoal_heading() -> void:
+	var pire := 0.0
+	var recule := 0
+	var pas := 0
+	var serre := 0.0
+	for b: Dictionary in bancs.autour(WorldShape.new(GRAINE), ChunkEdits.new(), Vector2(824.0, 1108.0), 60.0):
+		var n: int = bancs.combien(b, 1.0)
+		for k in 24:
+			var h := 700.0 * k + 13.0
+			var cap: Vector2 = bancs.place(b, -1, n, h)[1]
+			var milieu: Vector3 = bancs.place(b, -1, n, h)[0]
+			for i in n:
+				var ici: Array = bancs.place(b, i, n, h)
+				var va: Vector3 = bancs.place(b, i, n, h + 0.4)[0] - ici[0]
+				pire = maxf(pire, absf(rad_to_deg(cap.angle_to(ici[1]))))
+				recule += int(Vector2(va.x, va.z).dot(cap) < 0.0)
+				serre = maxf(serre, (ici[0] as Vector3).distance_to(milieu))
+				pas += 1
+	t.check(pas > 1000 and pire <= 20.1, "à %.1f degrés du banc au plus" % pire)
+	t.check(recule < pas / 25, "ils nagent vers l'avant (%d à reculons sur %d)" % [recule, pas])
+	t.check(serre < 4.0, "un banc se tient ensemble (%.1f blocs au plus)" % serre)
+
+
+func _test_scare() -> void:
+	t.check(is_equal_approx(bancs.fuite(0.0, 0.0), 1.5) and is_equal_approx(bancs.fuite(0.0, 3.0), 0.6) and bancs.fuite(0.0, 9.0) == bancs.fuite(0.0, 3.0), "immobile depuis trois secondes : ils viennent à 0,6 bloc")
+	t.check(is_equal_approx(bancs.fuite(2.7, 0.0), 1.5) and is_equal_approx(bancs.fuite(1.0, 0.0), 1.5), "à la nage ordinaire : un bloc et demi")
+	t.check(is_equal_approx(bancs.fuite(3.0, 0.0), 3.0) and is_equal_approx(bancs.fuite(6.0, 0.0), 3.0), "en se pressant : trois blocs")
+	t.check(is_equal_approx(WS.PLAYER_WALK_SPEED * WS.SWIM_SPEED_FACTOR, 2.7) and WS.SWIM_UP_SPEED >= bancs.VITE and WS.SWIM_DOWN_SPEED >= bancs.VITE, "les allures du nageur sont celles-là")
+	# Il passe, puis s'arrête : le banc s'ouvre, et se referme derrière lui.
+	var qui := Node3D.new()
+	var b: Node = bancs.new()
+	var jeu := _Jeu.new(qui)
+	b.jeu = jeu
+	b.matiere = ShaderMaterial.new()
+	t.root.add_child(qui)
+	var rayons := []
+	qui.position = Vector3(500.0, WS.SEA_LEVEL - 4.0, 500.0)
+	for k in 420:
+		if k < 90:
+			qui.position.x += 3.5 / 60.0
+		b._nageurs(1.0 / 60.0)
+		rayons.append((b.matiere.get_shader_parameter("nageurs")[0] as Vector4).w)
+	var v: Vector4 = b.matiere.get_shader_parameter("nageurs")[0]
+	t.check(rayons[89] > 2.7 and rayons[150] < rayons[89] and rayons[419] < 0.75, "le rayon suit sa nage : %.2f, %.2f, puis %.2f" % [rayons[89], rayons[150], rayons[419]])
+	t.check(v.y > qui.position.y and v.y < qui.position.y + 0.3, "compté depuis ses pieds")
+	qui.position.y = WS.SEA_LEVEL + 2.0
+	b._nageurs(1.0 / 60.0)
+	t.check((b.matiere.get_shader_parameter("nageurs")[0] as Vector4).w == 0.0 and b._avant.is_empty(), "sorti de l'eau, il n'écarte plus rien")
+	b.free()
+	jeu.free()
+	qui.free()
+
+
+class _Ciel extends RefCounted:
+	var time := 3.4
+	var running := true
+
+
+class _Jeu extends Node:
+	var local_player: Node3D
+	var remote_players := {}
+	var sky := _Ciel.new()
+
+	func _init(qui: Node3D) -> void:
+		local_player = qui
+
+
+## poisson.gdshader dessine ce que `place` calcule : mêmes boucles, mêmes nombres.
+func _test_same_swim() -> void:
+	var texte := FileAccess.get_file_as_string(PEINT + "poisson.gdshader")
+	var pire := 0.0
+	var lues := 0
+	for m in RegEx.create_from_string("(?s)vec3 (boucle|allant)\\(float u, float ph\\) \\{\\s*return (.*?);").search_all(texte):
+		var e := Expression.new()
+		t.check(e.parse(m.get_string(2).replace("vec3(", "Vector3("), ["u", "ph"]) == OK, "%s se lit" % m.get_string(1))
+		lues += 1
+		for k in 40:
+			var u := k * 1.7 - 20.0
+			var ph := k * 0.41
+			pire = maxf(pire, (e.execute([u, ph]) as Vector3).distance_to(bancs.boucle(u, ph) if m.get_string(1) == "boucle" else bancs.allant(u, ph)))
+	t.check(lues == 2 and pire < 0.0001, "les mêmes boucles (%.5f)" % pire)
+	var manque := ["/ %.1f;" % WS.FISH_CYCLE, "CORPS = %.1f;" % (bancs.CORPS.y - bancs.CORPS.x), "-%.3f, %.3f)" % [bancs.COTE_A_COTE, bancs.COTE_A_COTE], "2406.0 * TOUR", "3094.0 * TOUR", "3781.0 * TOUR", "2750.0 * TOUR"].filter(
+		func(m: String) -> bool: return not texte.contains(m))
+	t.check(manque.is_empty(), "les mêmes nombres (%s)" % [manque])
+	# Le cap est bien le sens de la boucle.
+	for k in 20:
+		var u := k * 0.77
+		var d: Vector3 = (bancs.boucle(u + 0.001, 2.0) - bancs.boucle(u - 0.001, 2.0)) / 0.002
+		pire = maxf(pire, d.distance_to(bancs.allant(u, 2.0)))
+	t.check(pire < 0.01, "on regarde où l'on va (%.4f)" % pire)
 
 
 func _test_budgets() -> void:
@@ -241,3 +440,54 @@ func _test_dry_hole() -> void:
 		var v := (out["image"] as Image).get_pixel(p.x - ANSE.x, p.y - ANSE.y)
 		perdues += int(shape.surface_height(p.x, p.y) == WS.SEA_LEVEL + 1 and not carte.remue(v))
 	t.check(perdues == 0, "près d'un rocher aussi (%d cases perdues)" % perdues)
+
+
+## La caméra passe sous la mer, en ressort, y retourne, et la partie se ferme : la partie
+## d'après, et le menu, voient la mer d'en haut.
+func _test_surface() -> void:
+	var player: Player = await t._start_game()
+	t.check(player != null, "la partie commence")
+	if player == null:
+		return
+	var allure: Object = VisualSettings.allure()
+	t.check(allure.bancs is MultiMeshInstance3D and allure.fonds is Node3D, "des bancs et des jardins dans la partie")
+	var eau: ShaderMaterial = allure.matiere_eau()
+	var filme := Camera3D.new()
+	t._game.add_child(filme)
+	filme.make_current()
+	var large := _large(t._game.world.shape)
+	var vu := []
+	for haut: float in [3.0, -2.0, 3.0, -2.0]:
+		filme.global_position = Vector3(large.x + 0.5, WS.SEA_LEVEL + haut, large.y + 0.5)
+		allure._sous_l_eau()
+		vu.append([eau.shader.resource_path.get_file(), allure.prairie.visible, allure.graines.visible])
+	var dehors := ["eau.gdshader", true, true]
+	var dedans := ["eau_dessous.gdshader", false, false]
+	t.check(vu == [dehors, dedans, dehors, dedans], "la surface passée dans les deux sens (%s)" % [vu])
+	t._stop_game()
+	t.check(eau.shader.resource_path.get_file() == "eau.gdshader" and not allure._dans_l_eau, "partie quittée sous l'eau : la mer redevient ce qu'elle est à terre")
+
+
+## Une case au large, sous quatre blocs d'eau au moins.
+func _large(shape: WorldShape) -> Vector2i:
+	for k in 4000:
+		var p := Vector2i(7 + (k * 37) % (WS.WORLD_SIZE - 14), 7 + (k * 101) % (WS.WORLD_SIZE - 14))
+		if shape.surface_height(p.x, p.y) < WS.SEA_LEVEL - 6:
+			return p
+	return Vector2i.ZERO
+
+
+## Les cubes (--relief=0, style blocs, moteur Compatibility) : ni carte, ni jardin, ni
+## banc, et la partie se joue.
+func _test_cubes() -> void:
+	VisualSettings.relief() # lu une fois, au lancement
+	var garde: Variant = VisualSettings._relief
+	VisualSettings._relief = false
+	var player: Player = await t._start_game()
+	var peints: Array = t._game.find_children("*", "Node", true, false).filter(func(n: Node) -> bool:
+		var s: Script = n.get_script()
+		return s != null and s.resource_path.begins_with(PEINT))
+	t.check(player != null and peints.is_empty(), "aucun nœud de l'allure (%s)" % [peints])
+	t._stop_game()
+	VisualSettings._relief = garde
+	t.check(not VisualSettings.midpoly_supported(WS.RENDERER_COMPATIBILITY), "Compatibility : l'ancien style, donc les cubes")

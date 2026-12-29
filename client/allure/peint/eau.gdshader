@@ -34,6 +34,7 @@ float brosse(vec2 p, float pas, float t) {
 
 void fragment() {
 	vec2 xz = monde.xz;
+	float pan = abs(normalize(cross(dFdx(monde), dFdy(monde))).y); // 1 : à plat ; 0 : debout
 	float t = TIME;
 	float dist = distance(monde, CAMERA_POSITION_WORLD);
 	vec2 uv = (xz - peint_carte.xy) / peint_carte.z;
@@ -86,7 +87,11 @@ void fragment() {
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Un jardin au fond : une nappe plus sombre, qui se lit de loin.
 	vec4 fonds = ca_net(carte, clamp(uv, 0.002, 0.998), lu);
-	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.6) * dans * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
+	float vu = dans * (1.0 - smoothstep(5.0, 10.0, prof)); // assez peu d'eau pour y voir
+	float jardin = smoothstep(0.30, 0.46, max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.8) + (fin - 0.5) * 0.45 + (a - 0.5) * 0.25) * vu;
+	c = mix(c, vec3(0.030, 0.250, 0.215), jardin * 0.72);
+	// Le sable nu, lui, réchauffe l'eau qui le couvre.
+	c = mix(c, vec3(0.640, 0.800, 0.560), (1.0 - jardin) * vu * smoothstep(0.6, 2.2, prof) * (1.0 - ca_douce(fonds)) * 0.30);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
@@ -205,6 +210,16 @@ void fragment() {
 		}
 		e = max(e, trait * smoothstep(0.25, 0.7, prof));
 	}
+	// Au bord d'un trou à sec, l'eau s'arrondit et descend jusqu'à lui (ReliefMesh,
+	// _nappe_penchee), un ourlet d'écume à son pied.
+	float versant = PE_MER - monde.y;
+	if (versant > 0.01) {
+		float mince = monde.y - PE_MER - lu.r + 0.035 * sin(t * 0.8 + a * 11.0);
+		float penche = step(0.08, pan) * step(pan, 0.985);
+		float k = smoothstep(0.02, 0.22, versant); // elle part de l'eau d'à côté, son écume aussi
+		e = mix(e, penche * (1.0 - smoothstep(0.56, 0.74, mince + (fin - 0.5) * 0.26)), k);
+		lisse = mix(lisse, penche * (1.0 - smoothstep(0.20, 0.36, mince)), k); // sous le sable
+	}
 	e = max(e, mousse_ * 0.94);
 	vec3 blanc = ecume * lum * 1.05;
 	// De près et de haut, l'eau laisse voir : le fond a déjà pris sa couleur
@@ -213,7 +228,10 @@ void fragment() {
 	float voile = 1.0 - exp(-prof * mix(1.35, 0.10, clair_));
 	voile = min(voile, mix(1.0, 0.24, clair_));
 	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);
+	al = mix(al, max(al, 0.50), jardin * clair_);
 	al = mix(al, 0.98, f);
+	// Le dessus d'une poche creusée au fond de la mer, vu d'en haut : rien qu'un reflet.
+	al *= 1.0 - 0.90 * step(0.5, versant) * step(0.985, pan) * step(PE_MER, CAMERA_POSITION_WORLD.y);
 	ALBEDO = vec3(0.0);
 	EMISSION = mix(c + eclat, blanc, clamp(e, 0.0, 1.0) * 0.92);
 	ALPHA = mix(al, 0.96, e) * (1.0 - lisse);

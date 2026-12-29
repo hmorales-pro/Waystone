@@ -776,7 +776,9 @@ func preparer_scene(jeu: Node) -> void:
 	fonds.matiere_nenuphar = peinte("nenuphar", "massif", {"partout": 1.0, "flotte": 1.0})
 	fonds.matiere_grain = peinte("grain_eau", "grain_eau")
 	fonds.matiere_rayon = peinte("rayon", "rayon")
+	fonds.matiere_nenuphar.set_shader_parameter("berce", WS.SWIMMER_BOB)
 	jeu.add_child(fonds)
+	fonds.tree_exiting.connect(quitter_l_eau) # la partie se ferme : l'allure, elle, reste
 	bancs.fonds = fonds
 	bancs.suivent.assign([fonds.matiere_herbe, fonds.matiere_grande])
 	halte = Halte.new()
@@ -800,6 +802,7 @@ func preparer_scene(jeu: Node) -> void:
 			bancs.matiere, fonds.matiere_herbe, fonds.matiere_grande, fonds.matiere_massif, fonds.matiere_second, fonds.matiere_galets, fonds.matiere_nenuphar]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
+	relief.set_shader_parameter("herbier_loin", reglage("fonds"))
 	graines = _graines()
 	jeu.add_child(graines)
 	jeu.add_child(_halos())
@@ -829,10 +832,7 @@ func chaque_image(delta: float) -> void:
 	_prendre_pinceau()
 	RenderingServer.global_shader_parameter_set("allure_soleil", Vector4(_soleil.x, _soleil.y, _soleil.z, _astre))
 	if _tache_ciel >= 0 and WorkerThreadPool.is_task_completed(_tache_ciel):
-		WorkerThreadPool.wait_for_task_completion(_tache_ciel)
-		_tache_ciel = -1
-		peinte("ciel", "ciel").set_shader_parameter("nuages", ImageTexture.create_from_image(_nuages))
-		_nuages = null
+		_prendre_nuages()
 	var ciel := peinte("ciel", "ciel")
 	if _tache_ciel < 0 and _nuages_la < 1.0:
 		_nuages_la = minf(1.0, _nuages_la + maxf(delta, 0.05) * 0.8)
@@ -863,14 +863,37 @@ func _sous_l_eau() -> void:
 	var oeil := filme.global_position
 	var dedans := UnderwaterTint.is_under(_jeu.world, oeil)
 	if dedans != _dans_l_eau:
-		_dans_l_eau = dedans
-		(matiere_eau() as ShaderMaterial).shader = _shader("eau_dessous" if dedans else "eau")
+		_passer_la_surface(dedans)
 		prairie.visible = not dedans
 		graines.visible = not dedans
 	var c := lineaire(EAU_CLAIRE)
 	var lum: Vector3 = _ombre * 0.95 + _jour * 0.54 * (1.0 - DayCycle.night_factor(_jeu.sky.time))
 	RenderingServer.global_shader_parameter_set("peint_eau", Vector4(c.x * lum.x, c.y * lum.y, c.z * lum.z, maxf(WS.SEA_LEVEL - oeil.y, 0.01) if dedans else 0.0))
 	fonds.ajuster(oeil, dedans)
+
+
+## Les nuages peints dans un fil, attendus s'il le faut.
+func _prendre_nuages() -> void:
+	if _tache_ciel < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_tache_ciel)
+	_tache_ciel = -1
+	peinte("ciel", "ciel").set_shader_parameter("nuages", ImageTexture.create_from_image(_nuages))
+	_nuages = null
+
+
+func _passer_la_surface(dedans: bool) -> void:
+	_dans_l_eau = dedans
+	(matiere_eau() as ShaderMaterial).shader = _shader("eau_dessous" if dedans else "eau")
+
+
+## La partie se ferme, l'œil peut-être sous l'eau : le menu et la partie d'après retrouvent
+## l'air. Matières et réglages du pays servent d'une partie à l'autre.
+func quitter_l_eau() -> void:
+	_prendre_nuages() # un calcul laissé en file, et le programme ne se fermerait plus
+	if _dans_l_eau:
+		_passer_la_surface(false)
+	RenderingServer.global_shader_parameter_set("peint_eau", Vector4.ZERO)
 
 
 ## Tout ce qui vit sous l'eau, pour le voile de l'arrivée.
@@ -1020,6 +1043,7 @@ func _flotteurs() -> void:
 	if not _jeu.swell_sea.is_empty():
 		assis.resize(4)
 		eau.set_shader_parameter("houle", _jeu.swell_sea)
+		fonds.matiere_nenuphar.set_shader_parameter("houle", _jeu.swell_sea)
 		eau.set_shader_parameter("radeaux_houle", assis)
 	var sol: ShaderMaterial = matiere_relief()
 	var montre := [r, tailles, vitesses, coins, rangs, perches] # un radeau amarré ne redit rien

@@ -27,6 +27,7 @@ uniform float roche_pente = 0.20;
 uniform float roche_fondu = 0.14;
 const float RECUL = 0.25; // en blocs, vers l'astre : de quoi ne plus s'ombrer soi-même
 
+uniform vec2 herbier_loin = vec2(26.0, 36.0); // où l'herbe du fond ne se dessine plus (fonds.gd)
 varying vec3 monde;
 varying vec3 normale;
 varying vec4 matiere; // herbe, sable, neige, boue
@@ -195,7 +196,13 @@ void fragment() {
 	if (noye > 0.0) {
 		// Sous un herbier, le sol prend sa couleur, à bords mangés ; et plus c'est
 		// profond, plus les tons chauds se perdent.
-		clair = mix(clair, vec3(0.105, 0.190, 0.095) * (0.85 + t2.g * 0.3), noye * smoothstep(0.12, 0.72, ca_herbier(ca_net(carte, (monde.xz - peint_carte.xy) / peint_carte.z, lu)) + (t1.g - 0.5) * 0.5) * 0.62);
+		float pousse = ca_herbier(ca_net(carte, (monde.xz - peint_carte.xy) / peint_carte.z, lu));
+		float nappe = smoothstep(0.20, 0.46, pousse + ((t1.g - 0.5) * 0.5 + (t2.a - 0.5) * 0.55) * step(0.01, pousse));
+		// De près, l'ombre au pied des brins ; là où l'herbe ne se dessine plus, sa
+		// couleur, par touches : jamais une tache d'ombre sans rien dessus.
+		float loin = smoothstep(herbier_loin.x * 0.7, herbier_loin.y, distance(monde.xz, CAMERA_POSITION_WORLD.xz));
+		vec3 vert = mix(vec3(0.045, 0.165, 0.075) * (0.8 + t2.g * 0.4), mix(vec3(0.060, 0.235, 0.105), vec3(0.200, 0.385, 0.125), smoothstep(0.42, 0.62, t2.g)), loin);
+		clair = mix(clair * mix(vec3(1.0), vec3(1.07, 1.00, 0.86), noye), vert, noye * nappe * mix(0.86, 0.76, loin));
 		clair *= mix(vec3(1.0), vec3(exp(min(haut, 0.0) * 0.040), exp(min(haut, 0.0) * 0.012), 1.0), noye);
 	}
 
@@ -450,6 +457,7 @@ void fragment() {
 		if (peint_eau.a <= 0.0 && CAMERA_POSITION_WORLD.y > PE_MER) {
 			vec4 dessus = pe_a_travers(monde, CAMERA_POSITION_WORLD, FOG);
 			FOG = mix(FOG, dessus, noye);
+			ALBEDO *= mix(vec3(1.0), vec3(1.14, 1.03, 0.80), noye * smoothstep(0.3, 1.8, -haut));
 		}
 	}
 }

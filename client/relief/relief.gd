@@ -84,6 +84,12 @@ const SIGNE_POSE := 0.06
 const SUIE_PERTE := Vector2(0.5, 0.2)
 ## Cases à sec que la nappe d'eau couvre encore, là où le sol montré est sous la mer (_rive).
 const GREVE := 24
+## Au bord d'un trou à sec, l'eau descend sur PENTE bloc (moins d'un : elle ne regarde que
+## les huit cases d'à côté), en PAS_PENTE pas, de VERSANT blocs au plus ; plus bas, elle
+## reste debout.
+const PENTE := 0.96
+const PAS_PENTE := 5
+const VERSANT := 3
 
 static var _top_col := PackedColorArray()
 static var _side_col := PackedColorArray()
@@ -1049,22 +1055,25 @@ func _nappe_d_eau(lx: int, lz: int, dx: int, dz: int) -> void:
 		wpos.append(p)
 
 
-## Toute l'eau du carré : le dessus en grands rectangles (deux triangles au
-## large au lieu de deux par bloc) et, autour de ce qu'un joueur a ouvert sous
-## l'eau, une face par bloc d'eau découvert, comme le ferait le terrain voxel.
+## Toute l'eau du carré : le dessus en grands rectangles (deux triangles au large au lieu
+## de deux par bloc) ; au bord d'un trou à sec, elle s'arrondit et descend jusqu'à lui
+## (_nappe_penchee) ; dans ce qu'un joueur a ouvert plus bas, sous un plafond, une face par
+## bloc d'eau découvert.
 func _eau(shape: WorldShape) -> void:
 	var haut := WS.SEA_LEVEL - 1
 	var la := PackedByteArray()
 	la.resize(SIZE * SIZE)
 	for lz in SIZE:
 		for lx in SIZE:
-			if _en_eau(lx, lz):
+			var eau := _en_eau(lx, lz)
+			if not eau and not _rive(shape, lx, lz):
+				continue
+			if not _touche_un_trou(lx, lz):
 				la[lz * SIZE + lx] = 1
-			elif _rive(shape, lx, lz):
-				if _touche_un_trou(lx, lz):
-					_nappe_au_bord(lx, lz)
-				else:
-					la[lz * SIZE + lx] = 1
+			elif eau or _touche_l_eau(lx, lz) or _pres_d_un_trou_ouvert(lx, lz):
+				_nappe_penchee(lx, lz)
+			else:
+				_nappe_au_bord(lx, lz)
 	for lz in SIZE:
 		for lx in SIZE:
 			if la[lz * SIZE + lx] == 0:
@@ -1081,10 +1090,12 @@ func _eau(shape: WorldShape) -> void:
 			_nappe_d_eau(lx, lz, dx, dz)
 	for p: Vector3i in ed:
 		var c := p - Vector3i(x0, 0, z0)
-		if c.x < 0 or c.z < 0 or c.x >= SIZE or c.z >= SIZE or p.y > haut or _opaque[ed[p]] == 1 or ed[p] == Blocks.WATER:
+		if c.x < 0 or c.z < 0 or c.x >= SIZE or c.z >= SIZE or p.y > haut or _opaque[ed[p]] == 1 or _mouille(c.x, c.y, c.z):
 			continue
 		for d in 6:
-			if _id(c.x + DIRS[d].x, c.y + DIRS[d].y, c.z + DIRS[d].z) == Blocks.WATER:
+			if _mouille(c.x + DIRS[d].x, c.y + DIRS[d].y, c.z + DIRS[d].z):
+				if DIRS[d].y == 0 and _decouvert(c.x, c.z, c.x + DIRS[d].x, c.z + DIRS[d].z) > haut - p.y:
+					continue # la nappe descend jusque-là
 				var r: Array = RING[d]
 				for k: int in [0, 1, 2, 0, 2, 3]:
 					wpos.append(Vector3(c + r[k]))
@@ -1105,7 +1116,14 @@ func _en_eau(lx: int, lz: int) -> bool:
 	if not edited_cols.has(i):
 		return h_[i] <= haut
 	var dessus := _id(lx, haut + 1, lz)
-	return _id(lx, haut, lz) == Blocks.WATER and (_opaque[dessus] == 0 or _nat[dessus] == 1)
+	return _mouille(lx, haut, lz) and (_opaque[dessus] == 0 or _nat[dessus] == 1)
+
+
+## Vrai si la case est pleine d'eau, ou si l'on y a posé dans l'eau de quoi ne pas l'emplir
+## (un pieu, une lanterne…) : la mer passe autour.
+func _mouille(lx: int, y: int, lz: int) -> bool:
+	var id := _id(lx, y, lz)
+	return id == Blocks.WATER or _bears(id) and y >= h_[(lz + MARGIN) * w + lx + MARGIN]
 
 
 ## Vrai si l'une des huit colonnes autour de (lx, lz) a de l'eau à découvert.
@@ -1120,7 +1138,7 @@ func _touche_l_eau(lx: int, lz: int) -> bool:
 ## n'y coule pas.
 func _troue(lx: int, lz: int) -> bool:
 	var id: int = ed.get(Vector3i(x0 + lx, WS.SEA_LEVEL - 1, z0 + lz), Blocks.WATER)
-	return id != Blocks.WATER and _opaque[id] == 0
+	return id != Blocks.WATER and _opaque[id] == 0 and not _mouille(lx, WS.SEA_LEVEL - 1, lz)
 
 
 ## Vrai si la colonne (lx, lz) touche un tel trou, même par un coin.
@@ -1129,6 +1147,14 @@ func _touche_un_trou(lx: int, lz: int) -> bool:
 		return false
 	for d in NEAR:
 		if _troue(lx + d.x, lz + d.y):
+			return true
+	return false
+
+
+## Vrai si un trou d'à côté de (lx, lz) touche l'eau du large.
+func _pres_d_un_trou_ouvert(lx: int, lz: int) -> bool:
+	for d in NEAR:
+		if _troue(lx + d.x, lz + d.y) and _touche_l_eau(lx + d.x, lz + d.y):
 			return true
 	return false
 
@@ -1166,6 +1192,49 @@ func _nappe_au_bord(lx: int, lz: int) -> void:
 		wpos.append(bord[i - 1])
 		wpos.append(bord[i])
 		wpos.append(milieu)
+
+
+## Blocs de haut, depuis la mer, où le trou (lx, lz) touche l'eau de la colonne (ex, ez) :
+## la hauteur que la nappe descend. VERSANT au plus.
+func _decouvert(lx: int, lz: int, ex: int, ez: int) -> int:
+	for k in VERSANT:
+		var y := WS.SEA_LEVEL - 1 - k
+		var id := _id(lx, y, lz)
+		if _opaque[id] == 1 or _mouille(lx, y, lz) or not _mouille(ex, y, ez):
+			return k
+	return VERSANT
+
+
+## La nappe d'une case au bord d'un trou que touche l'eau du large. L'eau n'y coule pas
+## (WorldShape : un trou reste à sec) : arrêtée net, elle se tenait debout, comme une
+## vitre. Elle s'arrondit, et descend en pente jusqu'au pied du trou. Sa hauteur ne dépend
+## que de la distance aux trous d'à côté : deux cases voisines, ou deux carrés, se joignent.
+func _nappe_penchee(lx: int, lz: int) -> void:
+	var trous := PackedVector3Array() # coin de la case, et ce que l'eau y descend
+	for d in NEAR:
+		var x := lx + d.x
+		var z := lz + d.y
+		if d == Vector2i.ZERO or not _troue(x, z):
+			continue
+		var chute := 1
+		for c: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			chute = maxi(chute, _decouvert(x, z, x + c.x, z + c.y))
+		trous.append(Vector3(x, chute, z))
+	var points := PackedVector3Array()
+	for k in (PAS_PENTE + 1) * (PAS_PENTE + 1):
+		var x := lx + float(k % (PAS_PENTE + 1)) / PAS_PENTE
+		var z := lz + float(k / (PAS_PENTE + 1)) / PAS_PENTE
+		var bas := 0.0
+		for t in trous:
+			var loin := Vector2(maxf(maxf(t.x - x, x - t.x - 1.0), 0.0), maxf(maxf(t.z - z, z - t.z - 1.0), 0.0)).length()
+			bas = maxf(bas, t.y * (1.0 - smoothstep(0.0, PENTE, loin)))
+		points.append(Vector3(x, WS.SEA_LEVEL - bas, z))
+	for r in PAS_PENTE:
+		for c in PAS_PENTE:
+			var a := r * (PAS_PENTE + 1) + c
+			var b := a + PAS_PENTE + 2
+			for k: int in [a, a + 1, b, a, b, b - 1]:
+				wpos.append(points[k])
 
 
 # --- Requêtes ponctuelles -------------------------------------------------------
