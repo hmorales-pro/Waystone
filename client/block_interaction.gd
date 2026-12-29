@@ -513,7 +513,11 @@ func _is_own_raft_place() -> bool:
 ## sol à son pied se vise, la case au-dessus est déjà dans la roche. Le serveur,
 ## lui, l'accepterait : la place reste libre à qui creuse d'abord le sol.
 func _is_in_rock(pos: Vector3i) -> bool:
-	return vein_field != null and vein_field.fills_rock(pos)
+	return vein_field != null and vein_field.fills_rock(pos) or _is_in_mound(pos)
+
+
+func _is_in_mound(pos: Vector3i) -> bool:
+	return player.great_field != null and player.great_field.fills_mound(pos)
 
 
 ## Dit pourquoi ce clic n'a rien fait, une fois par appui (jamais répété tant
@@ -1026,7 +1030,7 @@ func try_place() -> bool:
 	var pos: Vector3i = target_place
 	if _is_in_rock(pos):
 		if not again:
-			_refuse(ROCK_PLACE_TEXT)
+			_refuse(GreatField.MOUND_TEXT if _is_in_mound(pos) else ROCK_PLACE_TEXT)
 		return false
 	if _is_own_place(pos):
 		if not again: # on ne s'emmure pas soi-même

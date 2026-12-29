@@ -7,8 +7,8 @@ extends Node
 ##
 ## Pour l'instant (étape G4) : le dragon dort à son nid, se réveille une fois (DragonWaking),
 ## puis vole (DragonFlight) : sa ronde de l'après-midi, son ombre sur chacun, le soir près
-## d'une pierre rallumée. La tortue est à son mouillage, le géant n'est pas là, et ce qu'un
-## joueur leur demande est lu puis laissé sans effet.
+## d'une pierre rallumée. La tortue est à son mouillage, le géant a son gardien à lui
+## (GiantKeeper), et ce qu'un joueur leur demande est lu puis laissé sans effet.
 
 enum Status {
 	## État tenu et sauvegardé.
@@ -56,6 +56,9 @@ const SHADOW_TEXT := "Une grande ombre passe sur toi. Lève les yeux."
 const ROOM_TEXT := "Il se couche en rond, et te laisse une petite place à côté de lui."
 const PUT_DOWN_TEXT := "Le rocher s'étire. Il te repose doucement à terre."
 const PUT_DOWN_AWAKE_TEXT := "Le dragon s'étire. Il te repose doucement à terre."
+
+## Le géant et ses nuits ; null tant qu'il ne se montre pas (GreatBeasts.is_met).
+var giant: GiantKeeper
 
 var _extra := {}
 var _composing := -1
@@ -108,6 +111,8 @@ func setup(bases_unreadable: bool) -> void:
 
 func _exit_tree() -> void:
 	_finish_task()
+	if giant != null:
+		giant.close()
 	if _composing >= 0:
 		WorkerThreadPool.wait_for_task_completion(_composing)
 	if _laying >= 0:
@@ -259,6 +264,8 @@ func _begin(searched := false) -> void:
 	var mooring: Variant = _ints(GreatBeasts.TURTLE, "mooring", 2)
 	if mooring != null:
 		_rest(GreatBeasts.TURTLE, Vector3(mooring[0], WS.SEA_LEVEL, mooring[1]))
+	if GreatBeasts.is_met(GreatBeasts.GIANT):
+		giant = GiantKeeper.new(self)
 
 
 ## `yaw` : comme il s'est couché ; sans rien, celui que la seed donne à cet endroit.
@@ -998,6 +1005,8 @@ func _physics_process(delta: float) -> void:
 	if _since_told >= WS.GREAT_CLOCK_INTERVAL:
 		_since_told = 0.0
 		_send({"clock": clock})
+	if giant != null:
+		giant.tick(delta)
 	_since_check += delta
 	if _since_check >= WS.GREAT_CHECK and nest != null:
 		_since_check = 0.0
@@ -1031,7 +1040,7 @@ func entry(key: String) -> Dictionary:
 	var scene: Variant = waking.to_network() if key == GreatBeasts.DRAGON and waking != null else null
 	var follows: DragonFlight = _next.get("flight", flight)
 	var way: Variant = follows.to_network() if key == GreatBeasts.DRAGON and follows != null else null
-	return {"scene": scene, "flight": way, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
+	return {"scene": scene, "flight": way, "walk": d["walk"].to_network() if d.has("walk") else null, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
 		"passengers": d["passengers"]}
 
 

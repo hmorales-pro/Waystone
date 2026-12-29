@@ -261,6 +261,39 @@ class Lieu:
 		return WorldFeatures.hash2(graine, a, c)
 
 
+## Les blocs d'un radeau, pour y trouver portes et fenêtres comme à terre : ni
+## relief ni seed, ses cases seulement.
+class ABord extends Lieu:
+	func id(p: Vector3i) -> int:
+		return b.get(p, Blocks.AIR)
+
+
+## Portes et volets d'un radeau (`blocs` : case du radeau -> id montré), ajoutés à
+## ses ouvrages `bois`. Rend le dedans peint derrière chaque porte, ou null. Le
+## reste de la halte reste à terre : il déborderait du pont.
+static func huis_a_bord(blocs: Dictionary, bois: OuvrageMesh) -> ArrayMesh:
+	var l := ABord.new()
+	l.b = blocs
+	var murs: Array[Vector3i] = []
+	var feux: Array[Vector3i] = []
+	var lampes: Array[Vector3i] = []
+	var cases := blocs.keys()
+	cases.sort()
+	for p: Vector3i in cases:
+		var id: int = blocs[p]
+		if MURS.has(id):
+			murs.append(p)
+		if id == Blocks.CAMPFIRE:
+			feux.append(p)
+		if id == Blocks.CAMPFIRE or id == Blocks.LANTERN:
+			lampes.append(p)
+	var portes := _portes(l, murs)
+	for e: Array in portes:
+		_battant(l, bois, e, feux)
+	_volets(l, bois, murs, portes)
+	return _seuils(portes, lampes)
+
+
 static func calculer(t: Travail, shape: WorldShape, edits: ChunkEdits, c: Vector2i, allure: Allure, garde := 1.0) -> void:
 	var l := Lieu.new()
 	l.shape = shape

@@ -563,6 +563,19 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - tant que le dragon est seul à se montrer, les mots parlent d'**une** très grande bête : à revoir en G5 et G6 ;
 - « Changer de carte remet les options de la carte » n'est pas fait : les deux cartes ont les mêmes.
 
+**G5 fait au 29 décembre 2026, mais muet** : le géant ne se montre qu'avec `--essai-geant` (`GreatBeasts.early`), jamais dans un vrai monde (`MET_HERE` inchangé), et aucun texte ne l'annonce. Images et film : `tools/creatures/nuit_geant.gd` ; beaucoup de graines : `tools/creatures/nuits_geant.gd -- --graines=50` ; ses pieds et les troncs : `tools/creatures/essais/pas.gd`.
+
+- sa marche (`core/giant_walk.gd`, pure, envoyée) : un pas de 6 blocs en 6 s, d'un coin de cellule d'arbre à l'autre ; haltes, pied retenu au-dessus de quelqu'un, assise à la fin ;
+- ses pieds et ses nuits (`world/giant_sites.gd`, `world/giant_night.gd`, purs, dans un fil) : parmi plusieurs chemins, celui où on le voit et qu'on n'attend pas plus de deux minutes ;
+- **s'écarte du plan** : là où les arbres le cacheraient à 30 blocs, il passe jusqu'à 16. Sur 50 forêts, on le voit passer sans bouger 44 fois au lieu de 30 ; sinon, la même promesse revient une autre nuit (trois au plus) ;
+- arrivé à son but avant l'aube, il repart ailleurs ; à l'aube, il s'assied à plus de 8 blocs de tous si une place se trouve dans ses six prochains pas ;
+- la mousse le recouvre : une butte que rien ne distingue. **Elle arrête le joueur**, chez lui seulement, à flanc droit, comme un rocher de filon ; debout, il n'arrête personne ;
+- ses lucioles (`essaim.gdshader`) tournent autour des quatre plus proches au plus.
+
+Reste avant de l'ouvrir : `MET_HERE`, les mots de l'option (« une très grande bête »), sa page du carnet relue ; son pas ne s'entend pas (jalon 12) ; les feuilles ne s'écartent pas sur son passage. Pas vérifié : la fluidité sur un vrai ordinateur, deux vrais ordinateurs, le moteur Compatibility.
+
+Vu par deux programmes (`tools/run_net_test.sh`, « 8 géant ») : une nuit, sa marche, son arrêt devant l'invité, son repos ; places, pose et horloges comparées. Sa butte arrête la visée et ne reçoit aucun bloc, chez le joueur seulement, comme un rocher de filon ; debout, il n'arrête que la caméra de dos (`GiantPose.volumes`).
+
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 attendent la fin des transports.
 
 Un commit par étape, en français. Après chacune : `tools/run_tests.sh` ; après chaque changement de protocole : `tools/run_net_test.sh`.

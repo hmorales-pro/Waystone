@@ -13,6 +13,8 @@ const GIANT := "waystone:moss_giant"
 ## La tortue et le géant s'y ajoutent le jour où ils se montrent (étapes G5 et G6).
 const MET_HERE: Array[String] = [DRAGON]
 
+## Celles qui se montrent avant l'heure, dans cette partie seulement : un essai, un test.
+static var early: Array[String] = []
 static var _registry := {}
 static var _loaded := false
 
@@ -27,6 +29,11 @@ static func registry() -> Dictionary:
 			push_error("Grandes créatures : %s absent ou illisible" % WS.GREAT_CONTENT_PATH)
 		Animals.freeze(_registry)
 	return _registry
+
+
+## Se montre-t-elle dans cette partie ?
+static func is_met(key: String) -> bool:
+	return MET_HERE.has(key) or early.has(key)
 
 
 static func beast(key: String) -> Dictionary:

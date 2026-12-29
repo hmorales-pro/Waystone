@@ -185,6 +185,16 @@ func couleur_sol(id: int, dessus: bool) -> Color:
 	return def.get("top_color", def["color"]) if dessus else def["color"]
 
 
+## Portes et volets d'un radeau (thread) : ajoutés à `bois`, ses ouvrages ; rend
+## le dedans peint derrière les portes (matiere_seuil), ou null.
+func huis_a_bord(_blocks: Dictionary, _bois: OuvrageMesh) -> ArrayMesh:
+	return null
+
+
+func matiere_seuil() -> Material:
+	return null
+
+
 ## Couleur d'une matière d'ouvrage : clés de OuvrageMesh.Genre (thread).
 func couleur_ouvrage(genre: int, id: int) -> Color:
 	match genre:
@@ -372,6 +382,12 @@ func matiere_filon(eveille: bool) -> Material:
 ## inclure client/great/dragon_os.gdshaderinc, qui pose ses os.
 func matiere_dragon() -> ShaderMaterial:
 	return garde("dragon", func() -> Material: return matiere(preload("res://client/great/dragon.gdshader")))
+
+
+## Le géant de mousse (GiantView) : COLOR et CUSTOM0/1 comme GiantMesh les donne ; doit
+## inclure client/great/geant_os.gdshaderinc, qui pose ses os et fait pendre ses mousses.
+func matiere_geant() -> ShaderMaterial:
+	return garde("geant", func() -> Material: return matiere(preload("res://client/great/geant.gdshader")))
 
 
 ## Matière des fleurs ; la même que le rocher éveillé par défaut.
