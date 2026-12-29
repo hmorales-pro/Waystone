@@ -16,7 +16,7 @@ void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	vec3 r = VERTEX - o;
 	vec2 uv = (o.xz - peint_carte.xy) / peint_carte.z;
-	vec4 k = textureLod(carte, uv, 0.0);
+	vec4 k = ca_net(carte, uv, textureLod(carte, uv, 0.0));
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	float dense = ca_massif(k) * (partout > 0.5 ? 1.0 : 1.0 - ca_douce(k));
 	float s = step(INSTANCE_CUSTOM.x * 0.80 + 0.14, dense) * step(1.6 - partout, -k.r)

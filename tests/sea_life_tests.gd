@@ -231,6 +231,11 @@ func _test_dry_hole() -> void:
 	var k := (out["image"] as Image).get_pixel(ou.x, ou.y)
 	t.check(k.r < -0.5 and carte.remue(k) and not carte.noye(k) and carte.herbier(k) == 0.0 and carte.massif(k) == 0.0, "au fond du trou : de la terre remuée (%s)" % k)
 	var perdues := 0
+	var verts := 0 # ce que ca_net (carte.gdshaderinc) efface autour d'un trou : rien
+	for d in 49:
+		var v := (out["image"] as Image).get_pixel(ou.x + d % 7 - 3, ou.y + d / 7 - 3)
+		verts += int(carte.herbier(v) > 0.0 or carte.massif(v) > 0.0)
+	t.check(verts == 0, "rien ne pousse contre le trou (%d cases)" % verts)
 	for d in 25:
 		var p := ANSE + ou + Vector2i(d % 5 - 2, d / 5 - 2)
 		var v := (out["image"] as Image).get_pixel(p.x - ANSE.x, p.y - ANSE.y)

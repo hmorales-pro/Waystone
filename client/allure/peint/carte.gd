@@ -15,7 +15,8 @@ extends Node
 ##
 ## Une densité négative dit donc deux choses : ni g ni b ne se lisent à la main. Ici :
 ## pre, foret, remue, noye, herbier, massif, douce (brin pour une motte) ; dans un shader :
-## les mêmes, ca_… de carte.gdshaderinc (pe_motte pour une motte ; accord testé). S'écrivent
+## les mêmes, ca_… de carte.gdshaderinc (pe_motte pour une motte ; accord testé), après
+## ca_net, car un shader lit entre les points. S'écrivent
 ## par `mer` sous l'eau, et par REMUE et SUR_MOTTE à terre.
 signal refaite # la carte montrée est neuve
 

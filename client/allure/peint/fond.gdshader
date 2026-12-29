@@ -22,7 +22,8 @@ void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	vec3 pied = o + mat3(MODEL_MATRIX) * vec3(UV2.x, 0.0, UV2.y);
 	vec3 r = VERTEX - pied;
-	vec4 k = textureLod(carte, (pied.xz - peint_carte.xy) / peint_carte.z, 0.0);
+	vec2 uv = (pied.xz - peint_carte.xy) / peint_carte.z;
+	vec4 k = ca_net(carte, uv, textureLod(carte, uv, 0.0));
 	vec4 h = INSTANCE_CUSTOM;
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	float prof = -k.r;

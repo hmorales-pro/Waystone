@@ -45,3 +45,17 @@ float ca_massif(vec4 k) {
 float ca_douce(vec4 k) {
 	return step(k.b, -0.01) * step(k.r, -0.05);
 }
+
+// Le point `k`, lu en `uv` entre quatre cases, sans l'herbier qui n'y est pas : de la terre
+// remuée d'un trou à sec au fond nu d'à côté, sa densité passerait par toutes celles d'un
+// herbier, et la lèvre du trou serait verte. Rien ne pousse si près d'un trou (carte.gd :
+// LOIN_DU_BATI) : on n'y perd rien. À demander avant ca_herbier et ca_massif.
+vec4 ca_net(sampler2D points, vec2 uv, vec4 k) {
+	if (k.g < 0.0 && k.r < CA_FOND) {
+		vec4 g = textureGather(points, uv, 1);
+		if (min(min(g.x, g.y), min(g.z, g.w)) < CA_REMUE - 0.01) {
+			k.gb = vec2(0.0);
+		}
+	}
+	return k;
+}

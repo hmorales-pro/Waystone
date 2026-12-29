@@ -85,7 +85,8 @@ void fragment() {
 	float ton = smoothstep(0.43, 0.57, touche);
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Un jardin au fond : une nappe plus sombre, qui se lit de loin.
-	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), max(ca_herbier(lu), ca_massif(lu) * (1.0 - ca_douce(lu)) * 0.6) * dans * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
+	vec4 fonds = ca_net(carte, clamp(uv, 0.002, 0.998), lu);
+	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.6) * dans * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);

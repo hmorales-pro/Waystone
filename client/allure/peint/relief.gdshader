@@ -195,7 +195,7 @@ void fragment() {
 	if (noye > 0.0) {
 		// Sous un herbier, le sol prend sa couleur, à bords mangés ; et plus c'est
 		// profond, plus les tons chauds se perdent.
-		clair = mix(clair, vec3(0.105, 0.190, 0.095) * (0.85 + t2.g * 0.3), noye * smoothstep(0.12, 0.72, ca_herbier(lu) + (t1.g - 0.5) * 0.5) * 0.62);
+		clair = mix(clair, vec3(0.105, 0.190, 0.095) * (0.85 + t2.g * 0.3), noye * smoothstep(0.12, 0.72, ca_herbier(ca_net(carte, (monde.xz - peint_carte.xy) / peint_carte.z, lu)) + (t1.g - 0.5) * 0.5) * 0.62);
 		clair *= mix(vec3(1.0), vec3(exp(min(haut, 0.0) * 0.040), exp(min(haut, 0.0) * 0.012), 1.0), noye);
 	}
 
