@@ -5,7 +5,9 @@ extends RefCounted
 
 ## Coins qu'il vise d'un coup en allant loin, et ce dont il se détourne quand c'est fermé.
 const HOP := 16
-const ASIDE: Array[float] = [0.0, 0.6, -0.6, 1.2, -1.2]
+## (les derniers, pour sortir d'un cul-de-sac au départ seulement).
+const ASIDE: Array[float] = [0.0, 0.6, -0.6, 1.2, -1.2, 2.0, -2.0, 2.8, -2.8]
+const ASIDE_ON := 5
 const TRIES := 32
 const TALL := 11.0
 ## Où il passe (blocs), et le chemin retenu : le premier d'où l'on voit CLEAR de ses pas,
@@ -136,7 +138,7 @@ static func onward(sites: GiantSites, points: PackedVector3Array, to: Vector2, s
 			heading = GiantSites.SIDES.find(c - GiantSites.corner_near(Vector2(before.x, before.z)))
 		var line := Vector2(end - c)
 		var hop := PackedVector3Array()
-		for a in ASIDE:
+		for a: float in ASIDE.slice(0, ASIDE.size() if out.size() == points.size() else ASIDE_ON):
 			hop = sites.way(c, c + Vector2i((line.limit_length(HOP).rotated(a)).round()), 2, heading)
 			if hop.size() > 1:
 				break

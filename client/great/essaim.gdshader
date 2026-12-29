@@ -6,6 +6,9 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 #include "res://client/allure/commun.gdshaderinc"
 uniform vec4 sillage[12]; // xyz : où étaient ses mains, de maintenant à il y a longtemps
 uniform float sortie = 0.0; // 0 : au creux des mains ; 1 : elles sortent et tournent autour de chacun
+uniform vec3 gens[4]; // ceux autour de qui elles tournent, sorties
+uniform int combien = 0;
+uniform float eteint = 0.0; // à l'aube, elles s'éteignent
 varying float eclat;
 
 void vertex() {
@@ -19,7 +22,15 @@ void vertex() {
 	vec3 tour = vec3(sin(t * (0.55 + a * 0.4) + a * 97.0), sin(t * (0.8 + a * 0.3) + a * 61.0) * 0.6, cos(t * (0.47 + a * 0.5) + a * 83.0));
 	c += tour * large * (0.35 + 0.65 * fract(a * 13.7));
 	c.y -= smoothstep(0.5, 1.0, loin) * 1.6;
-	eclat = (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(t * (0.9 + a * 0.8) + a * 50.0))) * mix(1.0, 0.75, loin);
+	if (combien > 0 && fract(a * 7.31) > 0.30) { // une ronde lente autour de chacun
+		float tr = t * (0.35 + 0.25 * fract(a * 5.7)) + a * 40.0;
+		vec3 ronde = gens[int(a * 991.0) % combien] + vec3(cos(tr), 0.0, sin(tr)) * (1.3 + 1.5 * fract(a * 3.3));
+		ronde.y += 0.5 + 2.0 * fract(a * 17.9) + 0.25 * sin(t * 0.9 + a * 30.0);
+		float part = smoothstep(0.0, 1.0, clamp(sortie * 1.8 - fract(a * 23.0) * 0.8, 0.0, 1.0));
+		c = mix(c, ronde, part);
+		c.y += sin(PI * part) * 1.2;
+	}
+	eclat = (1.0 - eteint) * (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(t * (0.9 + a * 0.8) + a * 50.0))) * mix(1.0, 0.75, loin);
 	float taille = mix(0.40, 0.30, loin);
 	taille = max(taille, distance(c, CAMERA_POSITION_WORLD) * 0.0045); // au loin, un point encore
 	c += (INV_VIEW_MATRIX[0].xyz * UV.x + INV_VIEW_MATRIX[1].xyz * UV.y) * taille;

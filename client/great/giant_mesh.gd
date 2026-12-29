@@ -37,19 +37,43 @@ static func build(fine: int) -> ArrayMesh:
 	m._fine = FINE[fine]
 	m._rng.seed = 11
 	m._make()
+	return m._finish()
+
+
+func _finish() -> ArrayMesh:
+	_face_out()
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = m._p
-	a[Mesh.ARRAY_NORMAL] = m._n
-	a[Mesh.ARRAY_COLOR] = m._c
-	a[Mesh.ARRAY_CUSTOM0] = m._a
-	a[Mesh.ARRAY_CUSTOM1] = m._b
-	a[Mesh.ARRAY_INDEX] = m._i
+	a[Mesh.ARRAY_VERTEX] = _p
+	a[Mesh.ARRAY_NORMAL] = _n
+	a[Mesh.ARRAY_COLOR] = _c
+	a[Mesh.ARRAY_CUSTOM0] = _a
+	a[Mesh.ARRAY_CUSTOM1] = _b
+	a[Mesh.ARRAY_INDEX] = _i
 	var out := ArrayMesh.new()
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
 		Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	out.custom_aabb = AABB(Vector3(-8, -5, -9), Vector3(16, 20, 18)) # dans toutes ses poses
 	return out
+
+
+## La butte de mousse qui le recouvre, assis : pleine taille, l'origine au sol.
+static func mound(fine: int) -> ArrayMesh:
+	var m := GiantMesh.new()
+	m._fine = FINE[fine]
+	m._rng.seed = 5
+	var n := 12 + fine * 3
+	var h := Vector3(4.3, 5.6, 5.0)
+	m._ball(Vector3(0, -0.6, 0.3), Basis(Vector3.RIGHT, 0.12), h, n, n / 2 + 1, 0, 0.22)
+	for k in 14 + fine * 14:
+		var a := k * 2.399
+		var up := lerpf(0.15, 0.85, m._rng.randf())
+		var d := Vector3(cos(a) * sqrt(1.0 - up * up), up, sin(a) * sqrt(1.0 - up * up))
+		m._tongue([Vector3(0, -0.6, 0.3) + d * h * 1.01, (d / h).normalized(), Vector3.ZERO], 0.9 + m._rng.randf() * 1.1, 0.45)
+	m._kind = Kind.LEAF
+	for q: Array in [[0.9, 5.2, 0.6, 0.85, 0.6], [1.7, 4.7, 0.2, 0.6, 0.45], [-2.0, 4.1, -1.2, 0.7, 0.5], [-0.6, 4.6, 2.2, 0.55, 0.4], [2.7, 3.1, -2.0, 0.6, 0.45]]:
+		m._ball(Vector3(q[0], q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), 7 + fine, 4 + fine / 2, 0, 0.06)
+	return m._finish()
 
 
 func _vertex(p: Vector3, n: Vector3, bone: Vector3, aux := Vector4.ZERO, tint := Color(1, 0.5, 0, 0)) -> int:
@@ -70,6 +94,9 @@ func _make() -> void:
 		_arm(f)
 	if _fine["small"]:
 		_garden()
+
+
+func _face_out() -> void:
 	for t in range(0, _i.size(), 3): # le devant de chaque triangle du côté de ses normales
 		var a := _p[_i[t]]
 		var out := _n[_i[t]] + _n[_i[t + 1]] + _n[_i[t + 2]]

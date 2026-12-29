@@ -17,6 +17,7 @@ func run() -> void:
 	t._test("géant de mousse : il vient la nuit, et s'assied à l'aube", _test_visit)
 	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
+	t._test("géant de mousse : chez le joueur", _test_giant_view)
 	t._test("géant de mousse : muet tant qu'il ne se montre pas", _test_mute)
 
 
@@ -266,6 +267,7 @@ func _night_server(phase := 0.81) -> GameServer:
 	p.arrived = true
 	p.position = _forest_spot(server.world.shape, 1)
 	server.players[20] = p
+	server.great_keeper.clock = 100.0 # la même nuit à chaque fois
 	server.great_keeper.giant.pace = func(_p: ServerPlayer) -> float: return 3.0
 	return server
 
@@ -337,9 +339,10 @@ func _test_visit() -> void:
 	await _pass(server, func() -> bool: return false, 60.0)
 	var there := giant.walk.body(giant.walk.moment(keeper.clock)).origin
 	t.check(there.distance_to(mound) > 20.0, "et s'en va")
+	p.position = there + Vector3(50, 0, 0)
 	server.world_time = 2.24
 	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 12.0, 60.0)
-	p.position = there + Vector3(300, 0, 0)
+	p.position = giant.walk.body(giant.walk.moment(keeper.clock)).origin + Vector3(230, 0, 0)
 	await _pass(server, func() -> bool: return giant.walk == null, 20.0)
 	t.check(giant.walk == null and not keeper.doing.has(GreatBeasts.GIANT), "plus personne : il n'est plus là")
 	server.world_time = 2.0 + 0.23
@@ -429,3 +432,27 @@ func _test_mute() -> void:
 	var server := await _ready_server(0.85)
 	t.check(server.great_keeper.giant == null and not GreatBeasts.MET_HERE.has(GreatBeasts.GIANT), "pas encore dans le jeu")
 	_end(server)
+
+
+func _test_giant_view() -> void:
+	var walk := GiantWalk.make(_line(8), 10.0, {3: 20.0})
+	var before: Array[Transform3D] = []
+	var jump := 0.0
+	for k in 1200: # il marche, s'arrête, se penche, repart, s'assied : jamais un os ne saute
+		var clock := 10.0 + k * 0.1
+		var now := GiantPose.living(walk, walk.moment(clock), clock).bones()
+		for i in now.size():
+			if not before.is_empty():
+				jump = maxf(jump, now[i].origin.distance_to(before[i].origin))
+		before = now
+	t.check(jump < 0.75, "aucun os ne saute (%.2f bloc en un dixième de seconde)" % jump)
+	var seated := GiantPose.living(walk, walk.moment(200.0), 200.0)
+	t.check(seated.hips.y < 2.5 and seated.bones()[GiantPose.HEAD].origin.y < 5.5, "assis, il est bas (tête à %.1f)" % seated.bones()[GiantPose.HEAD].origin.y)
+	var field := GreatField.new()
+	field.receive({"key": GreatBeasts.GIANT, "clock": 12.0, "activity": GreatRoute.Activity.MOVING, "route": GreatRoute.standing(Vector3.ONE).to_network(), "walk": walk.to_network()})
+	t.check(field.beasts[GreatBeasts.GIANT]["walk"] != null and field.place(GreatBeasts.GIANT).origin.distance_to(walk.body(walk.moment(field.clock.time)).origin) < 0.01, "sa place est celle de sa marche")
+	field.receive({"key": GreatBeasts.GIANT, "clock": 13.0, "route": null})
+	t.check(not field.beasts.has(GreatBeasts.GIANT), "parti : oublié")
+	field.free()
+	var mound := GiantMesh.mound(3).surface_get_array_index_len(0) / 3
+	t.check(mound > 100 and mound < 1500, "sa butte : %d triangles" % mound)

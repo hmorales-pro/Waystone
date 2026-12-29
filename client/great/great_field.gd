@@ -2,8 +2,8 @@ class_name GreatField
 extends Node3D
 ## Les grandes créatures chez un joueur : ce que le serveur en dit (receive_great), et où
 ## elles sont à l'instant, d'après leur itinéraire ou leur scène et leur horloge. N'existe
-## que si le serveur en a (world_info["great"]). Seul le dragon se dessine (DragonActor) ;
-## la tortue et le géant viendront.
+## que si le serveur en a (world_info["great"]). Le dragon (DragonActor) et le géant de
+## mousse (GiantActor) se dessinent ; la tortue viendra.
 
 ## Couche de la visée du dragon couché : à part, comme celle des rochers des filons.
 const BODY_LAYER := 1
@@ -21,10 +21,12 @@ var beasts := {}
 ## Le dragon couché : son dos, relevé dans un fil, et le corps qu'il oppose.
 var nest: DragonNest
 var actor: DragonActor
+var giant: GiantActor
 
 var _body: StaticBody3D
 var _laying := -1
 var _preparing := -1
+var _preparing_giant := -1
 
 
 func setup(info: Dictionary) -> void:
@@ -35,7 +37,7 @@ func setup(info: Dictionary) -> void:
 
 
 func _exit_tree() -> void:
-	for task: int in [_laying, _preparing]:
+	for task: int in [_laying, _preparing, _preparing_giant]:
 		if task >= 0:
 			WorkerThreadPool.wait_for_task_completion(task)
 
@@ -53,7 +55,8 @@ func receive(state: Dictionary) -> void:
 	var on: Variant = state.get("passengers")
 	var before: Dictionary = beasts.get(key, {})
 	beasts[key] = {"activity": GreatRoute.activity_of(state.get("activity")), "route": route, "passengers": on if on is Array else [],
-		"scene": DragonWaking.from_network(state.get("scene")), "flight": null, "next": null}
+		"scene": DragonWaking.from_network(state.get("scene")), "flight": null, "next": null,
+		"walk": GiantWalk.from_network(state.get("walk"))}
 	var way := DragonFlight.from_network(state.get("flight"))
 	var old: DragonFlight = before.get("flight")
 	# Un chemin refait en plein vol prend la suite à son heure, pas avant.
@@ -71,7 +74,10 @@ func _set_clock(v: Variant) -> void:
 
 func _process(delta: float) -> void:
 	clock.step(delta)
-	if world == null or player == null or not beasts.has(GreatBeasts.DRAGON):
+	if world == null or player == null:
+		return
+	_keep_giant(delta)
+	if not beasts.has(GreatBeasts.DRAGON):
 		return
 	var d: Dictionary = beasts[GreatBeasts.DRAGON]
 	if d.get("next") != null and clock.time >= (d["next"] as DragonFlight).start:
@@ -89,6 +95,9 @@ func place(key: String) -> Variant:
 		return null
 	var scene: DragonWaking = beasts[key]["scene"]
 	var flight: DragonFlight = beasts[key]["flight"]
+	var walk: GiantWalk = beasts[key]["walk"]
+	if walk != null:
+		return walk.body(walk.moment(clock.time))
 	if flight != null:
 		return flight.transform_at(clock.time)
 	return scene.transform_at(clock.time) if scene != null else (beasts[key]["route"] as GreatRoute).transform_at(clock.time)
@@ -180,3 +189,24 @@ func _keep_actor() -> void:
 		actor = DragonActor.new()
 		actor.field = self
 		add_child(actor)
+
+
+# --- Le géant ----------------------------------------------------------------------------
+
+## Il n'est dessiné que tant qu'il est là, et son corps ne se prépare qu'alors.
+func _keep_giant(delta: float) -> void:
+	var walk: GiantWalk = beasts[GreatBeasts.GIANT]["walk"] if beasts.has(GreatBeasts.GIANT) else null
+	if walk == null:
+		if giant != null:
+			giant.queue_free()
+			giant = null
+		return
+	if giant == null:
+		if _preparing_giant < 0:
+			_preparing_giant = WorkerThreadPool.add_task(GiantView.prepare.bind(VisualSettings.quality()), true, "Corps du géant")
+		if not WorkerThreadPool.is_task_completed(_preparing_giant):
+			return
+		giant = GiantActor.new()
+		giant.field = self
+		add_child(giant)
+	giant.play(walk, clock.time, delta)

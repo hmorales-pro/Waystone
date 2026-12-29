@@ -76,6 +76,22 @@ static func walking(walk: GiantWalk, m: GiantWalk.Moment, clock: float, bow := 0
 	return p
 
 
+## Comme il est à cet instant : debout, penché, ou assis (`GiantWalk.seat`).
+static func living(walk: GiantWalk, m: GiantWalk.Moment, clock: float, look := Vector2.ZERO) -> GiantPose:
+	var p := walking(walk, m, clock, walk.bow(m), look)
+	var seat := walk.seat(m)
+	if seat <= 0.0:
+		return p
+	var breath := sin(clock * 0.5)
+	p.hips = p.hips.lerp(Vector3(0, 2.0 + breath * 0.03, 1.1), seat)
+	p.pelvis = p.pelvis.lerp(Vector3(-0.15, 0, 0), seat)
+	p.chest = p.chest.lerp(Vector3(-0.35 + breath * 0.01, 0, 0), seat)
+	p.head = p.head.lerp(Vector3(-0.15, 0, 0), seat)
+	for f in 2: # les bras autour des genoux
+		p.wrists[f] = p.wrists[f].lerp(Vector3((f * 2 - 1) * 0.95, 1.7, -3.4), seat)
+	return p
+
+
 ## Repères des os.
 func bones() -> Array[Transform3D]:
 	var out: Array[Transform3D] = []

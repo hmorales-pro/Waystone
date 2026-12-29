@@ -3,7 +3,7 @@ extends "res://tools/silhouettes.gd"
 ##   godot --path . --resolution 1280x720 -s tools/creatures/marche_geant.gd -- --out=DOSSIER
 ##     [--pas=0,0.25,0.5,0.75] (images : instants, comptés en pas, sur un pré, de jour)
 ##     [--cote=cote|face|dos|trois] [--heure=0.93] [--penche=1] [--qualite=basse] [--loin=20]
-##     [--accueil] (film : il s'arrête devant quelqu'un et se penche) [--foret] (dans les arbres) [--film=6] (secondes, 15 images par seconde) [--suit]
+##     [--accueil] (film : il s'arrête devant quelqu'un et se penche) [--assis --pas=0,0.5,1] (il s'assied : parts) [--foret] (dans les arbres) [--film=6] (secondes, 15 images par seconde) [--suit]
 
 var pas := PackedFloat32Array()
 var cote := "trois"
@@ -14,6 +14,8 @@ var foret := false
 var film := 0.0
 var suit := false
 var accueil := false
+var assis := false
+var lui := Vector3.ZERO
 var vue: GiantView
 var marche: GiantWalk
 
@@ -32,6 +34,7 @@ func _preparer() -> void:
 			"--film": film = float(v)
 			"--suit": suit = true
 			"--accueil": accueil = true
+			"--assis": assis = true
 	var t0 := Time.get_ticks_msec()
 	GiantView.prepare(VisualSettings.quality())
 	vue = GiantView.new()
@@ -40,15 +43,20 @@ func _preparer() -> void:
 	print("VUE maillage : %d ms, %d triangles" % [Time.get_ticks_msec() - t0, vue.body.mesh.surface_get_array_index_len(0) / 3])
 	var lieu := _lieu()
 	var droit: Vector3 = lieu[1]
-	marche = GiantWalk.make(lieu[0], 0.0, {3: 60.0} if accueil else {})
+	if assis: # `--pas` : parts du temps qu'il met à s'asseoir
+		for k in pas.size():
+			pas[k] = pas[k] * GiantWalk.SIT / WS.GREAT_GIANT_STEP
+	marche = GiantWalk.make(lieu[0] if not assis else (lieu[0] as PackedVector3Array).slice(1, 5), 0.0, {3: 60.0} if accueil else {})
 	var milieu := marche.points[2].lerp(marche.points[3], 0.5)
+	var bout := marche.points[marche.points.size() - 1]
 	var vers := {"cote": droit, "face": Vector3.ZERO, "dos": Vector3.ZERO, "trois": droit}[cote] as Vector3
-	var avant := (marche.points[4] - marche.points[3]).normalized()
+	var avant := (bout - marche.points[2]).normalized()
 	vers += avant * float({"cote": 0.0, "face": 1.0, "dos": -1.0, "trois": 0.75}[cote])
 	var oeil := milieu + vers.normalized() * loin
 	oeil.y = sol(oeil.x, oeil.z) + 1.7
 	await _aller(oeil, milieu + Vector3.UP * (4.0 if penche > 0.0 or accueil else 5.5), 50.0, heure)
 	var r := milieu + (droit * 0.35 + avant).normalized() * (8.5 if foret else 6.8)
+	lui = Vector3(r.x, sol(r.x, r.z), r.z)
 	if not foret or penche > 0.0 or accueil:
 		passeur("Ysolde", r.x, r.z, milieu)
 		_montrer(["Ysolde"])
@@ -65,9 +73,12 @@ func _preparer() -> void:
 
 func _poser(t: float, delta: float) -> void:
 	var m := marche.moment(t)
-	if accueil:
-		penche = smoothstep(0.6, 4.4, m.waiting)
-	vue.show_pose(GiantPose.walking(marche, m, t, penche), marche.body(m), delta, Vector2(0, 0.10 * sin(TAU * m.t)))
+	var pose := GiantPose.walking(marche, m, t, penche) if penche > 0.0 else GiantPose.living(marche, m, t)
+	var sortie := smoothstep(0.7, 1.0, maxf(marche.bow(m), penche))
+	var gens: Array[Vector3] = []
+	if sortie > 0.0:
+		gens.append(lui)
+	vue.show_pose(pose, marche.body(m), delta, Vector2(0, 0.10 * sin(TAU * m.t)), sortie, gens, marche.seat(m))
 
 
 func _image(t: float, delta: float, oeil: Vector3, nom: String, images := 4) -> void:
