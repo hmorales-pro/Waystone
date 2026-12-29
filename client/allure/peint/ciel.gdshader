@@ -8,6 +8,7 @@ global uniform vec4 peint_brume;
 global uniform vec4 peint_halo;
 global uniform vec4 peint_haut;
 global uniform vec4 peint_bas;
+global uniform vec4 peint_eau;
 uniform sampler2D nuages : filter_linear, repeat_enable;
 uniform sampler2D pinceau : filter_linear_mipmap, repeat_enable;
 uniform float nuages_la = 0.0;
@@ -96,6 +97,10 @@ void sky() {
 				k = mix(k, mix(peint_bas.rgb, peint_halo.rgb, pow(plat, 3.0) * peint_halo.a * 0.7), loin * 0.72);
 				c = mix(c, k, bord * mix(0.96, 0.75, loin));
 			}
+		}
+		if (peint_eau.a > 0.0) { // l'œil sous l'eau : là où le pays finit, encore de l'eau
+			vec3 eau = peint_eau.rgb * mix(vec3(1.0), vec3(0.16, 0.40, 0.70), smoothstep(-3.0, 20.0, peint_eau.a - d.y * 15.0));
+			c = mix(eau, c, smoothstep(0.02, 0.35, d.y));
 		}
 	}
 	COLOR = c;

@@ -166,7 +166,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/swim_tests.gd", "res://tests/riddle_tests.gd",
 	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
-	"res://tests/terre_garde_tests.gd"]
+	"res://tests/terre_garde_tests.gd",
+	"res://tests/sea_life_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -25971,7 +25972,7 @@ func _test_peint_budgets() -> void:
 		check(peint.reglage("herbe") == levels[q]["herbe"] and peint.reglage("portee_ombres") == levels[q]["portee_ombres"]
 			and (peint.new() as Allure).copeaux() == levels[q]["copeaux"], "%s : l'allure lit le réglage de la qualité choisie" % q)
 	VisualSettings._quality = kept
-	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT]
+	var sels := [WS.FIREFLY_SALT, WS.LODE_SALT, WS.HALT_DECOR_SALT, WS.BIRDS_SALT, WS.SHORE_DECOR_SALT, WS.SEABED_SALT, WS.FISH_SALT]
 	var pris := [1, 2, 3, 4, 5, 6, 10, 11, WS.WAYSTONE_SALT, WS.ANIMAL_SALT, WS.GLEAN_SALT, 15, 16, 17, 18, 19,
 		WS.SHOWN_SALT, WS.PROPS_SEED_SALT, WS.PROPS_DENSITY_SALT, WS.DRESS_SALT]
 	var libres := true

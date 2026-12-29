@@ -11,7 +11,7 @@ var _veil := ColorRect.new()
 
 func _ready() -> void:
 	layer = -1 # sur le pays, sous l'interface
-	_veil.color = WS.UNDERWATER_TINT
+	_veil.color = VisualSettings.allure().teinte_sous_l_eau() if VisualSettings.relief() else WS.UNDERWATER_TINT
 	_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var blend := CanvasItemMaterial.new()

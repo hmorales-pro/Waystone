@@ -2155,16 +2155,19 @@ const PEINT_PRESETS := {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
 		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "copeaux": 5, "detail": false,
+		"herbier": [[560, 5, 2, 0.0, 12.0, 0.060], [260, 3, 1, 12.0, 26.0, 0.105]], "laminaires": 5, "massifs": 5, "fonds": Vector2(18.0, 26.0), "bancs": 26.0, "poissons": 0.6, "grains": 0, "rayons": 0,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
 		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
 		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 88.0, "portee_ombres": 112.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7, "copeaux": CHIPS, "detail": true,
+		"herbier": [[1000, 6, 3, 0.0, 12.0, 0.048], [600, 5, 2, 12.0, 24.0, 0.068], [260, 4, 1, 24.0, 36.0, 0.115]], "laminaires": 8, "massifs": 8, "fonds": Vector2(26.0, 36.0), "bancs": 34.0, "poissons": 0.8, "grains": 60, "rayons": 12,
 	},
 	QUALITY_HIGH: {
 		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
 		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
 		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0, "copeaux": CHIPS, "detail": true,
+		"herbier": [[1300, 6, 3, 0.0, 15.0, 0.044], [780, 5, 2, 15.0, 28.0, 0.062], [340, 4, 1, 28.0, 44.0, 0.105]], "laminaires": 12, "massifs": 11, "fonds": Vector2(34.0, 44.0), "bancs": 40.0, "poissons": 1.0, "grains": 100, "rayons": 18,
 	},
 }
 ## « Moyenne » allégée (VisualSettings.is_light) : le pays de « moyenne », moins ce
@@ -2326,6 +2329,9 @@ const LODE_SALT := 7207
 const HALT_DECOR_SALT := 7211
 const BIRDS_SALT := 7213
 const SHORE_DECOR_SALT := 7219
+## Ce qui pousse sous la mer, et les bancs de poissons (affichage seulement).
+const SEABED_SALT := 7229
+const FISH_SALT := 7237
 ## Densités (pour mille colonnes) par sol.
 const PROPS_GRASS_TUFT_PER_MILLE := 420
 const PROPS_FLOWER_PER_MILLE := 45

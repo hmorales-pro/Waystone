@@ -19,6 +19,8 @@ const Habit := preload("res://client/allure/peint/habit.gd")
 const Lucioles := preload("res://client/allure/peint/lucioles.gd")
 const Halte := preload("res://client/allure/peint/halte.gd")
 const Greve := preload("res://client/allure/peint/greve.gd")
+const Fonds := preload("res://client/allure/peint/fonds.gd")
+const Bancs := preload("res://client/allure/peint/bancs.gd")
 const PRESENCES_MAX := 12
 
 ## La lumière des heures : heure, soleil (ou lune), force, lumière d'ombre,
@@ -62,6 +64,8 @@ const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre
 const HEURE_APERCU := 0.42 # « Mon Passeur » : une matinée
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
+const EAU_CLAIRE := Color("6fd2c6") # l'eau près de la surface, en plein jour
+const TEINTE_EAU := Color("dcf6f6") # la brume d'eau fait presque tout : à peine un voile
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
 ## Les feux et les lanternes s'allument dès la fin de l'après-midi.
 const SOIR_DEBUT := 0.60
@@ -74,6 +78,11 @@ var lointain: Node3D
 var prairie: Node3D
 var halte: Node3D
 var greve: Node3D
+var fonds: Node3D
+var bancs: MultiMeshInstance3D
+var _dans_l_eau := false
+var _ombre := Vector3(0.3, 0.4, 0.6) # la lumière d'ombre de l'heure
+var _jour := Vector3.ONE # celle du soleil
 var oiseaux: Node3D
 var graines: MultiMeshInstance3D
 var _habit: RefCounted
@@ -178,6 +187,10 @@ func terrain_cache() -> bool:
 
 func matiere_eau() -> Material:
 	return peinte("eau", "eau")
+
+
+func teinte_sous_l_eau() -> Color:
+	return TEINTE_EAU
 
 
 func matiere_arbre() -> Material:
@@ -678,6 +691,8 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 		ciel.moon.directional_shadow_max_distance = ciel.sun.directional_shadow_max_distance
 		ciel.moon.directional_shadow_split_1 = ciel.sun.directional_shadow_split_1
 		ciel.moon.directional_shadow_fade_start = ciel.sun.directional_shadow_fade_start
+	_ombre = r[2]
+	_jour = (r[0] as Vector3) * float(r[1])
 	_poser(r, env.fog_density if env.fog_density > WS.FOG_DENSITY * 1.2 else 0.0)
 	var c: ShaderMaterial = env.sky.sky_material
 	c.set_shader_parameter("nuage_clair", _couleur(r[10]))
@@ -737,6 +752,33 @@ func preparer_scene(jeu: Node) -> void:
 	greve.matiere_etoffe = peinte("etoffe", "etoffe")
 	greve.matiere_contact = _contact()
 	jeu.add_child(greve)
+	bancs = Bancs.new()
+	bancs.name = "Bancs"
+	bancs.jeu = jeu
+	bancs.portee = reglage("bancs")
+	bancs.part = reglage("poissons")
+	bancs.matiere = peinte("poisson", "poisson")
+	jeu.add_child(bancs)
+	fonds = Fonds.new()
+	fonds.name = "Fonds"
+	fonds.carte = carte
+	fonds.herbier = reglage("herbier")
+	fonds.laminaires = reglage("laminaires")
+	fonds.massifs = reglage("massifs")
+	fonds.portee = reglage("fonds")
+	fonds.grains = reglage("grains")
+	fonds.rayons = reglage("rayons")
+	fonds.matiere_herbe = peinte("herbier", "fond")
+	fonds.matiere_grande = peinte("laminaire", "fond", {"grande": 1.0})
+	fonds.matiere_massif = peinte("massif", "massif")
+	fonds.matiere_second = peinte("second_massif", "massif")
+	fonds.matiere_galets = peinte("galets_fond", "massif", {"partout": 1.0})
+	fonds.matiere_nenuphar = peinte("nenuphar", "massif", {"partout": 1.0, "flotte": 1.0})
+	fonds.matiere_grain = peinte("grain_eau", "grain_eau")
+	fonds.matiere_rayon = peinte("rayon", "rayon")
+	jeu.add_child(fonds)
+	bancs.fonds = fonds
+	bancs.suivent.assign([fonds.matiere_herbe, fonds.matiere_grande])
 	halte = Halte.new()
 	halte.name = "Halte"
 	halte.allure = self
@@ -754,7 +796,8 @@ func preparer_scene(jeu: Node) -> void:
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage(), matiere_arbre(), matiere_chute()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage(), matiere_arbre(), matiere_chute(),
+			bancs.matiere, fonds.matiere_herbe, fonds.matiere_grande, fonds.matiere_massif, fonds.matiere_second, fonds.matiere_galets, fonds.matiere_nenuphar]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
 	graines = _graines()
@@ -801,11 +844,52 @@ func chaque_image(delta: float) -> void:
 		ciel.set_shader_parameter("vent_az", vent.angle())
 		ciel.set_shader_parameter("nappes", n[0])
 		ciel.set_shader_parameter("releve", n[1])
+	_sous_l_eau()
 	_figures()
 	_presences()
 	_flotteurs()
 	_vol()
 	_feux()
+
+
+## L'œil passe la surface : la mer se dessine par-dessous (eau_dessous.gdshader), tout
+## prend la brume de l'eau, et ce qui ne vit qu'à l'air ne se dessine plus.
+func _sous_l_eau() -> void:
+	if _jeu == null or not is_instance_valid(_jeu) or fonds == null:
+		return
+	var filme: Camera3D = _jeu.get_viewport().get_camera_3d()
+	if filme == null:
+		return
+	var oeil := filme.global_position
+	var dedans := UnderwaterTint.is_under(_jeu.world, oeil)
+	if dedans != _dans_l_eau:
+		_dans_l_eau = dedans
+		(matiere_eau() as ShaderMaterial).shader = _shader("eau_dessous" if dedans else "eau")
+		prairie.visible = not dedans
+		graines.visible = not dedans
+	var c := lineaire(EAU_CLAIRE)
+	var lum: Vector3 = _ombre * 0.95 + _jour * 0.54 * (1.0 - DayCycle.night_factor(_jeu.sky.time))
+	RenderingServer.global_shader_parameter_set("peint_eau", Vector4(c.x * lum.x, c.y * lum.y, c.z * lum.z, maxf(WS.SEA_LEVEL - oeil.y, 0.01) if dedans else 0.0))
+	fonds.ajuster(oeil, dedans)
+
+
+## Tout ce qui vit sous l'eau, pour le voile de l'arrivée.
+func a_prechauffer() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	if fonds == null:
+		return out
+	var dessous := MeshInstance3D.new()
+	dessous.mesh = QuadMesh.new()
+	dessous.material_override = matiere(_shader("eau_dessous"), {"pinceau": _pinceau})
+	out.append(dessous)
+	for p: Array in [[fonds._semis_grandes, fonds.matiere_grande], [fonds._semis_massifs[0], fonds.matiere_massif], [bancs.multimesh, bancs.matiere]] \
+			+ fonds._nuages.map(func(n: MultiMeshInstance3D) -> Array: return [n.multimesh, n.material_override]):
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = p[0]
+		mi.material_override = p[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		out.append(mi)
+	return out
 
 
 ## Où en sont les nuages après avoir dérivé de `d` rad : glissement et place de l'image

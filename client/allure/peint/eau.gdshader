@@ -70,6 +70,8 @@ void fragment() {
 	// Deux passages de brosse, à peine distants.
 	float ton = smoothstep(0.43, 0.57, touche);
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
+	// Un jardin au fond : une nappe plus sombre, qui se lit de loin.
+	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), clamp(max(-lu.g, lu.b * 0.6), 0.0, 1.0) * dans * step(0.1, prof) * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
@@ -183,8 +185,12 @@ void fragment() {
 	}
 	e = max(e, mousse_ * 0.94);
 	vec3 blanc = ecume * lum * 1.05;
-	float voile = 1.0 - exp(-prof * 1.35);
-	float al = mix(0.34, 0.97, voile);
+	// De près et de haut, l'eau laisse voir : le fond a déjà pris sa couleur
+	// (relief.gdshader, pe_a_travers), et un banc qui passe se devine.
+	float clair_ = (1.0 - smoothstep(12.0, 34.0, dist)) * smoothstep(0.16, 0.62, vue.y);
+	float voile = 1.0 - exp(-prof * mix(1.35, 0.10, clair_));
+	voile = min(voile, mix(1.0, 0.24, clair_));
+	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);
 	al = mix(al, 0.98, f);
 	ALBEDO = vec3(0.0);
 	EMISSION = mix(c + eclat, blanc, clamp(e, 0.0, 1.0) * 0.92);
