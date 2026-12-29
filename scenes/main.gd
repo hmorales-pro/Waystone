@@ -17,8 +17,8 @@ extends Control
 ## réglé au premier lancement (WorldSave.settle_body_choice).
 ## « Touches » : la page de toutes les touches du jeu (KeysPanel) ; « Image » : la
 ## qualité, la définition et le nombre d'images (ImagePanel).
-## Lancé avec --essai-filon, --essai-passages ou --essai-dragon, le jeu passe le menu et ouvre un monde
-## d'essai neuf (VeinTrial, PassageTrial, DragonTrial).
+## Lancé avec --essai-filon, --essai-passages, --essai-dragon ou --essai-geant, le jeu passe le menu et ouvre un monde
+## d'essai neuf (VeinTrial, PassageTrial, DragonTrial, GiantTrial).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Le paysage : une image du jeu, sans texte, son sujet à droite de la feuille.
@@ -218,7 +218,7 @@ func _ready() -> void:
 	ui.watch(self)
 	if get_viewport().gui_get_focus_owner() == null:
 		MenuPage.focus(_first_choice()) # l'essai a caché le menu : le clavier revient
-	if VeinTrial.launch(Session) or PassageTrial.launch(Session) or DragonTrial.launch(Session):
+	if VeinTrial.launch(Session) or PassageTrial.launch(Session) or DragonTrial.launch(Session) or GiantTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
 
@@ -638,10 +638,10 @@ static func _fresh_name() -> String:
 
 
 ## Le monde à reprendre parmi `worlds` (le dernier joué d'abord) : pas un monde
-## d'essai (VeinTrial, PassageTrial, DragonTrial), qui reste dans la liste. "" s'il n'y en a pas.
+## d'essai (VeinTrial, PassageTrial, DragonTrial, GiantTrial), qui reste dans la liste. "" s'il n'y en a pas.
 static func last_world(worlds: PackedStringArray) -> String:
 	for w in worlds:
-		if not VeinTrial.is_trial(w) and not PassageTrial.is_trial(w) and not DragonTrial.is_trial(w):
+		if not VeinTrial.is_trial(w) and not PassageTrial.is_trial(w) and not DragonTrial.is_trial(w) and not GiantTrial.is_trial(w):
 			return w
 	return ""
 

@@ -744,6 +744,31 @@ func _test_raft_build() -> void:
 			if gable.k0[i] & 0xFF == OuvrageMesh.Genre.PLANCHE and roofs.has(key):
 				below = minf(below, roofs[key] - gable.p0[i].y)
 		t.check(below > 0.07 and below < 0.2, "le haut d'un mur reste sous le toit qu'il porte (%.3f)" % below)
+		# La porte peinte et les volets, comme à terre ; rien autour sur le pont.
+		var home: Dictionary = load("res://tools/screenshot.gd").raft_home()
+		var bare := OuvrageMesh.new()
+		bare.construire_a_bord(home, VisualSettings.allure())
+		var fitted := OuvrageMesh.new()
+		fitted.construire_a_bord(home, VisualSettings.allure())
+		var sills := VisualSettings.allure().huis_a_bord(home, fitted)
+		var added := fitted.p0.slice(bare.p0.size())
+		var door := 0
+		var shutters := 0
+		for p in added:
+			door += int(p.distance_to(Vector3(1.5, 2.0, 4.0)) < 1.5)
+			shutters += int(p.x < -0.9 or p.x > 3.9)
+		t.check(door > 0 and shutters > 0 and sills != null and sills.get_aabb().get_center().distance_to(Vector3(1.5, 2.0, 3.77)) < 0.1,
+			"à bord aussi : la porte, son dedans et les volets (%d, %d)" % [door, shutters])
+		var walled := home.duplicate()
+		for c: Vector3i in [Vector3i(1, 1, 3), Vector3i(1, 2, 3)]:
+			walled[c] = Blocks.PLANKS
+		for c: Vector3i in walled.keys():
+			if walled[c] == Blocks.GLASS:
+				walled[c] = Blocks.PLANKS
+		var shut := OuvrageMesh.new()
+		shut.construire_a_bord(walled, VisualSettings.allure())
+		var size := shut.p0.size()
+		t.check(VisualSettings.allure().huis_a_bord(walled, shut) == null and shut.p0.size() == size, "sans ouverture : ni porte ni volet")
 		var before := OuvrageMesh.new()
 		before.construire_a_bord(RaftShape.original().cells, VisualSettings.allure())
 		var low := 0

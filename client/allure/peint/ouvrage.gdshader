@@ -156,6 +156,11 @@ void fragment() {
 		// Pied moussu et plus froid ; le haut prend le chaud du ciel.
 		float sol = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).r + PE_MER;
 		float h = mix(2.0, monde.y - sol, peint_carte.w);
+		// À bord, le sol est le pont (dessus à y = 1 dans le repère du radeau), jamais le
+		// fond de la mer que dit la carte. Le pont et ses rondins gardent le ton du haut.
+		if (mobile) {
+			h = lieu.y > 1.005 ? lieu.y - 1.0 : 2.6;
+		}
 		bas = smoothstep(-0.2, 2.6, h + touche * 1.2);
 		c *= mix(vec3(0.82, 0.82, 0.84), vec3(1.07, 1.02, 0.95), bas);
 		c = mix(c, mousse * 0.72, (1.0 - smoothstep(0.05, 0.75, h + touche * 1.6)) * 0.45 * smoothstep(PE_MER + 1.4, PE_MER + 2.6, monde.y) * float(!mobile)); // jamais sur un radeau

@@ -79,6 +79,10 @@ func _ready() -> void:
 		dragon.dress(_relief.allure)
 		add_child(dragon)
 		dragon.global_position = _joueur.global_position
+	if _joueur.great_field != null and GreatBeasts.is_met(GreatBeasts.GIANT):
+		for n in GiantView.specimens(_relief.allure):
+			add_child(n)
+			n.global_position = _joueur.global_position
 	for n in _relief.allure.a_prechauffer():
 		add_child(n)
 		n.global_position = _joueur.global_position

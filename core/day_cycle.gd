@@ -99,6 +99,11 @@ static func day_number(t: float) -> int:
 	return total_minutes(t) / (HOURS_PER_DAY * MINUTES_PER_HOUR) + 1
 
 
+## Numéro de la nuit : d'une aube à l'autre, celui du jour où elle a commencé.
+static func night_number(t: float) -> int:
+	return floori(maxf(t, 0.0) - WS.DAWN_PHASE) + 1
+
+
 ## Texte de l'horloge : « Jour 4, 14:24 ».
 static func clock_text(t: float) -> String:
 	var minutes := total_minutes(t) % (HOURS_PER_DAY * MINUTES_PER_HOUR)
