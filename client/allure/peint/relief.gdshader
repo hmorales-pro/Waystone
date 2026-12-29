@@ -457,7 +457,11 @@ void fragment() {
 		if (peint_eau.a <= 0.0 && CAMERA_POSITION_WORLD.y > PE_MER) {
 			vec4 dessus = pe_a_travers(monde, CAMERA_POSITION_WORLD, FOG);
 			FOG = mix(FOG, dessus, noye);
-			ALBEDO *= mix(vec3(1.0), vec3(1.14, 1.03, 0.80), noye * smoothstep(0.3, 1.8, -haut));
+			// Doré en plein jour. Au soleil rouge du couchant et du levant, ce même sable, mêlé
+			// au turquoise de l'eau, ne ferait que du gris : l'eau lui prend son rouge.
+			float h = allure_heure.x;
+			float braise = smoothstep(0.66, 0.73, h) * (1.0 - smoothstep(0.80, 0.87, h)) + smoothstep(0.19, 0.24, h) * (1.0 - smoothstep(0.255, 0.30, h));
+			ALBEDO *= mix(vec3(1.0), mix(vec3(1.14, 1.03, 0.80), vec3(0.36, 0.92, 0.95), braise), noye * smoothstep(0.3, 1.8, -haut));
 		}
 	}
 }
