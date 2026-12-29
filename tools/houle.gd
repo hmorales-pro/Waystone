@@ -188,7 +188,7 @@ func _confort(raft: Raft, data: VehicleManager.RaftData) -> void:
 			var v := (now.y - was.y) * 60.0
 			if i > 1:
 				worst[1] = maxf(worst[1], absf(v - speed) * 60.0)
-			worst[0] = maxf(worst[0], absf(v))
+				worst[0] = maxf(worst[0], absf(v))
 			worst[2] = maxf(worst[2], absf(player.camera.position.y))
 			worst[3] = maxf(worst[3], rad_to_deg(absf(player.camera.global_basis.get_euler().z)))
 			worst[4] = maxf(worst[4], (raft.global_transform.affine_inverse() * player.global_position).distance_to(pied))
