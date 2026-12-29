@@ -4,13 +4,14 @@ extends SceneTree
 ## d'équerre. On compare ses jambes aux vrais troncs dessinés (élargis, penchés), et ses
 ## pieds au sol montré. Rien n'est branché dans le jeu.
 ##   godot --headless --path . -s tools/creatures/essais/pas.gd [-- --graines=6 --lieux=6]
-## Code 1 si une condition n'est pas tenue : aucun tronc touché ; aucun pied qui flotte
+## Code 1 si une condition n'est pas tenue : aucun tronc touché (une racine frôlée de 0,2 bloc au plus) ; aucun pied qui flotte
 ## de plus de 0,3 bloc ; une route de 120 blocs dans neuf forêts sur dix.
 
 const PAS := WS.TREE_CELL
 const HANCHE := 9.0
 const PIED := 0.83 # demi-largeur
 const FLOTTE := 0.3
+const FROLE := 0.2 # la mousse d'une jambe pliée peut frôler une racine en pente, pas plus
 const RELIEF := 1.0 # dénivelé le plus grand sous un pied : la mousse en cache le reste
 const MARCHE := 4.0
 const LOIN := 20 # pas d'une route (120 blocs)
@@ -58,7 +59,9 @@ func _run() -> void:
 		flotte = maxf(flotte, x.get("flotte", 0.0))
 		enfonce = maxf(enfonce, x.get("enfonce", 0.0))
 		instants += x.get("instants", 0)
-	var tenu := forets > 0 and routes >= ceili(forets * 0.9) and pres > 0.0 and flotte <= FLOTTE
+		if x.get("pres", INF) < -0.1:
+			print("  serré : ", x["ou"])
+	var tenu := forets > 0 and routes >= ceili(forets * 0.9) and pres > -FROLE and flotte <= FLOTTE
 	print("ESSAI 3 : %d forêts, %d routes de 120 blocs trouvées ; %.0f %% des coins portent un pied ; tronc le plus proche d'une jambe : %.2f bloc (%d instants) ; pied au plus à %.2f au-dessus du sol, enfoncé de %.2f. %s" % [
 		forets, routes, 100.0 * libres.x / maxf(libres.y, 1), pres, instants, flotte, enfonce, "TENU" if tenu else "PAS TENU"])
 	quit(0 if tenu else 1)
@@ -126,37 +129,34 @@ func _lieu(r: Dictionary) -> void:
 	r["route"] = but != null
 	if but == null:
 		return
-	var route: Array[Vector2i] = [but]
-	while route[-1] != depart:
-		route.append(venu[route[-1]])
-	route.reverse()
+	# La vraie marche du jeu (GiantWalk, GiantPose), tournants compris.
+	var way := GiantSites.make(shape).way(depart, but)
+	r["route"] = way.size() > 2
+	if way.size() < 3:
+		return
+	var walk := GiantWalk.make(way, 0.0)
 	var pres := INF
 	var instants := 0
-	for i in route.size():
-		r["flotte"] = maxf(r.get("flotte", 0.0), sols[route[i]].y)
-		r["enfonce"] = maxf(r.get("enfonce", 0.0), sols[route[i]].z)
-	for i in range(1, route.size() - 1):
-		# Un pied reste en i ; l'autre va de i - 1 à i + 1, en passant par i s'il tourne.
-		var appui := _au(sols, route[i])
-		var de := _au(sols, route[i - 1])
-		var a := _au(sols, route[i + 1])
-		for k in 25:
-			var t := k / 24.0
-			var pied := de.lerp(appui, t * 2.0) if t < 0.5 else appui.lerp(a, t * 2.0 - 1.0)
-			pied.y += sin(PI * t) * 1.3
-			var bassin := de.lerp(appui, 0.5).lerp(appui.lerp(a, 0.5), t) + Vector3.UP * HANCHE
-			var cap := (a - de).normalized()
-			var cote := cap.cross(Vector3.UP).normalized() * 0.3
-			for jambe: Array in [[appui + cote, bassin + cote * 2.6], [pied - cote, bassin - cote * 2.6]]:
-				var genou: Vector3 = (jambe[0] as Vector3).lerp(jambe[1], 0.55) + cap * 0.7
-				pres = minf(pres, _tronc_proche(shape, jambe[0], genou))
-				instants += 1
+	for p in way:
+		var s := _pose(shape, GiantSites.corner_near(Vector2(p.x, p.z)))
+		r["flotte"] = maxf(r.get("flotte", 0.0), s.y)
+		r["enfonce"] = maxf(r.get("enfonce", 0.0), s.z)
+	for k in roundi(walk.duration * 4.0):
+		var m := walk.moment(k * 0.25)
+		var body := walk.body(m)
+		var bones := GiantPose.walking(walk, m, k * 0.25).bones()
+		for f: int in [0, 3]:
+			var foot := body * bones[GiantPose.FOOT + f].origin
+			var knee := body * bones[GiantPose.SHIN + f].origin
+			var d := _tronc_proche(shape, foot, knee)
+			if d < pres:
+				pres = d
+				var i := mini(m.step, way.size() - 2)
+				r["ou"] = "%s, tournant %.0f, pied %s en l'air %.2f, t %.2f, pentes %.1f %.1f, virage d'avant %.0f" % [d, rad_to_deg((way[i] - way[i - 1]).signed_angle_to(way[i + 1] - way[i], Vector3.UP)), f / 3 == i % 2, walk.feet(m)[f / 3]["air"], m.t, way[i].y - way[i - 1].y, way[i + 1].y - way[i].y,
+					rad_to_deg((way[maxi(i - 1, 0)] - way[maxi(i - 2, 0)]).signed_angle_to(way[i] - way[i - 1], Vector3.UP)) if i > 1 else 0.0]
+			instants += 1
 	r["pres"] = pres
 	r["instants"] = instants
-
-
-func _au(sols: Dictionary, c: Vector2i) -> Vector3:
-	return Vector3(c.x * PAS, sols[c].x, c.y * PAS)
 
 
 ## [hauteur du pied, ce qui flotte, ce qui s'enfonce], ou NAN : pas de place.

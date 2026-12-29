@@ -340,4 +340,10 @@ static func facing(shape: WorldShape, at: Vector2i) -> float:
 
 
 static func draw(shape: WorldShape, at: Vector2i) -> int:
-	return WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.GREAT_SALT), at.x, at.y)
+	return luck(shape.world_seed, at.x, at.y)
+
+
+## Le seul tirage des grandes créatures (un sel, un tirage). Un lieu y a ses coordonnées,
+## toujours positives ; une nuit, un second nombre négatif (GiantNight.comes) : jamais les mêmes.
+static func luck(seed_: int, a: int, b: int) -> int:
+	return WorldFeatures.hash2(WorldShape.derive_seed(seed_, WS.GREAT_SALT), a, b)

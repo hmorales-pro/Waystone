@@ -3275,6 +3275,53 @@ const GREAT_PERCH_FROM := 17.5 / 24.0
 const GREAT_PERCH_TO := 20.0 / 24.0
 ## Une base à cette distance de son nid : éveillé, il en change.
 const GREAT_NEST_BASE := 48
+## Le géant de mousse marche d'un coin de cellule d'arbre au suivant (TREE_CELL), un pas par
+## GREAT_GIANT_STEP secondes. Demi-largeur d'un pied, dénivelé sous lui et entre deux pas,
+## ce qui peut flotter ; ce que coûtent un virage et un tronc tout près, comptés en pas, et coins regardés au plus.
+const GREAT_GIANT_STEP := 6.0
+const GREAT_GIANT_FOOT := 0.83
+const GREAT_GIANT_UNEVEN := 1.0
+const GREAT_GIANT_RISE := 4.0
+const GREAT_GIANT_FLOAT := 0.27
+const GREAT_GIANT_TURN := 1.6
+const GREAT_GIANT_TIGHT := 0.4
+const GREAT_GIANT_LOOKS := 4000
+## Le géant, ses nuits : une sur GREAT_GIANT_EVERY, et la première de chacun en forêt (ou à
+## GREAT_GIANT_FOREST blocs d'elle ; essayée GREAT_GIANT_TRIES fois) ; il part après FROM,
+## s'assied à SIT (phases du jour), et ne part pas s'il lui reste moins de LEAST secondes.
+const GREAT_GIANT_EVERY := 3
+const GREAT_GIANT_FOREST := 30
+const GREAT_GIANT_TRIES := 3
+const GREAT_GIANT_FROM := 0.80
+const GREAT_GIANT_SIT := 0.235
+const GREAT_GIANT_LEAST := 180.0
+const GREAT_GIANT_RETRY := 10.0
+## D'où il part et où il passe (blocs, autour de celui qu'il vient voir).
+const GREAT_GIANT_AWAY_LEAST := 100.0
+const GREAT_GIANT_AWAY_MOST := 140.0
+const GREAT_GIANT_PASS_LEAST := 30.0
+const GREAT_GIANT_PASS_CLOSE := 16.0 # blocs : là où les arbres le cacheraient de plus loin
+const GREAT_GIANT_PASS_MOST := 60.0
+## Quelqu'un d'immobile (moins de STILL_SPEED) depuis STILL secondes à GREAT_GIANT_NEAR
+## blocs : il s'arrête et se penche WELCOME secondes ; ensuite il ne s'arrête plus pour les
+## mêmes avant AGAIN secondes. Personne à LEFT blocs depuis un moment : il repart.
+const GREAT_GIANT_NEAR := 12.0
+const GREAT_GIANT_STILL := 4.0
+const GREAT_GIANT_STILL_SPEED := 1.0
+const GREAT_GIANT_WELCOME := 120.0
+const GREAT_GIANT_AGAIN := 90.0
+const GREAT_GIANT_LEFT := 24.0
+## Quelqu'un à UNDER blocs de là où son pied va se poser : il le garde en l'air, PATIENT
+## secondes au plus.
+const GREAT_GIANT_UNDER := 2.0
+const GREAT_GIANT_SEAT_ROOM := 6 # blocs autour de lui sans rien de bâti : sa butte (GiantMesh.MOUND)
+const GREAT_GIANT_SEAT_CLEAR := 8.0 # blocs : il ne s'assied pas si près de quelqu'un
+const GREAT_GIANT_PATIENT := 30.0
+## Il est rencontré (carnet) quand on le regarde à SEEN blocs ou moins ; assis, il reste
+## tant que quelqu'un est à STAYS blocs.
+const GREAT_GIANT_SEEN := 64.0
+const GREAT_GIANT_HEARD := 80.0
+const GREAT_GIANT_STAYS := 200.0
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
 ## rejoint, écart (secondes) au-delà duquel elle saute.
 const GREAT_CLOCK_INTERVAL := 5.0
