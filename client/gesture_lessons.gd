@@ -20,13 +20,16 @@ const HOIST := "se_hisser"
 ## Pas un geste, un mot : ce que montrent les bulles, écrit à côté d'elles les premières fois
 ## que l'on a la tête sous l'eau (BreathGauge).
 const BREATH := "souffle"
-const GESTURES: Array[String] = [TAKE, PLACE, HOIST, BREATH]
+## Se servir de l'objet que l'on tient : regarder au loin, manger (`finished` n'en dit rien).
+const LOOK_FAR := "voir_loin"
+const EAT := "manger"
+const GESTURES: Array[String] = [TAKE, PLACE, HOIST, BREATH, LOOK_FAR, EAT]
 ## Options du profil où sont les comptes.
-const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser", HOIST: "aide_se_hisser", BREATH: "aide_souffle"}
+const OPTIONS := {TAKE: "aide_prendre", PLACE: "aide_poser", HOIST: "aide_se_hisser", BREATH: "aide_souffle", LOOK_FAR: "aide_voir_loin", EAT: "aide_manger"}
 
 ## L'autoload Session (profil local) ; null hors du jeu : rien n'est gardé.
 var _session: Node
-var _done := {TAKE: 0, PLACE: 0, HOIST: 0, BREATH: 0}
+var _done := {TAKE: 0, PLACE: 0, HOIST: 0, BREATH: 0, LOOK_FAR: 0, EAT: 0}
 
 
 func _init(session: Node = null) -> void:

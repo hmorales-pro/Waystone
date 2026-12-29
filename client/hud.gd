@@ -55,6 +55,8 @@ const BUNK_SLEEP_TOO := "dormir : la nuit passe quand vous dormez tous"
 const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
+const LOOK_FAR_HELP := "garder appuyé : voir loin"
+const EAT_HELP := "manger : %s"
 const HELM_TAKE := "prendre la barre du radeau"
 ## Lâcher la barre : l'ancre ; en avançant, se laisser porter par le courant (Player.lets_drift).
 ## L'aide dit lequel des deux, et c'est ce qui part au serveur.
@@ -1196,6 +1198,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	breath_gauge.lessons = lessons
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
 	player.interaction.refused.connect(_on_aim_refused)
+	player.interaction.item_used.connect(func(gesture: String) -> void: lessons.succeeded(gesture))
 	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
@@ -1639,7 +1642,15 @@ func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or player.veiled or player.hoist != null or not (hand.aims_block() or aboard) \
+	if not learning_shown or player.veiled or player.hoist != null or player.camera_rig.look_far > 0.0:
+		return out
+	var use := held_use()
+	if not use.is_empty() and player.driving_raft == null and not player.is_resting() and _first_hint().is_empty():
+		if hand.can_take_target() and not lessons.knows(GestureLessons.TAKE):
+			out.append({"keys": ["break_block"], "text": "prendre"})
+		out.append(use)
+		return out
+	if not (hand.aims_block() or aboard) \
 			or not (aboard or _first_hint().is_empty() and held_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
@@ -1660,6 +1671,17 @@ func aim_gestures() -> Array[Dictionary]:
 			BlockInteraction.InHand.BAG_ONLY:
 				out.append({"keys": ["toggle_bag"], "text": "choisir un bloc à poser"})
 	return out
+
+
+## Ce que fait le clic droit avec l'objet en main, tant que cela s'apprend ; {} sinon.
+func held_use() -> Dictionary:
+	var key := player.interaction.held_item()
+	match Items.act_of(key):
+		WS.ITEM_ACT_LOOK_FAR when not lessons.knows(GestureLessons.LOOK_FAR):
+			return _gesture(["place_block"], LOOK_FAR_HELP)
+		WS.ITEM_ACT_EAT when player.rules.appetite_enabled() and not lessons.knows(GestureLessons.EAT):
+			return _gesture(["place_block"], EAT_HELP % Items.display_name(key))
+	return {}
 
 
 # --- Corps du Passeur (jalon 10, Voyage) -------------------------------------------

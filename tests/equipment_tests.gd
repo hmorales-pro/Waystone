@@ -97,6 +97,9 @@ func _test_held() -> void:
 	t.check(Items.same_entry(p.held_entry(), AXE) and Items.same_entry(p.network_state()[4], AXE), "on l'a : les autres la voient")
 	p.set_held_choice(UNKNOWN)
 	t.check(Items.same_entry(p.held_entry(), Blocks.AIR), "un objet inconnu : main vide")
+	p.inventory.add_item(FEATHER)
+	p.set_held_choice(FEATHER)
+	t.check(Items.same_entry(p.held_entry(), Blocks.AIR), "une plume, qu'on a mais qui ne se tient pas : main vide")
 
 
 ## Ce qui se tient a sa forme à lui, reconnaissable à sa silhouette.
@@ -248,14 +251,23 @@ func _test_play() -> void:
 		t.check(not hand.try_place() and said.size() == 1, "bouton gardé : une seule fois")
 		await t.create_timer(WS.HELD_SYNC_DELAY * 2.0).timeout
 		t.check(Items.same_entry(me.held_entry(), AXE), "le serveur sait qu'il la tient")
+		hud.lessons.reset()
+		await t._frames(2)
+		t.check(not "manger" in str(hud.aim_gestures()), "la hache en main : rien à manger")
 		hand.select_slot(5)
+		await t._frames(2)
+		t.check((Hud.EAT_HELP % "Baies" in str(hud.aim_gestures())) == (preset == WS.RULES_VOYAGE), "des baies en main : l'aide dit de les manger, en Voyage (%s)" % [hud.aim_gestures()])
 		said.clear()
 		if preset == WS.RULES_VOYAGE:
 			me.body.appetite = 2.0
 			t.check(hand.press_place() and me.inventory.get_item(BERRIES) == 1 and said.is_empty(), "Voyage : clic droit, une bouchée")
 			t.check(not hand.try_place() and me.inventory.get_item(BERRIES) == 1, "bouton gardé : une seule")
+			me.inventory.add_item(TART) # bien plus nourrissante : c'est pourtant ce qu'il tient qu'il mange
+			game.server._send_inventory(me)
 			me.last_eat_ms = -1
 			hand.press_place()
+			t.check(me.inventory.get_item(TART) == 1, "la tourte du sac reste au sac")
+			me.inventory.remove_entry(TART)
 			await t._frames(1)
 			t.check(me.inventory.get_item(BERRIES) == 0 and hand.is_hand_empty() and hand.hotbar.find(BERRIES) == 5, "la dernière mangée : main vide, la case la garde")
 		else:
@@ -270,6 +282,8 @@ func _test_play() -> void:
 		game.server._send_inventory(me)
 		hand.select_slot(3)
 		hand.assign_to_selected(GLASS)
+		await t._frames(2)
+		t.check(Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "la longue-vue en main : l'aide dit quoi en faire (%s)" % [hud.aim_gestures()])
 		said.clear()
 		var rig := player.camera_rig
 		var own := player.camera.fov
@@ -285,10 +299,23 @@ func _test_play() -> void:
 		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
 		t.check(rig.look_far == 1.0 and is_equal_approx(player.camera.fov, WS.SPYGLASS_FOV) and rig.mode == CameraRig.Mode.FIRST and rig.look_scale() < 0.3
 			and not player.arms.visible and said.is_empty(), "bouton gardé : on voit loin (%s, %s, %s)" % [rig.look_far, player.camera.fov, said])
+		hand.select_slot(0)
+		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(rig.look_far == 0.0 and me.inventory.get_count(Blocks.STONE) == 3, "une pierre en main, bouton gardé : on ne voit plus loin, et rien n'est posé")
+		hand.select_slot(3)
+		await t._frames(3)
+		t.check(rig.look_far == 0.0, "revenu à elle sans relâcher : il faut un nouvel appui")
+		hand._unhandled_input(press)
+		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(rig.look_far == 1.0 and hud.aim_gestures().is_empty(), "un nouvel appui : on revoit loin, sans aide devant l'œil")
 		Input.action_release("place_block")
 		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
 		t.check(rig.look_far == 0.0 and is_equal_approx(player.camera.fov, own) and rig.mode == CameraRig.Mode.THIRD and rig.look_scale() == 1.0, "relâché : comme avant")
 		rig.set_preferred(CameraRig.Mode.FIRST)
+		for i in WS.LESSON_SUCCESSES:
+			hand.press_place()
+		await t._frames(2)
+		t.check(not Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "le geste su, l'aide n'en dit plus rien")
 		hand.refused.disconnect(note)
 		await t._stop_game()
 		t._remove_world(world)
@@ -421,6 +448,23 @@ func _test_worn_play() -> void:
 	if own.size() == 1:
 		var i := lights.lit_sources().find(own[0])
 		t.check(lights._lights[i].position.distance_to(player.avatar.lamp_place()) < 0.2 and lights._lights[i].position.distance_to(player.global_position) < 1.6, "elle est là où il est")
+	# Dix amis autour de lui, tous leur lanterne : pas plus de lampes que le réglage n'en veut.
+	var friends: Array[Passeur] = [player.avatar]
+	for k in 10:
+		var other := Passeur.new()
+		other.setup(Appearance.from_nickname("Ami %d" % k))
+		other.set_worn({WS.EQUIP_BELT: LAMP})
+		game.add_child(other)
+		other.global_position = player.global_position + Vector3(2.0 + k, 0, 0)
+		friends.append(other)
+	var carriers := lights.carriers
+	lights.carriers = func() -> Array[Passeur]: return friends
+	var shown: Array[Passeur] = lights._lit_carriers()
+	var most: int = VisualSettings.get_value("carried_lights")
+	t.check(shown == friends.slice(0, 1 + most), "la sienne, et les %d plus proches (%d)" % [most, shown.size() - 1])
+	lights.carriers = carriers
+	for k in range(1, friends.size()):
+		friends[k].free()
 	await t._stop_game()
 	player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
 	t.check(player != null and player.worn() == {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS}, "au retour, il les porte toujours")
@@ -543,6 +587,14 @@ func _test_worn_told() -> void:
 	server._send_inventory(me)
 	await t.create_timer(0.1).timeout
 	t.check(player.worn() == {}, "la lanterne a quitté le sac : elle n'est plus à la ceinture (%s)" % player.worn())
+	me.inventory.add_item(LAMP)
+	await t._frames(3)
+	t.check(me.worn() == {} and player.worn() == {}, "une autre lanterne, plus tard : elle ne se met pas toute seule")
+	me.equipment_unknown = {WS.EQUIP_FEET: "pack:palmes", "pack:dos": "pack:cape"}
+	server.handle_equip(WS.SERVER_PEER_ID, WS.EQUIP_FEET, BOOTS)
+	t.check(me.equipment_unknown == {"pack:dos": "pack:cape"} and me.to_dict()["equipment"] == {WS.EQUIP_FEET: BOOTS, "pack:dos": "pack:cape"},
+		"une pièce choisie remplace celle qu'on ne sait pas lire à sa place, elle seule")
+	server.handle_equip(WS.SERVER_PEER_ID, WS.EQUIP_FEET, "")
 	var told := [0]
 	var count := func() -> void: told[0] += 1
 	player.worn_changed.connect(count)

@@ -33,6 +33,8 @@ extends Node3D
 ## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
 ## (Player.interact) ; rien n'est prédit, le serveur décide.
 
+## Le joueur s'est servi de l'objet qu'il tient (GestureLessons.EAT, LOOK_FAR).
+signal item_used(gesture: String)
 signal selection_changed(slot: int)
 ## La barre a changé (bloc ajouté, case réglée depuis le sac, barre reçue).
 signal hotbar_changed
@@ -946,12 +948,14 @@ func _use_eat(key: String) -> bool:
 		_refuse(NO_APPETITE_TEXT % Items.display_name(key))
 		return false
 	player.eat(key)
+	item_used.emit(GestureLessons.EAT)
 	return true
 
 
 ## La longue-vue : tant que le bouton est gardé (looks_far), chez soi seulement.
 func _use_look_far(_key: String) -> bool:
 	_looking = true
+	item_used.emit(GestureLessons.LOOK_FAR)
 	return false
 
 
