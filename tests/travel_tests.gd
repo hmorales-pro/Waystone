@@ -159,6 +159,7 @@ func _test_one_door() -> void:
 	r.throttle = 1.0
 	tom.emote = WS.EMOTES.keys()[0]
 	var beast := AnimalKeeper.Beast.new()
+	beast.herd = AnimalKeeper.Herd.new()
 	beast.follow_key = tom.key
 	server.animal_keeper._beasts_by_id[1] = beast
 	server.waystone_keeper._strolls[tom.key] = [Vector2.ZERO, 0.0]

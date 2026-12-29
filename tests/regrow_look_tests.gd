@@ -613,6 +613,7 @@ func _test_aimed() -> void:
 	var grown := forest.repousses
 	var it := player.interaction
 	it.set_physics_process(false)
+	t._game.hud.lessons.reset() # un essai d'avant a pu tout apprendre
 	var foot: Vector3i = trees.log_at(tree, 0)
 	await until(func() -> bool: return forest.is_idle())
 	it.target = foot
