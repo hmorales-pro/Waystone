@@ -167,7 +167,7 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd",
-	"res://tests/sea_life_tests.gd"]
+	"res://tests/sea_life_tests.gd", "res://tests/equipment_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -1342,11 +1342,11 @@ func _test_raft_age_blocks() -> void:
 		var inv := Inventory.new()
 		check(inv.can_add_entry(id) and inv.add_entry(id, 5) == 5 and inv.to_save() == {key: 5}, "%s : dans le sac (%s)" % [key, inv.to_save()])
 		var bar := Hotbar.new()
-		check(bar.assign(4, id) and Hotbar.sanitize([id, key]).slice(0, 2) == PackedInt32Array([id, 0]), "%s : dans la barre, une fois" % key)
+		check(bar.assign(4, id) and Hotbar.sanitize([id, key]).slice(0, 2) == [id, 0], "%s : dans la barre, une fois" % key)
 		var p := ServerPlayer.new(5, "Zoe", "")
 		p.inventory.add(id)
 		p.set_held_choice(id)
-		check(p.held_choice == id and RemotePlayer.is_valid_held(id), "%s : dans la main" % key)
+		check(p.held_choice == id and Items.same_entry(Hotbar.held_of(id), id), "%s : dans la main" % key)
 	# Sac et barre d'une version plus récente : gardés à part, réécrits tels
 	# quels, jamais envoyés au joueur.
 	var stored := {"waystone:demain": 3, str(Blocks.COUNT): 2, "waystone:passage_stone": 4}
@@ -1355,7 +1355,7 @@ func _test_raft_age_blocks() -> void:
 	check(bag.to_save() == stored and bag.to_network() == {str(Blocks.PASSAGE_STONE): 4}, "sac : gardés sans être montrés (%s)" % bag.to_save())
 	var ground := Blocks.text_key(Blocks.AIR)
 	var slots := ["waystone:passage_stone", "waystone:demain", ground, "waystone:demain", ground, ground, ground, ground, "waystone:totem"]
-	check(Hotbar.sanitize(slots) == PackedInt32Array([Blocks.PASSAGE_STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM])
+	check(Hotbar.sanitize(slots) == [Blocks.PASSAGE_STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]
 		and Hotbar.to_save(Hotbar.sanitize(slots), Hotbar.unknown_entries(slots)) == slots, "barre : cases vides, réécrites telles quelles")
 	_check_painted_tiles([Blocks.SAIL, Blocks.BUNK, Blocks.PASSAGE_STONE])
 	check(Blocks.mark_of(Blocks.PASSAGE_STONE) == "passage", "pierre de passage : son signe à elle")
@@ -11016,13 +11016,13 @@ func _test_avatar_network_rules() -> void:
 	check(sp.network_state().size() == 7 and sp.network_state()[4] == Blocks.AIR and sp.network_state()[5] == 0,
 		"état réseau : 7 valeurs, main vide, sur aucun radeau")
 	sp.set_held_choice(Blocks.PLANKS)
-	check(sp.held_choice == Blocks.PLANKS and sp.held_block() == Blocks.AIR, "bloc choisi mais pas dans l'inventaire : main vide")
+	check(sp.held_choice == Blocks.PLANKS and sp.held_entry() == Blocks.AIR, "bloc choisi mais pas dans l'inventaire : main vide")
 	sp.inventory.add(Blocks.PLANKS, 1)
-	check(sp.held_block() == Blocks.PLANKS and sp.network_state()[4] == Blocks.PLANKS, "bloc dans l'inventaire : en main")
+	check(sp.held_entry() == Blocks.PLANKS and sp.network_state()[4] == Blocks.PLANKS, "bloc dans l'inventaire : en main")
 	sp.inventory.remove(Blocks.PLANKS)
-	check(sp.held_block() == Blocks.AIR, "dernier posé : la main se vide")
+	check(sp.held_entry() == Blocks.AIR, "dernier posé : la main se vide")
 	sp.set_held_choice(Blocks.TOTEM)
-	check(sp.held_block() == Blocks.TOTEM, "totem (illimité) : toujours en main")
+	check(sp.held_entry() == Blocks.TOTEM, "totem (illimité) : toujours en main")
 	for bad: Variant in [Blocks.WATER, Blocks.COUNT, -3, 1 << 40, "6", null, 6.5]:
 		sp.set_held_choice(Blocks.PLANKS)
 		sp.set_held_choice(bad)
@@ -11030,10 +11030,10 @@ func _test_avatar_network_rules() -> void:
 	sp.set_held_choice(float(Blocks.SAND))
 	check(sp.held_choice == Blocks.SAND, "nombre entier venu en flottant accepté")
 	# Client : bloc reçu vérifié avant d'être affiché.
-	check(RemotePlayer.is_valid_held(Blocks.AIR) and RemotePlayer.is_valid_held(Blocks.PLANKS)
-		and RemotePlayer.is_valid_held(Blocks.TOTEM), "blocs tenus valides")
-	check(not RemotePlayer.is_valid_held(Blocks.WATER) and not RemotePlayer.is_valid_held(-1)
-		and not RemotePlayer.is_valid_held(Blocks.COUNT), "blocs tenus invalides")
+	for id: int in [Blocks.AIR, Blocks.PLANKS, Blocks.TOTEM]:
+		check(Items.same_entry(Hotbar.held_of(id), id), "bloc tenu valide (%d)" % id)
+	for id: int in [Blocks.WATER, -1, Blocks.COUNT]:
+		check(Items.same_entry(Hotbar.held_of(id), Blocks.AIR), "bloc tenu invalide (%d)" % id)
 	# Destinataires d'un geste : tous les autres, jamais celui qui agit.
 	var server := GameServer.new()
 	for id in [1, 7, 9]:
@@ -13721,7 +13721,7 @@ func _test_admit() -> void:
 	# L'invité entré, puis le joueur local (peer 1), par le réseau ou en direct.
 	var local := server.new_player(WS.SERVER_PEER_ID, "", "Zoe", {})
 	server.players[WS.SERVER_PEER_ID] = local
-	var bar := PackedInt32Array([Blocks.STONE])
+	var bar := [Blocks.STONE]
 	for turn: Array in [[21, guest], [WS.SERVER_PEER_ID, local], [0, local]]:
 		var p: ServerPlayer = turn[1]
 		log.sender = turn[0]
@@ -13832,7 +13832,7 @@ func _test_hotbar_terrain_blocks() -> void:
 ## la croit perdue.
 func _test_hotbar_spent_slots() -> void:
 	var bar := Hotbar.new()
-	bar.slots = PackedInt32Array([Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.TOTEM])
+	bar.slots = [Blocks.STONE, Blocks.DIRT, Blocks.GRASS, Blocks.SAND, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.TOTEM]
 	var inv := Inventory.new()
 	for id: int in [Blocks.DIRT, Blocks.LOG, Blocks.LEAVES, Blocks.PLANKS, Blocks.CLAY, Blocks.BRICKS]:
 		inv.add(id)
@@ -13850,7 +13850,7 @@ func _test_hotbar_spent_slots() -> void:
 
 func _test_hotbar() -> void:
 	var bar := Hotbar.new()
-	check(bar.slots.size() == WS.HOTBAR_SIZE and bar.slots == PackedInt32Array(Hotbar.DEFAULT), "barre par défaut")
+	check(bar.slots.size() == WS.HOTBAR_SIZE and bar.slots == Array(Hotbar.DEFAULT), "barre par défaut")
 	check(Hotbar.DEFAULT.size() == WS.HOTBAR_SIZE and Hotbar.TOTEM_SLOT == WS.HOTBAR_SIZE - 1
 		and bar.slots[Hotbar.TOTEM_SLOT] == Blocks.TOTEM, "le totem en dernière case")
 	# Remplissage automatique.
@@ -13861,7 +13861,7 @@ func _test_hotbar() -> void:
 	inv.add(Blocks.LOG, 2)
 	check(bar.auto_fill(inv), "nouveaux blocs : la barre change")
 	check(bar.slots[4] == Blocks.LOG and bar.slots[5] == Blocks.CLAY,
-		"rangés dans les premières cases vides, dans l'ordre du sac (%s)" % bar.slots)
+		"rangés dans les premières cases vides, dans l'ordre du sac (%s)" % [bar.slots])
 	check(bar.slots.count(Blocks.STONE) == 1, "un bloc déjà dans la barre n'est pas ajouté deux fois")
 	check(not bar.auto_fill(inv), "rien de nouveau : rien ne change")
 	inv.remove(Blocks.LOG, 2)
@@ -13888,19 +13888,19 @@ func _test_hotbar() -> void:
 	check(not b2.assign(1, Blocks.AIR), "case déjà vide : rien ne change")
 	# Validation (données d'un client ou d'une sauvegarde).
 	var raw := [Blocks.TOTEM, Blocks.SAND, Blocks.SAND, 999, -3, Blocks.WATER, "x", float(Blocks.CLAY), Blocks.STONE, Blocks.DIRT]
-	var expected := PackedInt32Array([Blocks.AIR, Blocks.SAND, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR,
+	var expected := Array([Blocks.AIR, Blocks.SAND, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR,
 		Blocks.AIR, Blocks.CLAY, Blocks.TOTEM])
-	check(Hotbar.sanitize(raw) == expected, "totem forcé en case 9, doublons et ids invalides vidés (%s)" % Hotbar.sanitize(raw))
-	check(Hotbar.sanitize(PackedInt32Array([Blocks.DIRT])) == PackedInt32Array([Blocks.DIRT, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]),
+	check(Hotbar.sanitize(raw) == expected, "totem forcé en case 9, doublons et ids invalides vidés (%s)" % [Hotbar.sanitize(raw)])
+	check(Hotbar.sanitize([Blocks.DIRT]) == [Blocks.DIRT, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM],
 		"barre trop courte complétée")
 	check(Hotbar.sanitize([]).count(Blocks.AIR) == Hotbar.TOTEM_SLOT, "barre vide : reste vide (choix du joueur)")
 	for bad: Variant in [null, "abc", {}, 42]:
-		check(Hotbar.sanitize(bad) == PackedInt32Array(Hotbar.DEFAULT), "pas un tableau (%s) : barre par défaut" % [bad])
+		check(Hotbar.sanitize(bad) == Array(Hotbar.DEFAULT), "pas un tableau (%s) : barre par défaut" % [bad])
 	check(Hotbar.sanitize(bar.slots) == bar.slots, "une barre valide ne change pas")
 	# Sauvegarde avec le joueur.
 	var proof := PlayerToken.proof("jeton-barre-12345", "monde")
 	var p := ServerPlayer.new(7, "Barre", proof)
-	check(p.hotbar == PackedInt32Array(Hotbar.DEFAULT), "nouveau joueur : barre par défaut")
+	check(p.hotbar == Array(Hotbar.DEFAULT), "nouveau joueur : barre par défaut")
 	p.hotbar = Hotbar.sanitize([Blocks.LOG, Blocks.AIR, Blocks.MUD])
 	var copy := ServerPlayer.new(8, "Barre", proof)
 	copy.load_dict(JSON.parse_string(JSON.stringify(p.to_dict())))
@@ -13912,11 +13912,11 @@ func _test_hotbar() -> void:
 	legacy.load_dict(JSON.parse_string(JSON.stringify(old)))
 	check(legacy.hotbar[0] == Blocks.STONE and legacy.hotbar[4] == Blocks.CLAY
 		and legacy.hotbar[Hotbar.TOTEM_SLOT] == Blocks.TOTEM,
-		"fichier joueur d'avant la barre : barre par défaut complétée par l'inventaire (%s)" % legacy.hotbar)
+		"fichier joueur d'avant la barre : barre par défaut complétée par l'inventaire (%s)" % [legacy.hotbar])
 	var garbled := p.to_dict()
 	garbled["hotbar"] = "n'importe quoi"
 	legacy.load_dict(garbled)
-	check(legacy.hotbar == PackedInt32Array(Hotbar.DEFAULT), "barre illisible : barre par défaut")
+	check(legacy.hotbar == Array(Hotbar.DEFAULT), "barre illisible : barre par défaut")
 
 
 func _test_world_version_notice() -> void:
@@ -15429,7 +15429,7 @@ func _test_unknown_player_entries() -> void:
 	# Barre : entrées inconnues gardées à leur place, vidées pour l'affichage.
 	var bar := [Blocks.STONE, 500, Blocks.AIR, "waystone:marble", Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM]
 	var slots := Hotbar.sanitize(bar)
-	check(slots == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "affichées vides")
+	check(slots == [Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM], "affichées vides")
 	var unknown := Hotbar.unknown_entries(bar)
 	check(unknown == {1: 500, 3: "waystone:marble"}, "entrées inconnues relevées (%s)" % unknown)
 	check(Hotbar.with_unknown(slots, unknown) == bar, "remises à leur place à la sauvegarde")
@@ -15439,12 +15439,12 @@ func _test_unknown_player_entries() -> void:
 	slots[1] = Blocks.DIRT
 	var moved := Hotbar.with_unknown(slots, unknown)
 	check(moved[1] == Blocks.DIRT and moved[2] == 500 and moved[3] == "waystone:marble", "case reprise : première case vide (%s)" % [moved])
-	var full := PackedInt32Array([1, 2, 3, 4, 6, 8, 9, 10, Blocks.TOTEM])
+	var full := Array([1, 2, 3, 4, 6, 8, 9, 10, Blocks.TOTEM])
 	var kept := Hotbar.with_unknown(full, unknown)
 	check(kept.size() == WS.HOTBAR_SIZE + 2 and kept.slice(WS.HOTBAR_SIZE) == [500, "waystone:marble"]
 		and Hotbar.sanitize(kept) == full, "barre pleine : gardées après la dernière case (%s)" % [kept])
 	check(Hotbar.with_unknown(Hotbar.sanitize(kept), Hotbar.unknown_entries(kept)) == kept, "stable d'une sauvegarde à l'autre")
-	check(Hotbar.unknown_entries("abc").is_empty() and Hotbar.with_unknown(full, {}) == Array(full), "rien d'inconnu : rien ne change")
+	check(Hotbar.unknown_entries("abc").is_empty() and Hotbar.with_unknown(full, {}) == full, "rien d'inconnu : rien ne change")
 
 	# Fichier du joueur : relu puis réécrit à l'identique.
 	var proof := PlayerToken.proof("jeton-inconnu-12345", "monde")
@@ -15454,7 +15454,7 @@ func _test_unknown_player_entries() -> void:
 	d["hotbar"] = bar
 	var stored: Dictionary = JSON.parse_string(JSON.stringify(d))
 	p.load_dict(stored)
-	check(p.hotbar == PackedInt32Array([Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "barre du joueur affichée sans inconnu")
+	check(p.hotbar == [Blocks.STONE, 0, 0, 0, 0, 0, 0, 0, Blocks.TOTEM], "barre du joueur affichée sans inconnu")
 	var out: Dictionary = JSON.parse_string(JSON.stringify(p.to_dict()))
 	var air := Blocks.text_key(Blocks.AIR)
 	var bar_keys := [Blocks.text_key(Blocks.STONE), 500.0, air, "waystone:marble", air, air, air, air, Blocks.text_key(Blocks.TOTEM)]
@@ -15629,10 +15629,10 @@ func _test_saved_block_keys() -> void:
 	# Barre : clé texte reconnue ; cases au-delà de la barre gardées, même connues.
 	var bar := [ns + "dirt", Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM, Blocks.GRASS, "pack:x"]
 	var slots := Hotbar.sanitize(bar)
-	check(slots == PackedInt32Array([Blocks.DIRT, Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), "clé texte lue dans la barre")
+	check(slots == [Blocks.DIRT, Blocks.STONE, 0, 0, 0, 0, 0, 0, Blocks.TOTEM], "clé texte lue dans la barre")
 	var unknown := Hotbar.unknown_entries(bar)
 	check(unknown == {9: Blocks.GRASS, 10: "pack:x"}, "cases en trop gardées (%s)" % unknown)
-	var tail := Array(PackedInt32Array(Hotbar.DEFAULT)) + [Blocks.GRASS]
+	var tail := Array(Hotbar.DEFAULT) + [Blocks.GRASS]
 	check(Hotbar.with_unknown(Hotbar.sanitize(tail), Hotbar.unknown_entries(tail)) == tail,
 		"barre plus longue : aller-retour identique")
 	var reported := [1, 1500, "pack:x", 2, 0, 0, 0, 0, 7, 3]
@@ -19490,7 +19490,7 @@ func _test_solo_avatars() -> void:
 	var sp := server.get_player(me)
 	check(sp.held_choice == player.interaction.get_selected_block() or sp.held_choice == Blocks.AIR,
 		"le serveur connaît le bloc choisi (%d / %d)" % [sp.held_choice, player.interaction.get_selected_block()])
-	check(sp.held_block() == player.interaction.held_block(), "même bloc en main pour le serveur et pour soi")
+	check(sp.held_entry() == player.interaction.held_block(), "même bloc en main pour le serveur et pour soi")
 	check(own.held == player.interaction.held_block(), "son Passeur le tient")
 	# Geste joué tout de suite par son ombre, dès la demande.
 	player.interaction.action_sent.emit(WS.GESTURE_PLACE)
@@ -19504,11 +19504,11 @@ func _test_solo_avatars() -> void:
 	if rp == null:
 		return
 	check(rp.avatar.appearance == Appearance.from_nickname("Berthe"), "apparence tirée de son pseudo")
-	check(rp.held_block == Blocks.PLANKS and rp.avatar.held == Blocks.PLANKS, "bloc tenu reçu et affiché")
+	check(rp.held == Blocks.PLANKS and rp.avatar.held == Blocks.PLANKS, "bloc tenu reçu et affiché")
 	_game.receive_players_state([[78, spot, 0.0, 0.0, Blocks.WATER]])
-	check(rp.held_block == Blocks.AIR, "bloc tenu invalide : main vide")
+	check(rp.held == Blocks.AIR, "bloc tenu invalide : main vide")
 	_game.receive_players_state([[78, spot, 0.0, 0.0]])
-	check(rp.held_block == Blocks.AIR, "ancien état (4 valeurs) accepté")
+	check(rp.held == Blocks.AIR, "ancien état (4 valeurs) accepté")
 	_game.receive_player_gesture(78, WS.GESTURE_DIG)
 	check(int(rp.gesture_counts.get(WS.GESTURE_DIG, 0)) == 1 and rp.avatar.current_gesture() == WS.GESTURE_DIG,
 		"geste reçu : il creuse")
@@ -22914,7 +22914,7 @@ func _test_solo_learning() -> void:
 	var hud: Hud = _game.hud
 	var hand := player.interaction
 	var inv_before := sp.inventory.to_save()
-	var bar_before := PackedInt32Array(hand.hotbar.slots)
+	var bar_before := hand.hotbar.slots.duplicate()
 	var give := func(content: Dictionary) -> void:
 		sp.inventory.load_dict(content)
 		server._send_inventory(sp)
@@ -23041,8 +23041,8 @@ func _test_solo_learning() -> void:
 	check(answer == said[0] and hud.aim_help.message().is_empty(), "case choisie : la réponse s'efface")
 	hand.select_slot(6)
 	give.call({})
-	hand.hotbar.slots = PackedInt32Array([Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
-		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM])
+	hand.hotbar.slots = [Blocks.STONE, Blocks.GRASS, Blocks.SAND, Blocks.PLANKS, Blocks.LOG, Blocks.CLAY,
+		Blocks.MUD, Blocks.SNOW, Blocks.TOTEM]
 	# Du verre fait barre pleine, puis tout le reste posé : il n'est que dans le sac.
 	give.call({"waystone:stone": 1, "waystone:grass": 1, "waystone:sand": 1, "waystone:planks": 1, "waystone:log": 1,
 		"waystone:clay": 1, "waystone:mud": 1, "waystone:snow": 1, "waystone:glass": 3})
@@ -23053,7 +23053,7 @@ func _test_solo_learning() -> void:
 	hand.press_place()
 	hand.try_place()
 	check(said == [KeyLabels.fill(BlockInteraction.BAG_ONLY_TEXT)], "bloc hors de la barre : ouvrir le sac, une fois (%s)" % [said])
-	hand.hotbar.slots = PackedInt32Array(Hotbar.DEFAULT)
+	hand.hotbar.slots = Hotbar.DEFAULT.duplicate()
 
 	# Sac plein, puis sa propre place.
 	give.call({"waystone:dirt": WS.STACK_MAX})
@@ -23568,12 +23568,12 @@ func _test_hotbar_saved() -> void:
 	var sp: ServerPlayer = server.get_player(me)
 	_game.local_player.interaction.flush_hotbar_sync()
 	# Le serveur ne garde qu'une barre valide.
-	var sent := PackedInt32Array([Blocks.GLOWMOSS, Blocks.TOTEM, Blocks.GLOWMOSS, 999, Blocks.STONE])
-	var expected := PackedInt32Array([Blocks.GLOWMOSS, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.STONE,
+	var sent := Array([Blocks.GLOWMOSS, Blocks.TOTEM, Blocks.GLOWMOSS, 999, Blocks.STONE])
+	var expected := Array([Blocks.GLOWMOSS, Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.STONE,
 		Blocks.AIR, Blocks.AIR, Blocks.AIR, Blocks.TOTEM])
 	check(server.handle_set_hotbar(4999, sent) == "joueur inconnu", "joueur inconnu : refusé")
 	server.request_set_hotbar.rpc_id(me, sent)
-	check(sp.hotbar == expected, "request_set_hotbar : barre rendue valide (%s)" % sp.hotbar)
+	check(sp.hotbar == expected, "request_set_hotbar : barre rendue valide (%s)" % [sp.hotbar])
 	server.save_all()
 	var stored: Variant = server.save.load_player(sp.key).get("hotbar")
 	check(stored is Array and Hotbar.sanitize(stored) == expected, "barre écrite dans le fichier du joueur")
@@ -23893,8 +23893,8 @@ func _test_solo_craft() -> void:
 	var fire_sw := _swatch_in(bag.get_recipe_row("campfire"))
 	var totem_sw: BlockSwatch = hud.hotbar.places[Hotbar.TOTEM_SLOT]["swatch"]
 	check(lantern_sw != null and lantern_sw.get_icon() == BlockIcons.icon(Blocks.LANTERN)
-		and fire_sw != null and fire_sw.block_id == Blocks.CAMPFIRE and fire_sw.get_icon() == BlockIcons.icon(Blocks.CAMPFIRE)
-		and totem_sw.block_id == Blocks.TOTEM and totem_sw.get_icon() == BlockIcons.icon(Blocks.TOTEM),
+		and fire_sw != null and Items.same_entry(fire_sw.entry, Blocks.CAMPFIRE) and fire_sw.get_icon() == BlockIcons.icon(Blocks.CAMPFIRE)
+		and Items.same_entry(totem_sw.entry, Blocks.TOTEM) and totem_sw.get_icon() == BlockIcons.icon(Blocks.TOTEM),
 		"sac, recettes et barre : l'icône de chaque bloc")
 	var screen := root.get_visible_rect()
 	var rect := bag.get_panel_rect()
@@ -24026,7 +24026,9 @@ func _test_solo_items() -> void:
 		and BagPanel.NO_HUNGER_NOTE in texts, "sections du sac, note de la Balade (%s)" % [texts])
 	check(_forbidden_words(texts).is_empty(), "aucun mot interdit dans le sac (%s)" % [_forbidden_words(texts)])
 	var cell := bag.find_child("Provision_%s" % BagPanel.node_key(berries), true, false) as Control
-	check(cell != null and not cell is BaseButton and cell.tooltip_text.is_empty(), "une case, pas un bouton (rien dans la barre), sans bulle")
+	check(cell is Button and cell.tooltip_text.is_empty()
+		and not bag.find_child("Provision_%s" % BagPanel.node_key("waystone:seeds"), true, false) is BaseButton,
+		"une provision va dans la barre d'un clic, une matière non ; sans bulle")
 	check(bag.get_eat_button(berries) == null and cell.find_children("*", "BaseButton", true, false).is_empty(), "Balade : pas de bouton « Manger »")
 	bag.hover(berries)
 	check(bag._info.text == "Baies — se glane : feuillage", "survol : « %s »" % bag._info.text)

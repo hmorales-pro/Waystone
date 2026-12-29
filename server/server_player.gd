@@ -16,13 +16,13 @@ var pitch := 0.0
 var inventory := Inventory.new()
 ## Barre de blocs choisie par le joueur (Hotbar.sanitize) : le serveur la
 ## garde seulement pour la sauvegarder, elle ne décide de rien.
-var hotbar := PackedInt32Array(Hotbar.DEFAULT)
+var hotbar := Hotbar.DEFAULT.duplicate()
 ## Entrées de la barre sauvegardée que ce jeu ne sait pas lire
 ## (Hotbar.unknown_entries) : jamais montrées, remises à la sauvegarde.
 var hotbar_unknown := {}
-## Bloc que le joueur a choisi de tenir en main (request_hold) ; ce que les
-## autres voient est held_block() : seulement s'il l'a vraiment.
-var held_choice := Blocks.AIR
+## Entrée (bloc ou objet) que le joueur a choisi de tenir en main (request_hold) ; ce que les
+## autres voient est held_entry() : seulement s'il l'a vraiment.
+var held_choice: Variant = Blocks.AIR
 ## Radeau sous ses pieds (id, 0 si aucun) et sa position dans le repère de
 ## ce radeau (pieds), relayés aux autres pour l'y afficher (set_raft_position).
 var raft_id := 0
@@ -239,22 +239,16 @@ func set_look(p_yaw: float, p_pitch: float) -> void:
 		pitch = clampf(p_pitch, -PI / 2.0, PI / 2.0)
 
 
-## Choix du bloc tenu, reçu du client : un bloc posable (ou illimité, comme
-## le totem) ou AIR ; toute autre valeur vide la main.
-func set_held_choice(id: Variant) -> void:
-	var whole: bool = id is int or (id is float and is_finite(id) and id == floorf(id))
-	var v := int(id) if whole else Blocks.AIR
-	held_choice = v if Blocks.is_valid(v) and (Blocks.is_placeable(v) or Blocks.is_unlimited(v)) else Blocks.AIR
+## Choix de ce qu'il tient, reçu du client : un bloc posable (ou illimité, comme
+## le totem), un objet qui se tient, ou AIR ; toute autre valeur vide la main.
+func set_held_choice(entry: Variant) -> void:
+	held_choice = Hotbar.held_of(entry, inventory.items_registry)
 
 
-## Bloc vu dans sa main par les autres : le bloc choisi s'il en a au moins
-## un (ou s'il est illimité), sinon rien. Le dernier posé, la main se vide.
-func held_block() -> int:
-	if held_choice == Blocks.AIR:
-		return Blocks.AIR
-	if Blocks.is_unlimited(held_choice) or inventory.has(held_choice):
-		return held_choice
-	return Blocks.AIR
+## Ce que les autres voient dans sa main : le bloc (id) ou l'objet (clé) choisi s'il en a
+## au moins un (ou s'il est illimité), sinon AIR. Le dernier posé ou mangé, elle se vide.
+func held_entry() -> Variant:
+	return Hotbar.shown_in_hand(held_choice, inventory)
 
 
 ## Position sur un radeau reçue du client (id, pieds dans son repère), déjà
@@ -299,10 +293,11 @@ func has_waited_enough(now_ms: int) -> bool:
 	return now_ms >= _waits_until_ms
 
 
-## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu,
+## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, ce qu'il tient
+## (id de bloc ou clé d'objet),
 ## radeau sous ses pieds (0 : aucun), position dans le repère du radeau].
 func network_state() -> Array:
-	return [peer_id, position, yaw, pitch, held_block(), raft_id, raft_local]
+	return [peer_id, position, yaw, pitch, held_entry(), raft_id, raft_local]
 
 
 ## Position des yeux (pour la portée).
@@ -517,8 +512,8 @@ func load_dict(d: Dictionary) -> void:
 		inventory.load_dict(inv)
 	hotbar_unknown = {}
 	if d.has("hotbar"):
-		hotbar = Hotbar.sanitize(d["hotbar"])
-		hotbar_unknown = Hotbar.unknown_entries(d["hotbar"])
+		hotbar = Hotbar.sanitize(d["hotbar"], inventory.items_registry)
+		hotbar_unknown = Hotbar.unknown_entries(d["hotbar"], inventory.items_registry)
 	else:
 		# Joueur d'avant la barre réglable : barre par défaut, complétée par
 		# ce qu'il possède déjà.

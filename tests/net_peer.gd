@@ -627,10 +627,10 @@ func _run_host() -> void:
 		return _fail("l'hôte n'a pas vu le client creuser (geste)")
 	var client_drop := Blocks.drop_of(world.shape.block_at(theirs.x, theirs.y, theirs.z))
 	t0 = Time.get_ticks_msec()
-	while avatar.held_block != client_drop and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while avatar.held != client_drop and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if avatar.held_block != client_drop:
-		return _fail("le client devrait tenir %d, l'hôte voit %d" % [client_drop, avatar.held_block])
+	if avatar.held != client_drop:
+		return _fail("le client devrait tenir %d, l'hôte voit %d" % [client_drop, avatar.held])
 	_log("l'hôte voit le client creuser puis tenir le bloc %d" % client_drop)
 	# À son tour, l'hôte prend des planches en main (par sa barre, comme un
 	# joueur) et creuse : le client doit le voir.
@@ -639,9 +639,9 @@ func _run_host() -> void:
 	_game.server._send_inventory(host_sp)
 	player.interaction.assign_to_selected(Blocks.PLANKS)
 	t0 = Time.get_ticks_msec()
-	while host_sp.held_block() != Blocks.PLANKS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while host_sp.held_entry() != Blocks.PLANKS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if host_sp.held_block() != Blocks.PLANKS:
+	if host_sp.held_entry() != Blocks.PLANKS:
 		return _fail("le serveur ne voit pas les planches dans la main de l'hôte")
 	var dig := host_target(world.shape) + Vector3i.DOWN
 	_teleport_host(player, Vector3(dig) + HOST_DIG_FROM)
@@ -992,11 +992,11 @@ func _run_client() -> void:
 		return _fail("le bloc ramassé n'est pas dans la barre du client")
 	player.interaction.select_slot(drop_slot)
 	t0 = Time.get_ticks_msec()
-	while (host_avatar.held_block != Blocks.PLANKS or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
+	while (host_avatar.held != Blocks.PLANKS or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
 			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if host_avatar.held_block != Blocks.PLANKS:
-		return _fail("le client ne voit pas les planches dans la main de l'hôte (%d)" % host_avatar.held_block)
+	if host_avatar.held != Blocks.PLANKS:
+		return _fail("le client ne voit pas les planches dans la main de l'hôte (%d)" % host_avatar.held)
 	if int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
 		return _fail("le client n'a pas vu l'hôte creuser (geste)")
 	if host_avatar.gesture_counts.size() != 1:
@@ -1223,7 +1223,7 @@ func _run_client() -> void:
 	if not interaction.hotbar.slots.has(Blocks.drop_of(before)):
 		return _fail("le bloc ramassé n'est pas dans la barre du client")
 	interaction.flush_hotbar_sync()
-	_game.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, PackedInt32Array(SENT_HOTBAR))
+	_game.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, Array(SENT_HOTBAR))
 	if interaction.is_hotbar_sync_pending():
 		return _fail("un envoi de la barre est encore en attente")
 	_log("barre envoyée au serveur")

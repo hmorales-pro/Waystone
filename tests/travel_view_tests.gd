@@ -345,7 +345,7 @@ func _hold_a_stone() -> void:
 	var said: Array = []
 	hand.refused.connect(func(text: String) -> void: said.append(text))
 	t._set_inventory({Blocks.PASSAGE_STONE: 9, P: 9})
-	hand.setup_hotbar(PackedInt32Array([Blocks.PASSAGE_STONE, P, 0, 0, 0, 0, 0, 0, Blocks.TOTEM]), game.inventory)
+	hand.setup_hotbar([Blocks.PASSAGE_STONE, P, 0, 0, 0, 0, 0, 0, Blocks.TOTEM], game.inventory)
 	hand.select_slot(0)
 	# Un plancher en plein ciel, d'abord sans totem ; on vise la case `cell`, une planche devant soi.
 	var cell: Vector3i = s.SKY + s.BESIDE

@@ -1417,20 +1417,20 @@ func handle_home_aboard(peer_id: int, raft_id: int, cell: Vector3i) -> String:
 	return ""
 
 
-## Bloc que le joueur tient en main (case choisie de sa barre), montré aux
+## Bloc (id) ou objet (clé) que le joueur tient en main (case choisie de sa barre), montré aux
 ## autres avec sa position (ServerPlayer.network_state) s'il l'a vraiment.
 @rpc("any_peer", "call_local", "reliable")
-func request_hold(block_id: int) -> void:
+func request_hold(entry: Variant) -> void:
 	if not _admit(&"request_hold"):
 		return
-	handle_hold(_sender(), block_id)
+	handle_hold(_sender(), entry)
 
 
-func handle_hold(peer_id: int, block_id: Variant) -> String:
+func handle_hold(peer_id: int, entry: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	p.set_held_choice(block_id)
+	p.set_held_choice(entry)
 	return ""
 
 
@@ -1504,11 +1504,11 @@ func _end_emote(p: ServerPlayer) -> void:
 	emote_ended.emit(p.peer_id)
 
 
-## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
+## Barre arrangée par le joueur (sac, touches 1 à 9), blocs et objets. Simple
 ## préférence d'affichage : on la rend valide et on la garde pour la
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
 @rpc("any_peer", "call_local", "reliable")
-func request_set_hotbar(slots: PackedInt32Array) -> void:
+func request_set_hotbar(slots: Array) -> void:
 	if not _admit(&"request_set_hotbar"):
 		return
 	handle_set_hotbar(_sender(), slots)
@@ -1518,7 +1518,7 @@ func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	p.hotbar = Hotbar.sanitize(slots)
+	p.hotbar = Hotbar.sanitize(slots, p.inventory.items_registry)
 	return ""
 
 

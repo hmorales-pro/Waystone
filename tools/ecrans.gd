@@ -50,7 +50,7 @@ const PASSAGES := ["passage_sac", "passage_sac_permis", "passage_main", "passage
 ## Des bases où aller : [nom, chez qui ("" : à soi), à combien de blocs (x, z)].
 const LIEUX := [["La cabane du haut", "", Vector2i(230, -210)], ["Le moulin", "Léa", Vector2i(-90, 40)], ["La tour de guet", "", Vector2i(-600, -900)],
 	["Le phare", "Léa", Vector2i(30, 410)], ["Le refuge du bout du lac", "Bartholomé", Vector2i(1200, 80)]]
-const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
+const BARRE := [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
 var out := "/tmp"
@@ -215,8 +215,8 @@ func _partie(session: Node) -> void:
 	server.set_world_time(JOUR)
 	me.inventory.load_dict(SAC)
 	server._send_inventory(me)
-	player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
-	server.handle_set_hotbar(WS.SERVER_PEER_ID, PackedInt32Array(BARRE))
+	player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
+	server.handle_set_hotbar(WS.SERVER_PEER_ID, BARRE.duplicate())
 	player.interaction.select_slot(4)
 	me.body.health = 6
 	me.body.appetite = 3
@@ -365,7 +365,7 @@ func _passages(me: ServerPlayer) -> void:
 	if _veut("passage_main"):
 		me.inventory.load_dict({"waystone:passage_stone": 2})
 		server._send_inventory(me)
-		var barre := PackedInt32Array(BARRE)
+		var barre := BARRE.duplicate()
 		barre[0] = Blocks.PASSAGE_STONE
 		player.interaction.setup_hotbar(barre, game.inventory)
 		player.interaction.select_slot(0)
@@ -374,7 +374,7 @@ func _passages(me: ServerPlayer) -> void:
 		await _photo("passage_main")
 		me.inventory.load_dict(SAC)
 		server._send_inventory(me)
-		player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
+		player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
 	server._set_block(place, Blocks.PASSAGE_STONE)
 	await _cartes_lues() # l'annonce des pierres de passage, à sa première base
 	await _placer(Vector2(place.x + 0.5, place.z - 2.2), Vector3(place) + Vector3(0.5, 0.5, 0.5))
@@ -553,7 +553,7 @@ func _radeau(me: ServerPlayer) -> void:
 		sac.merge(SAC_A_BORD)
 		me.inventory.load_dict(sac)
 		server._send_inventory(me)
-		var barre := PackedInt32Array(BARRE)
+		var barre := BARRE.duplicate()
 		barre[0] = Blocks.SAIL
 		barre[1] = Blocks.BUNK
 		player.interaction.setup_hotbar(barre, game.inventory)

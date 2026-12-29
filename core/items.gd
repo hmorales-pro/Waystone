@@ -7,13 +7,14 @@ extends RefCounted
 ##
 ## Un objet est désigné par sa clé texte (« waystone:berries ») partout, dans
 ## les sauvegardes comme sur le réseau, jamais par un numéro. Il va dans le
-## sac, jamais dans la barre ni dans le monde.
+## sac, jamais dans le monde ; ce qui se tient (goes_in_bar) va aussi dans la barre,
+## si le joueur l'y met.
 ##
 ## Définition normalisée d'un objet (parse) :
 ## - "key", "known" (vrai) ;
 ## - "name", "one" (« une hache », dans une phrase), "single" et "several" (le
 ##   nom après un nombre : « 1 Baie », « 2 Œufs ») ;
-## - "kind" : une des WS.ITEM_KINDS (nourriture, matière, outil) ;
+## - "kind" : une des WS.ITEM_KINDS (nourriture, matière, outil, équipement) ;
 ## - "food" : crans d'appétit (0 si ce n'est pas de la nourriture) ;
 ## - "max" : nombre maximum qu'on porte (WS.STACK_MAX par défaut) ;
 ## - "tool" : {family, effect, extra}, {} sans effet (effet inconnu compris) ;
@@ -123,6 +124,12 @@ static func kind(key: String, reg: Variant = null) -> String:
 ## Crans d'appétit rendus par l'objet (0 : ce n'est pas de la nourriture).
 static func food_value(key: String, reg: Variant = null) -> int:
 	return def(key, reg)["food"]
+
+
+## Vrai si l'objet se tient en main, et va donc dans la barre : une provision, un outil,
+## ou ce qui sert dans la main (longue-vue). Ni une matière, ni un objet inconnu.
+static func goes_in_bar(key: String, reg: Variant = null) -> bool:
+	return is_known(key, reg) and kind(key, reg) in WS.ITEM_KINDS_IN_HAND
 
 
 ## Outil : {family, effect, extra} ; {} si ce n'en est pas un, ou si son effet

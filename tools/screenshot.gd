@@ -2102,7 +2102,7 @@ func _learn_shots(game: Node, player: Player) -> void:
 	var server: GameServer = game.server
 	var hand := player.interaction
 	var sp: ServerPlayer = server.get_player(WS.SERVER_PEER_ID)
-	var bar_before := PackedInt32Array(hand.hotbar.slots)
+	var bar_before := hand.hotbar.slots.duplicate()
 	var pitch_before := player.head.rotation.x
 	hud.learning_shown = true
 	hud.set_pistes_shown(true)
@@ -2200,7 +2200,7 @@ func _piste_shots(game: Node, player: Player) -> void:
 	var feet := Vector3i(player.global_position.floor())
 	var cell := _ground_cell(game.world, Vector2i(feet.x, feet.z - PISTE_BREAK_AHEAD)) + Vector3i.DOWN
 	var original: int = game.world.get_block(cell)
-	var bar_before := PackedInt32Array(player.interaction.hotbar.slots)
+	var bar_before := player.interaction.hotbar.slots.duplicate()
 	var refusal := server.handle_break(me, cell)
 	if refusal != "":
 		_failures += 1

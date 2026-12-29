@@ -94,8 +94,12 @@ const WORLDGEN_VERSION := 2
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
 ## receive_tree_fell, et world_info["stumps"]) ;
 ## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
-## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift)).
-const PROTOCOL_VERSION := 45
+## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift) ;
+## 46 : laissé à un autre chantier ;
+## 47 : en main et sur soi. Un objet dans la barre et dans la main, par sa clé : request_set_hotbar,
+## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
+## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur).
+const PROTOCOL_VERSION := 47
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1413,7 +1417,10 @@ const ITEMS_CONTENT_PATH := "res://content/waystone/items.json"
 const ITEM_KIND_FOOD := "food"
 const ITEM_KIND_MATERIAL := "material"
 const ITEM_KIND_TOOL := "tool"
-const ITEM_KINDS: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_MATERIAL, ITEM_KIND_TOOL]
+const ITEM_KIND_GEAR := "gear"
+const ITEM_KINDS: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_MATERIAL, ITEM_KIND_TOOL, ITEM_KIND_GEAR]
+## Celles qui se tiennent en main et vont dans la barre (Items.goes_in_bar).
+const ITEM_KINDS_IN_HAND: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_TOOL, ITEM_KIND_GEAR]
 const ITEM_KIND_DEFAULT := ITEM_KIND_MATERIAL
 ## Crans d'appétit d'une nourriture : de 1 à toute la jauge (BODY_APPETITE_MAX).
 const ITEM_FOOD_MAX := 10

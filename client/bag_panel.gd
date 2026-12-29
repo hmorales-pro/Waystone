@@ -6,10 +6,10 @@ extends CenterContainer
 ##   qu'en dit le carnet), écrit en bas : jamais une bulle sur la case d'à côté. Un
 ##   clic met le bloc à la place choisie de la barre (touches 1 à 9 pour en
 ##   changer, la 9 garde le totem). Dessous, ce qui n'est pas un bloc
-##   (Items, jalon 10) et ne va pas dans la barre : « Provisions et
-##   trouvailles » (avec un bouton « Manger » sur la nourriture là où l'appétit
-##   compte), puis « Outils » ; chaque section seulement si elle a quelque
-##   chose.
+##   (Items, jalon 10) : « Provisions et trouvailles » (avec un bouton « Manger »
+##   sur la nourriture là où l'appétit compte), puis « Outils » ; chaque section
+##   seulement si elle a quelque chose. Ce qui se tient en main (Items.goes_in_bar)
+##   va dans la barre d'un clic, comme un bloc ; une matière, non.
 ## - Fabrication : toutes les recettes (Recipes), chaque ingrédient en
 ##   « possédé/requis » (gras s'il y en a assez, sinon pâle avec où le
 ##   trouver), ce qu'elle attend (« une fois la Pierre-Mère embrasée ») ou le poste qui
@@ -64,8 +64,8 @@ const PROVISION_HEIGHT := 46.0
 const PROVISION_ICON_SIZE := Vector2(34, 34)
 ## Sous les provisions, dans un monde sans appétit.
 const NO_HUNGER_NOTE := "Dans ce monde, on n'a pas besoin de manger. Les bêtes, elles, aiment bien."
-## Sous les outils : ils ne vont pas dans la barre, rien n'est à choisir.
-const TOOLS_NOTE := "Un outil sert de lui-même, sans quitter le sac, et ne s'use pas."
+## Sous les outils : les avoir suffit, en main ou pas.
+const TOOLS_NOTE := "Un outil sert de lui-même, même au fond du sac, et ne s'use pas."
 ## Ce que fait un outil, d'après son effet (Items, « tool ») : après les blocs
 ## de sa famille (« Hache — tronc : ce qui est au-dessus vient aussi »).
 const TOOL_EFFECT_TEXTS := {
@@ -73,7 +73,7 @@ const TOOL_EFFECT_TEXTS := {
 	WS.TOOL_EFFECT_BEHIND: "ce qui est derrière vient aussi",
 }
 ## En tête du sac (la place choisie est soulignée dans la barre, dessous), et en bas.
-const TARGET_TEXT := "Clique sur un bloc pour l'avoir sous la main."
+const TARGET_TEXT := "Clique sur ce que tu veux avoir sous la main."
 const TARGET_TOTEM_TEXT := "Cette place garde le totem : choisis-en une autre, en bas."
 const HOVER_TEXT := "Survole un bloc pour savoir d'où il vient."
 ## Lignes gardées pour ce texte : rien ne bouge sous la souris quand il en prend deux.
@@ -362,9 +362,9 @@ func item_keys(tools: bool) -> Array[String]:
 	return out
 
 
-## Clic sur un bloc du sac : il va dans la case choisie de la barre.
-func click_item(id: int) -> bool:
-	return interaction.assign_to_selected(id)
+## Clic sur un bloc ou un objet du sac : il va dans la case choisie de la barre.
+func click_item(entry: Variant) -> bool:
+	return interaction.assign_to_selected(entry)
 
 
 ## D'où vient une entrée : « Mousse luisante — se trouve : marais », « Baies — se
@@ -419,11 +419,11 @@ func _refresh() -> void:
 	if not visible or inventory == null or interaction == null:
 		return
 	var slot := interaction.selected_slot
-	var block := interaction.get_selected_block()
+	var chosen: Variant = interaction.get_selected()
 	_target_label.text = TARGET_TOTEM_TEXT if slot == Hotbar.TOTEM_SLOT else TARGET_TEXT
-	_clear_button.visible = slot != Hotbar.TOTEM_SLOT and block != Blocks.AIR
+	_clear_button.visible = slot != Hotbar.TOTEM_SLOT and not Hotbar.is_empty_entry(chosen)
 	if _clear_button.visible:
-		_clear_button.text = "Ôter « %s » de la barre" % Blocks.get_display_name(block)
+		_clear_button.text = "Ôter « %s » de la barre" % Items.entry_name(chosen)
 	var key := str([inventory.to_network(), interaction.hotbar.slots, slot])
 	if key != _shown:
 		_shown = key
@@ -743,7 +743,7 @@ func _make_item(id: int) -> Button:
 	box.add_child(swatch)
 	var name_label := _item_label(Blocks.get_display_name(id))
 	box.add_child(name_label)
-	var in_bar := interaction.hotbar.slots.find(id)
+	var in_bar := interaction.hotbar.find(id)
 	var count_label := _item_label(str(count) if in_bar < 0 else "%d · touche %d" % [count, in_bar + 1])
 	if in_bar >= 0:
 		count_label.theme_type_variation = UiStyle.DONE_LABEL
@@ -760,20 +760,25 @@ func _unhover(entry: Variant) -> void:
 		hover(null)
 
 
-## Case d'un objet qui n'est pas un bloc (`columns` par ligne) : icône, nom et
-## nombre. On ne la met pas dans la barre : ce n'est pas un bouton ; de la
-## nourriture, là où l'appétit compte, a le sien (« Manger »).
-func _make_provision(key: String, columns: int) -> PanelContainer:
+## Case d'un objet qui n'est pas un bloc (`columns` par ligne) : icône, nom, nombre et
+## touche de la barre. Ce qui se tient en main s'y range d'un clic (la case est alors un
+## bouton) ; de la nourriture, là où l'appétit compte, a aussi le sien (« Manger »).
+func _make_provision(key: String, columns: int) -> Control:
 	var count := inventory.get_item(key)
-	var cell := PanelContainer.new()
+	var pick := Items.goes_in_bar(key)
+	var cell: Control = Button.new() if pick else PanelContainer.new()
 	cell.name = "Provision_%s" % node_key(key)
 	cell.custom_minimum_size = Vector2(
 		(grid_width(COLUMNS) - (columns - 1) * SEPARATION) / columns, PROVISION_HEIGHT)
 	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cell.theme_type_variation = UiStyle.ROW
+	cell.theme_type_variation = UiStyle.TILE_BUTTON if pick else UiStyle.ROW
 	var line := HBoxContainer.new()
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(line)
+	if pick:
+		cell.focus_mode = Control.FOCUS_NONE
+		(cell as Button).pressed.connect(func() -> void: click_item(key))
+		line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, UiStyle.ROW_MARGIN)
 	var icon := ItemIcons.swatch(key, PROVISION_ICON_SIZE)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(icon)
@@ -788,8 +793,18 @@ func _make_provision(key: String, columns: int) -> PanelContainer:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.size_flags_vertical = Control.SIZE_FILL
 	line.add_child(name_label)
-	if Items.max_of(key) > 1: # un outil : l'avoir ou pas, le nombre ne dit rien
-		line.add_child(_item_label(str(count)))
+	var in_bar := interaction.hotbar.find(key)
+	# Un outil : l'avoir ou pas, le nombre ne dit rien.
+	var said := PackedStringArray([str(count)] if Items.max_of(key) > 1 else [])
+	if in_bar >= 0:
+		said.append("touche %d" % (in_bar + 1))
+	if not said.is_empty():
+		var count_label := _item_label("\n".join(said))
+		count_label.add_theme_constant_override("line_spacing", -4)
+		if in_bar >= 0:
+			count_label.theme_type_variation = UiStyle.DONE_LABEL
+		count_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		line.add_child(count_label)
 	var food := Items.food_value(key)
 	if food > 0 and rules.appetite_enabled():
 		var button := Button.new()

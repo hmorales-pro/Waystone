@@ -1876,8 +1876,8 @@ static func item_notice(key: String, n: int) -> String:
 
 ## Nom affiché pour la case `i` de la barre.
 func slot_name(i: int) -> String:
-	var id := player.interaction.hotbar.slots[i]
-	return "rien ici (%s : sac)" % KeyLabels.of("toggle_bag") if id == Blocks.AIR else Blocks.get_display_name(id)
+	var entry: Variant = player.interaction.hotbar.slots[i]
+	return "rien ici (%s : sac)" % KeyLabels.of("toggle_bag") if Hotbar.is_empty_entry(entry) else Items.entry_name(entry)
 
 
 ## Compte de chaque place de la barre (pour les tests), "" s'il n'y a rien à compter.

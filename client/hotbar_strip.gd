@@ -1,7 +1,8 @@
 class_name HotbarStrip
 extends Control
 ## Ce qu'on a sous la main, en bas de l'écran : un coup de pinceau crème, et dessus
-## les seuls blocs que l'on possède, celui qu'on tient plus grand et souligné d'ocre.
+## les seuls blocs et objets que l'on possède, celui qu'on tient plus grand et souligné
+## d'ocre.
 ## Le numéro sous chacun est celui de sa touche. Un compte se montre pour le bloc
 ## tenu, et un moment pour celui qui vient de changer ; sac ouvert, les neuf places se
 ## montrent, avec tous les comptes : c'est là qu'on les remplit.
@@ -33,7 +34,7 @@ const BRISTLES: Array[Vector2] = [Vector2(-0.36, 10.0), Vector2(-0.14, 26.0), Ve
 const COUNT_TIME := 2.5
 const GHOST := 0.35
 
-var slots := PackedInt32Array()
+var slots := [] # AIR, id de bloc ou clé d'objet (Hotbar)
 var chosen := 0
 var inventory: Inventory
 ## Sac ouvert : les neuf places, et tous les comptes.
@@ -43,8 +44,8 @@ var full := false:
 			full = v
 			refresh()
 var places: Array[Dictionary] = [] # {panel, swatch, count, key}
-var _counted := {} # bloc -> nombre au dernier relevé
-var _count_until := {} # bloc -> jusqu'à quand son compte se montre (ms)
+var _counted := {} # entrée -> nombre au dernier relevé
+var _count_until := {} # entrée -> jusqu'à quand son compte se montre (ms)
 var _stroke_from := 0.0
 var _stroke_to := 0.0
 
@@ -87,7 +88,7 @@ func _ready() -> void:
 
 
 ## La barre `p_slots`, sa case choisie et ce que contient le sac.
-func show_slots(p_slots: PackedInt32Array, p_chosen: int, p_inventory: Inventory) -> void:
+func show_slots(p_slots: Array, p_chosen: int, p_inventory: Inventory) -> void:
 	slots = p_slots
 	chosen = p_chosen
 	inventory = p_inventory
@@ -96,9 +97,9 @@ func show_slots(p_slots: PackedInt32Array, p_chosen: int, p_inventory: Inventory
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
-	for id: int in _count_until:
-		if now >= int(_count_until[id]):
-			_count_until.erase(id)
+	for entry: Variant in _count_until:
+		if now >= int(_count_until[entry]):
+			_count_until.erase(entry)
 			refresh()
 			return
 
@@ -108,27 +109,31 @@ func is_shown(i: int) -> bool:
 	return full or i == chosen or has(slots[i])
 
 
-func has(id: int) -> bool:
-	return id != Blocks.AIR and (Blocks.is_unlimited(id) or (inventory != null and inventory.has(id)))
+func has(entry: Variant) -> bool:
+	return not Hotbar.is_empty_entry(Hotbar.shown_in_hand(entry, inventory))
+
+
+## Vrai si `entry` se compte : ni le vide, ni le totem, ni ce qu'on a en un seul exemplaire.
+static func is_counted(entry: Variant) -> bool:
+	return Items.max_of(entry) > 1 if entry is String else entry != Blocks.AIR and not Blocks.is_unlimited(entry)
 
 
 ## Le compte de la place `i`, montré ou non ; "" sans rien (ni zéro, ni signe).
 func count_text(i: int) -> String:
-	var id := slots[i]
-	return "" if not has(id) or Blocks.is_unlimited(id) else str(inventory.get_count(id))
+	return str(inventory.count_of(slots[i])) if is_counted(slots[i]) and has(slots[i]) else ""
 
 
 func refresh() -> void:
 	if slots.size() != places.size() or inventory == null:
 		return
 	var now := Time.get_ticks_msec()
-	for id in slots:
-		if id == Blocks.AIR or Blocks.is_unlimited(id):
+	for entry: Variant in slots:
+		if not is_counted(entry):
 			continue
-		var n := inventory.get_count(id)
-		if _counted.has(id) and _counted[id] != n and n > 0:
-			_count_until[id] = now + int(COUNT_TIME * 1000.0)
-		_counted[id] = n
+		var n := inventory.count_of(entry)
+		if _counted.has(entry) and _counted[entry] != n and n > 0:
+			_count_until[entry] = now + int(COUNT_TIME * 1000.0)
+		_counted[entry] = n
 	var shown := range(slots.size()).filter(is_shown)
 	var wide := shown.size() * PLACE.x + maxi(shown.size() - 1, 0) * GAP
 	if not full:
@@ -147,27 +152,27 @@ func refresh() -> void:
 			x += CHOSEN_ROOM
 		panel.position = Vector2(x, _sag(x + PLACE.x * 0.5) + (0.0 if full else UNEVEN[i]))
 		panel.mouse_filter = Control.MOUSE_FILTER_STOP if full else Control.MOUSE_FILTER_IGNORE
-		panel.tooltip_text = "%d : %s" % [i + 1, Blocks.get_display_name(slots[i]) if slots[i] != Blocks.AIR else "rien"]
+		panel.tooltip_text = "%d : %s" % [i + 1, Items.entry_name(slots[i]) if not Hotbar.is_empty_entry(slots[i]) else "rien"]
 		x += PLACE.x + GAP + (CHOSEN_ROOM if held and not full else 0.0)
 		_dress(place, i, held, now)
 	queue_redraw()
 
 
 func _dress(place: Dictionary, i: int, held: bool, now: int) -> void:
-	var id := slots[i]
+	var entry: Variant = slots[i]
 	var swatch: BlockSwatch = place["swatch"]
 	var side := ICON_CHOSEN if held else ICON
-	swatch.set_block(id)
+	swatch.set_entry(entry)
 	swatch.size = Vector2(side, side)
 	swatch.position = Vector2((PLACE.x - side) * 0.5, PLACE.y - 21.0 - side - (2.0 if held else 0.0))
-	swatch.modulate.a = 1.0 if has(id) else GHOST
+	swatch.modulate.a = 1.0 if has(entry) else GHOST
 	var key: Label = place["key"]
 	key.size = Vector2(PLACE.x, 0.0)
 	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	key.position = Vector2(0.0, PLACE.y - 20.0)
 	var count: Label = place["count"]
 	count.text = count_text(i)
-	count.visible = not count.text.is_empty() and (held or full or now < int(_count_until.get(id, 0)))
+	count.visible = not count.text.is_empty() and (held or full or now < int(_count_until.get(entry, 0)))
 	count.reset_size()
 	count.position = Vector2(PLACE.x - 1.0 - count.size.x + (5.0 if held else 0.0), PLACE.y - 21.0 - count.size.y + 5.0)
 
@@ -193,7 +198,7 @@ func _draw() -> void:
 		var at := panel.position + Vector2(PLACE.x * 0.5, PLACE.y - 24.0)
 		if i == chosen:
 			_underline(at)
-		if slots[i] == Blocks.AIR: # une place libre : un rond à la plume
+		if Hotbar.is_empty_entry(slots[i]): # une place libre : un rond à la plume
 			draw_arc(at - Vector2(0.0, 18.0), 9.0, 0.3, TAU - 0.35, 20, Color(UiStyle.INK_SOFT, 0.55), 1.6, true)
 
 

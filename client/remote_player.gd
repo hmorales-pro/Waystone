@@ -33,8 +33,8 @@ var nickname := ""
 var world: World
 var rafts: Dictionary = {}
 var avatar: Passeur
-## Bloc tenu (validé : posable, ou AIR).
-var held_block := Blocks.AIR
+## Bloc (id) ou objet (clé) tenu (validé : Hotbar.held_of ; AIR : rien).
+var held: Variant = Blocks.AIR
 ## Gestes reçus (geste -> nombre), pour les tests.
 var gesture_counts := {}
 ## Émotes reçues (clé -> nombre), pour les tests.
@@ -129,7 +129,7 @@ func _build(appearance: Dictionary) -> void:
 	add_child(_label)
 
 
-## Nouvel état reçu : [peer_id, position, yaw, pitch, bloc tenu, radeau sous
+## Nouvel état reçu : [peer_id, position, yaw, pitch, ce qu'il tient, radeau sous
 ## ses pieds, position dans le repère de ce radeau] (les trois derniers
 ## facultatifs).
 func set_state(state: Array) -> void:
@@ -139,7 +139,7 @@ func set_state(state: Array) -> void:
 	_target_yaw = float(state[2])
 	_target_pitch = float(state[3])
 	if state.size() >= 5:
-		set_held(int(state[4]))
+		set_held(state[4])
 	var carrier := _carrier_of(state)
 	if carrier != _carrier:
 		_samples.clear()
@@ -226,16 +226,11 @@ func clock() -> float:
 	return _clock
 
 
-## Bloc tenu, s'il est valide (sinon main vide) : ce qui arrive du réseau
+## Ce qu'il tient, s'il se tient (sinon main vide) : ce qui arrive du réseau
 ## n'est jamais affiché sans vérification.
-func set_held(id: int) -> void:
-	held_block = id if is_valid_held(id) else Blocks.AIR
-	avatar.set_held(held_block)
-
-
-## Vrai si `id` peut être tenu en main (AIR, ou un bloc qu'on pose).
-static func is_valid_held(id: int) -> bool:
-	return id == Blocks.AIR or (Blocks.is_valid(id) and (Blocks.is_placeable(id) or Blocks.is_unlimited(id)))
+func set_held(entry: Variant) -> void:
+	held = Hotbar.held_of(entry)
+	avatar.set_held(held if held is int else Blocks.AIR)
 
 
 ## Geste accepté par le serveur (WS.GESTURES) ; un geste inconnu est ignoré.
