@@ -114,6 +114,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_mother(state: Dictionary, event: String) : authority, call_local, reliable, 0",
 	"receive_night_passed(morning: float) : authority, call_local, reliable, 0",
 	"receive_player_emote(peer_id: int, key: String) : authority, call_local, reliable, 0",
+	"receive_player_equipment(peer_id: int, worn: Dictionary) : authority, call_local, reliable, 0",
 	"receive_player_gesture(peer_id: int, gesture: int) : authority, call_local, unreliable, 0",
 	"receive_player_joined(entry: Dictionary) : authority, call_local, reliable, 0",
 	"receive_player_left(peer_id: int) : authority, call_local, reliable, 0",
@@ -23590,7 +23591,7 @@ func _test_hotbar_saved() -> void:
 	if p2 == null:
 		return
 	check(_game.server.get_player(me).hotbar == expected, "barre relue par le serveur")
-	check(p2.interaction.hotbar.slots == expected, "barre reçue à l'arrivée (world_info) : %s" % p2.interaction.hotbar.slots)
+	check(p2.interaction.hotbar.slots == expected, "barre reçue à l'arrivée (world_info) : %s" % [p2.interaction.hotbar.slots])
 
 
 ## Écart perçu entre deux couleurs, de 0 à 1 (approximation « redmean » : le
