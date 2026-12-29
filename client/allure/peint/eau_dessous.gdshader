@@ -32,7 +32,11 @@ void fragment() {
 	float soleil = pow(max(dot(normalize(vec3(d.x, d.y * 1.15, d.z)), allure_soleil.xyz), 0.0), 26.0) * allure_soleil.w * (1.0 - allure_heure.z * 0.7);
 	ciel += vec3(1.0, 0.93, 0.70) * (soleil * 0.9 + filet * 0.22 * (1.0 - allure_heure.z));
 	ALBEDO = mix(c, ciel, fenetre) + vec3(1.0, 0.90, 0.66) * soleil * 0.25;
-	ALPHA = mix(1.0, 0.62, fenetre);
+	// Plus bas que la mer, c'est la paroi d'une poche d'air ou d'un trou de la grève : on
+	// voit au travers, avec un filet de lumière.
+	float paroi = step(0.02, PE_MER - monde.y);
+	ALBEDO = mix(ALBEDO, eau * 1.25 + vec3(0.06), paroi);
+	ALPHA = mix(mix(1.0, 0.62, fenetre), 0.14 + 0.34 * filet, paroi);
 	pe_touche = 0.0;
 	pe_feuille = vec4(0.0);
 	vec4 br = pe_dans_l_eau(monde, CAMERA_POSITION_WORLD);

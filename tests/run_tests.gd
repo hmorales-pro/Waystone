@@ -27154,8 +27154,11 @@ func _test_relief_water_sheets() -> void:
 	ouvert.set_block(trou, Blocks.AIR, Blocks.WATER)
 	var creuse := ReliefMesh.new()
 	creuse.build(shape, ouvert, large)
-	check(perce.wpos.size() / 3 > 2 and creuse.wpos.size() == perce.wpos.size() + 5 * 6,
-		"trou dans l'eau : cinq faces de plus (%d, %d sommets)" % [perce.wpos.size(), creuse.wpos.size()])
+	var debout := 0
+	for i in range(0, creuse.wpos.size(), 3):
+		debout += int(absf((creuse.wpos[i + 1] - creuse.wpos[i]).cross(creuse.wpos[i + 2] - creuse.wpos[i]).normalized().y) < 0.05)
+	check(perce.wpos.size() / 3 > 2 and creuse.wpos.size() > perce.wpos.size() and debout == 0,
+		"trou dans l'eau : la nappe y descend, sans une paroi debout (%d, %d sommets, %d)" % [perce.wpos.size(), creuse.wpos.size(), debout])
 	ReliefMesh._nappe = avant
 	# Tout bloc plein est montré par quelqu'un.
 	for id in range(1, Blocks.COUNT):

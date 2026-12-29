@@ -34,6 +34,7 @@ float brosse(vec2 p, float pas, float t) {
 
 void fragment() {
 	vec2 xz = monde.xz;
+	float pan = abs(normalize(cross(dFdx(monde), dFdy(monde))).y); // 1 : à plat ; 0 : debout
 	float t = TIME;
 	float dist = distance(monde, CAMERA_POSITION_WORLD);
 	vec2 uv = (xz - peint_carte.xy) / peint_carte.z;
@@ -205,6 +206,16 @@ void fragment() {
 		}
 		e = max(e, trait * smoothstep(0.25, 0.7, prof));
 	}
+	// Au bord d'un trou à sec, l'eau s'arrondit et descend jusqu'à lui (ReliefMesh,
+	// _nappe_penchee), un ourlet d'écume à son pied.
+	float versant = PE_MER - monde.y;
+	if (versant > 0.01) {
+		float mince = monde.y - PE_MER - lu.r + 0.035 * sin(t * 0.8 + a * 11.0);
+		float penche = step(0.08, pan) * step(pan, 0.985);
+		float k = smoothstep(0.02, 0.22, versant); // elle part de l'eau d'à côté, son écume aussi
+		e = mix(e, penche * (1.0 - smoothstep(0.56, 0.74, mince + (fin - 0.5) * 0.26)), k);
+		lisse = mix(lisse, penche * (1.0 - smoothstep(0.20, 0.36, mince)), k); // sous le sable
+	}
 	e = max(e, mousse_ * 0.94);
 	vec3 blanc = ecume * lum * 1.05;
 	// De près et de haut, l'eau laisse voir : le fond a déjà pris sa couleur
@@ -214,6 +225,8 @@ void fragment() {
 	voile = min(voile, mix(1.0, 0.24, clair_));
 	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);
 	al = mix(al, 0.98, f);
+	// Le dessus d'une poche creusée au fond de la mer, vu d'en haut : rien qu'un reflet.
+	al *= 1.0 - 0.90 * step(0.5, versant) * step(0.985, pan) * step(PE_MER, CAMERA_POSITION_WORLD.y);
 	ALBEDO = vec3(0.0);
 	EMISSION = mix(c + eclat, blanc, clamp(e, 0.0, 1.0) * 0.92);
 	ALPHA = mix(al, 0.96, e) * (1.0 - lisse);
