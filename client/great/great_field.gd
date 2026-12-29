@@ -136,6 +136,16 @@ func aim(from: Vector3, dir: Vector3, length: float) -> float:
 	return nest.ray(from, dir.normalized(), length) if is_lying() else INF
 
 
+## Le point `p` est-il dans son corps, couché ?
+func fills(p: Vector3) -> bool:
+	return is_lying() and nest.fills(p)
+
+
+## Ses pieds, en `p`, sont-ils sur lui ?
+func carries(p: Vector3) -> bool:
+	return is_lying() and absf(p.y - nest.top_at(p.x, p.z)) <= WS.AVATAR_GROUND_PROBE
+
+
 ## On l'a touché : une oreille bouge, et c'est tout.
 func touch() -> void:
 	if actor != null:

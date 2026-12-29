@@ -402,9 +402,35 @@ func _test_player() -> void:
 		t.check(field.place(GreatBeasts.DRAGON) == null, "itinéraire illisible : elle n'est plus là")
 		game.server.request_great(GreatBeasts.TURTLE, "greet", 0.0)
 		t.check(field.place(GreatBeasts.TURTLE) != null, "une demande ne change rien encore")
+	if field != null:
+		await _laid(keeper)
+		_check_around(game, field, keeper.nest)
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
+
+
+## Ce que le joueur voit autour de lui quand il est couché : la caméra de dos s'arrête
+## contre lui, et qui se tient sur son dos a les pieds posés.
+func _check_around(game: Node, field: GreatField, nest: DragonNest) -> void:
+	var at := nest.place.origin
+	field.set_process(false)
+	field.nest = nest
+	field._body = StaticBody3D.new()
+	field.add_child(field._body)
+	field.beasts[GreatBeasts.DRAGON] = {"activity": GreatRoute.Activity.ASLEEP, "route": GreatRoute.standing(at, 1.0), "passengers": [], "scene": null, "flight": null, "next": null}
+	var rig: CameraRig = game.local_player.camera_rig
+	var inside := nest.place * (nest.body.rings[12][0] as Vector3)
+	var from := Vector3(inside.x, nest.top_at(inside.x, inside.z) + 2.0, inside.z)
+	t.check(absf(rig._ray_distance(from, Vector3.DOWN, 6.0) - 2.0) < 0.2, "la caméra de dos s'arrête contre lui (%.1f blocs)" % rig._ray_distance(from, Vector3.DOWN, 6.0))
+	t.check(rig._solid_at(inside), "celle du mode photo n'entre pas dans son corps")
+	var other: RemotePlayer = game._add_remote_player({"id": 77, "nickname": "Bo", "state": [77, at + Vector3.UP * 30.0, 0.0, 0.0]})
+	var back := Vector3(inside.x, nest.top_at(inside.x, inside.z) + 0.01, inside.z)
+	other._probe_valid = false
+	other._probe(back)
+	t.check(other._ground, "un autre joueur, debout sur son dos, est au sol")
+	other._probe(back + Vector3.UP * 1.5)
+	t.check(not other._ground, "au-dessus, il saute")
 
 
 # --- Le dragon (étape G3) ----------------------------------------------------------------
