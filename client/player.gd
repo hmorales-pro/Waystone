@@ -841,7 +841,7 @@ func totem_refusal(pos: Vector3i) -> String:
 			return TOTEM_NEAR_BASE % bases[id]["name"]
 	var zone := BaseZone.rect(pos)
 	if great_field != null and zone.intersects(great_field.kept_columns()):
-		return GameServer.refusal_text(GreatKeeper.NEAR_REFUSAL)
+		return GameServer.refusal_text(GreatKeeper.NEAR_AWAKE_REFUSAL if great_field.is_awake() else GreatKeeper.NEAR_REFUSAL)
 	for g in waystones.guard_rects():
 		if zone.intersects(g):
 			return TOTEM_NEAR_STONE

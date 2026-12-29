@@ -4,18 +4,21 @@ extends RefCounted
 ## (DragonPose.flying), dont chaque sommet suit un ou deux os (dragon_os.gdshaderinc).
 ## Tout est modelé ici. Pur : se calcule dans un fil.
 ##   CUSTOM0 : os, second os, part du second, matière (Kind)
-##   CUSTOM1 : lauze : place sur elle (large, long) et son numéro ; mousse : son milieu ;
-##             œil : place sur l'iris
+##   CUSTOM1 : lauze : place sur elle (large, long) et son numéro ; mousse : son milieu, et
+##             quand elle tombe (STAYS : jamais) ; œil : place sur l'iris
 
 enum Kind { STONE, LAUZE, HEAD, EYE, LID, MOSS, FLOWER, WING_BONE }
 
-## Côtés d'un fuseau, tours entre deux anneaux, détails ; par finesse : loin, basse, moyenne, haute.
+## Côtés d'un fuseau, tours entre deux anneaux, détails, côtés et rangs des yeux et des
+## paupières, du jardin ; par finesse : loin, basse, moyenne, haute.
 const FINE := [
-	{"sides": 4, "skip": 3, "small": false, "moss": 0, "flowers": 0},
-	{"sides": 9, "skip": 1, "small": true, "moss": 10, "flowers": 10},
-	{"sides": 14, "skip": 1, "small": true, "moss": 20, "flowers": 30},
-	{"sides": 20, "skip": 1, "small": true, "moss": 26, "flowers": 46},
+	{"sides": 4, "skip": 3, "small": false, "moss": 0, "flowers": 0, "eyes": [8, 3], "garden": [8, 2]},
+	{"sides": 9, "skip": 1, "small": true, "moss": 10, "flowers": 10, "eyes": [10, 4], "garden": [14, 5]},
+	{"sides": 14, "skip": 1, "small": true, "moss": 20, "flowers": 30, "eyes": [14, 5], "garden": [14, 5]},
+	{"sides": 20, "skip": 1, "small": true, "moss": 26, "flowers": 46, "eyes": [20, 5], "garden": [14, 5]},
 ]
+## Mousse qui ne tombe pas à son réveil.
+const STAYS := 2.0
 const HEAD_LOFT := [[1.0, -0.02, 0.42, 0.44], [0.66, 0.04, 0.78, 0.78], [0.2, 0.1, 0.98, 0.98], [-0.3, 0.09, 0.98, 0.96],
 	[-0.72, -0.02, 0.86, 0.80], [-1.1, -0.13, 0.76, 0.66], [-1.5, -0.17, 0.73, 0.60], [-1.84, -0.17, 0.62, 0.52], [-2.06, -0.17, 0.40, 0.34], [-2.16, -0.17, 0.14, 0.12]]
 const PETALS: Array[Color] = [Color("fbf3dc"), Color("f0c85a"), Color("b79ad6"), Color("e79a86")]
@@ -268,27 +271,29 @@ func _head() -> void:
 		_bone = Vector3(bone + 1 + s, bone + 1 + s, 0)
 		var ear := _rest[bone + 1 + s] * Transform3D(Basis(Vector3.UP, 0.42 * x) * Basis(Vector3.RIGHT, 0.42) * Basis(Vector3.BACK, -0.5 * x), Vector3.ZERO)
 		_slate(ear, [Vector2(-0.18, 0), Vector2(0.18, 0), Vector2(0.4, 0.55), Vector2(0.36, 1.15), Vector2(0.06, 1.75), Vector2(-0.26, 1.2), Vector2(-0.34, 0.5)], 0.08, Vector4(0.5, 0.5, 40 + s, 0))
-		if not _fine["small"]:
-			continue
+		var n: int = _fine["eyes"][0]
+		var rows: int = _fine["eyes"][1]
 		var lid := _rest[DragonPose.BONE_LID + s]
 		_kind = Kind.EYE
 		_bone = Vector3(bone, bone, 0)
-		_eyeball(lid, DragonPose.EYE_SIZE, sides)
+		_eyeball(lid, DragonPose.EYE_SIZE, n, rows)
 		_kind = Kind.LID
 		_bone = Vector3(DragonPose.BONE_LID + s, DragonPose.BONE_LID + s, 0)
-		_ball(lid.origin, lid.basis * Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ONE * DragonPose.EYE_SIZE * 1.045, sides, 5, Vector4.ZERO, true)
+		# Ses pans plats passent au large de l'œil : moins il y en a, plus elle est grande.
+		var wide := 1.02 / (cos(PI / n) * cos(PI / 4.0 / rows))
+		_ball(lid.origin, lid.basis * Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ONE * DragonPose.EYE_SIZE * wide, n, rows, Vector4.ZERO, true)
 
 
 ## L'œil : une demi-boule dont l'iris se peint d'après l'écart à son axe.
-func _eyeball(f: Transform3D, r: float, n: int) -> void:
+func _eyeball(f: Transform3D, r: float, n: int, rows: int) -> void:
 	var first := _p.size()
-	for i in 6:
-		var a := PI * 0.5 * i / 5.0
+	for i in rows + 1:
+		var a := PI * 0.5 * i / rows
 		for j in n + 1:
 			var t := TAU * j / n
 			var d := Vector3(sin(a) * cos(t), sin(a) * sin(t), -cos(a))
 			_vertex(f.origin + f.basis * d * r, f.basis * d, Vector4(d.x, d.y, 0, 0))
-	for i in 5:
+	for i in rows:
 		for j in n:
 			var a := first + i * (n + 1) + j
 			_quad(a, a + n + 1, a + n + 2, a + 1)
@@ -321,9 +326,9 @@ func _moss() -> void:
 		var s := _rng.randf_range(0.45, 1.0) * (0.35 + _rest[i].basis.x.length() * 0.45)
 		var b := Basis(Quaternion(Vector3.UP, up))
 		_ball(o[0], b, Vector3(s, s * 0.34, s * _rng.randf_range(0.8, 1.2)), 7, 3, Vector4(o[0].x, o[0].y, o[0].z, _rng.randf()))
-	if _fine["small"]: # le jardin du creux
-		_bone = Vector3(DragonPose.BONE_GARDEN, DragonPose.BONE_GARDEN, 0)
-		_ball(Vector3.ZERO, Basis.IDENTITY, DragonBody.GARDEN[1], 14, 5, Vector4(0, 0, 0, 0.2), true)
+	# Le jardin du creux : on y marche, il reste.
+	_bone = Vector3(DragonPose.BONE_GARDEN, DragonPose.BONE_GARDEN, 0)
+	_ball(Vector3.ZERO, Basis.IDENTITY, DragonBody.GARDEN[1], _fine["garden"][0], _fine["garden"][1], Vector4(0, 0, 0, STAYS), true)
 	_kind = Kind.FLOWER
 	for k in int(_fine["flowers"]):
 		_tint = PETALS[k % PETALS.size()]

@@ -383,6 +383,8 @@ func receive_world_info(info: Dictionary) -> void:
 		great_field.others = remote_players
 		great_field.sky = sky
 		add_child(great_field)
+		for id: int in remote_players:
+			remote_players[id].great_field = great_field
 		great_field.setup(info["great"])
 		local_player.great_field = great_field
 	if info.get("great_new") == true:
@@ -886,6 +888,7 @@ func _add_remote_player(entry: Dictionary) -> RemotePlayer:
 	var nickname := str(entry.get("nickname", ""))
 	var rp := RemotePlayer.new()
 	rp.setup(peer_id, nickname, world, rafts, entry.get("appearance"))
+	rp.great_field = great_field
 	rp.jumped.connect(passage_boats.seen_jump)
 	players.add_child(rp)
 	rp.set_state(state)

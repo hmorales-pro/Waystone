@@ -43,15 +43,23 @@ static func clair(c: Color) -> Color:
 ## La bête entière au repos, d'une seule pièce, pour le loin (à la place
 ## d'AnimalMesh.far_mesh) ; null si son corps n'est pas sculpté ici.
 static func silhouette(def: Dictionary) -> ArrayMesh:
-	var p := pieces(def, LOIN)
+	var p := _formes(def, LOIN)
 	if p.is_empty():
 		return null
 	var pivots: Dictionary = AnimalMesh.measures(def)["pivots"]
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Assemblée d'après ses formes, jamais relue de la carte graphique : dans un fil, cela
+	# attendrait une image, et une partie qui se ferme n'en donne plus.
+	var entiere := _nouveau(LOIN)
 	for nom: String in p:
-		st.append_from(p[nom], 0, Transform3D(Basis.IDENTITY, pivots[nom]))
-	return st.commit()
+		entiere.call("_joindre", p[nom], pivots[nom])
+	return entiere.call("maillage")
+
+
+func _joindre(autre: RefCounted, ou: Vector3) -> void:
+	for v: Vector3 in autre.get("pos"):
+		pos.append(v + ou)
+	nrm.append_array(autre.get("nrm"))
+	col.append_array(autre.get("col"))
 
 
 ## Vrai si le corps de l'espèce `def` est sculpté ici.
@@ -62,6 +70,13 @@ static func sculptee(def: Dictionary) -> bool:
 ## Pièces de l'espèce `def` : {nom : ArrayMesh}, ou vide si son corps n'est pas
 ## sculpté ici.
 static func pieces(def: Dictionary, fin := PRES) -> Dictionary:
+	var out := _formes(def, fin)
+	for nom: String in out:
+		out[nom] = (out[nom] as RefCounted).call("maillage")
+	return out
+
+
+static func _formes(def: Dictionary, fin: Vector2i) -> Dictionary:
 	if not sculptee(def):
 		return {}
 	var m := AnimalMesh.measures(def)
@@ -94,7 +109,7 @@ static func pieces(def: Dictionary, fin := PRES) -> Dictionary:
 			var s := float(i) / 8.0
 			var o := Vector3(g.randf_range(-0.10, 0.10) * w * 3.0, y + h * (0.70 + 0.32 * pow(absf(s - 0.52) * 2.0, 1.5)), arriere - l * lerpf(0.10, 0.86, s))
 			c.call("boule", o, Vector3(w * g.randf_range(0.34, 0.62), h * g.randf_range(0.30, 0.40), l * g.randf_range(0.07, 0.12)), mousse.lerp(Color("a9b356"), 0.25 + g.randf() * 0.55))
-	out["body"] = c.call("maillage")
+	out["body"] = c
 	# Tête : cou souple, front rond, museau fin, grandes oreilles.
 	var at: Vector3 = m["head_at"]
 	var tete: Vector3 = m["head"]
@@ -113,7 +128,7 @@ static func pieces(def: Dictionary, fin := PRES) -> Dictionary:
 		k.call("boule", at + Vector3(s * tete.x * 0.51, tete.y * 0.20, -tete.z * 0.05), Vector3(0.007, 0.009, 0.007), Color("ffffff"))
 		k.call("oreille", at + Vector3(s * tete.x * 0.36, tete.y * 0.42, tete.z * 0.30), Vector3(s * 1.0, 0.62, 0.34).normalized(), tete.z * 0.56, tete.z * 0.20,
 			poil.darkened(0.08), ventre.lerp(Color("c98f78"), 0.4))
-	out["head"] = k.call("maillage")
+	out["head"] = k
 	# Pattes : cuisse pleine, jarret, canon fin, petit sabot.
 	var hip: float = m["hip"]
 	for p: String in AnimalMesh.LEGS:
@@ -126,12 +141,12 @@ static func pieces(def: Dictionary, fin := PRES) -> Dictionary:
 			[Vector3(0, -hip * 0.72, w * (0.10 if ar else 0.0)), w * 0.135, w * 0.15], [Vector3(0, -hip * 0.90, 0), w * 0.155, w * 0.17]], poil, bas, 0.0)
 		j.call("fuseau", [[Vector3(0, -hip * 0.87, 0), w * 0.17, w * 0.19], [Vector3(0, -hip * 0.93, -w * 0.03), w * 0.225, w * 0.26], [Vector3(0, -hip, -w * 0.06), w * 0.25, w * 0.31]],
 			Color("5a4236"), Color("5a4236"), 0.0)
-		out[p] = j.call("maillage")
+		out[p] = j
 	var q := _nouveau(fin)
 	var ql := float(m["tail"]) + t * 0.12
 	q.call("fuseau", [[Vector3(0, 0, -0.03), w * 0.10, w * 0.10], [Vector3(0, -ql * 0.20, ql * 0.35), w * 0.26, w * 0.26], [Vector3(0, -ql * 0.75, ql * 0.62), w * 0.20, w * 0.20],
 		[Vector3(0, -ql * 1.1, ql * 0.66), w * 0.03, w * 0.03]], poil, ventre, 0.6)
-	out["tail"] = q.call("maillage")
+	out["tail"] = q
 	return out
 
 

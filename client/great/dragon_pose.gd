@@ -338,7 +338,7 @@ func strokes() -> Array:
 # --- Os ------------------------------------------------------------------------------------
 
 ## Repères des os dans celui du corps. `eyes` : 0 fermés, 1 ouverts.
-func bones(eyes := 1.0, garden := Vector3.ZERO) -> Array[Transform3D]:
+func bones(eyes := 1.0, garden := Vector3.ZERO, grown := 1.0) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	out.resize(BONES)
 	var at := spine()
@@ -378,7 +378,7 @@ func bones(eyes := 1.0, garden := Vector3.ZERO) -> Array[Transform3D]:
 		var q0 := f * take(i + 12)
 		out[BONE_WING + l * 2] = _plate(p0, p1, m0)
 		out[BONE_WING + l * 2 + 1] = _plate(m0, m1, q0)
-	out[BONE_GARDEN] = Transform3D(Basis.IDENTITY, garden)
+	out[BONE_GARDEN] = Transform3D(Basis.from_scale(Vector3.ONE * maxf(grown, 0.0001)), garden)
 	return out
 
 
