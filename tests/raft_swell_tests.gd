@@ -180,6 +180,10 @@ func _test_drift_play() -> void:
 	var stands := raft.global_transform.affine_inverse() * player.global_position
 	t.check(raft.pace == Raft.Pace.DRIFT and r.position.distance_to(from) > 2.0 and r.position.distance_to(from) < 4.0, "il file : %.1f blocs en cinq secondes" % r.position.distance_to(from))
 	t.check(stands.distance_to(stood) < 0.05 and server.get_player(me).raft_id == raft.raft_id, "debout à bord, on va avec lui sans glisser (%.3f)" % stands.distance_to(stood))
+	var sea: ShaderMaterial = VisualSettings.allure().matiere_eau()
+	var drawn: Variant = sea.get_shader_parameter("radeaux_vitesse")
+	t.check(drawn is PackedVector2Array and (drawn as PackedVector2Array).size() == 4 and (drawn[0] as Vector2).distance_to(r.flow) < r.flow.length() * 0.3,
+		"l'eau sait où il va vraiment (%s pour %s)" % [drawn, r.flow])
 	# Il s'en va à la nage : l'ancre tombe, le radeau l'attend.
 	t._teleport(player, r.position + Vector3(6.0, 0.2, 0.0))
 	for i in 180:

@@ -18,6 +18,7 @@ uniform vec3 argile_remuee : source_color = vec3(0.678, 0.561, 0.502); // Allure
 uniform vec3 roche : source_color = vec3(0.790, 0.712, 0.650);
 uniform vec3 roche_sombre : source_color = vec3(0.510, 0.442, 0.448);
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
 uniform vec4 foulees[8]; // terre foulée : du feu à l'entrée (x, z, x, z)
@@ -80,8 +81,8 @@ void fragment() {
 	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
 	// Sur la boue, elle verdit là où la carte sème des laîches.
 	vec4 lu = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z) * peint_carte.w;
-	float dense = clamp(lu.g, 0.0, 1.0);
-	float noye = clamp((PE_MER - monde.y) * 2.0, 0.0, 1.0) * step(lu.r, -0.05) * step(-1.0, lu.g); // sous la mer, jamais dans un trou à sec (carte.gd : REMUE)
+	float dense = ca_pre(lu);
+	float noye = clamp((PE_MER - monde.y) * 2.0, 0.0, 1.0) * ca_noye(lu); // sous la mer, jamais dans un trou à sec
 	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + m.w * dense * 1.15 + br * 0.65);
 	// Terre remuée (0 dans le pré, 1 au fond d'un trou ou sur une butte) : l'herbe
 	// s'arrête net sur la lèvre, en festons inégaux ; dessous, sa part est de la terre.
@@ -194,7 +195,7 @@ void fragment() {
 	if (noye > 0.0) {
 		// Sous un herbier, le sol prend sa couleur, à bords mangés ; et plus c'est
 		// profond, plus les tons chauds se perdent.
-		clair = mix(clair, vec3(0.105, 0.190, 0.095) * (0.85 + t2.g * 0.3), noye * smoothstep(0.12, 0.72, -lu.g + (t1.g - 0.5) * 0.5) * 0.62);
+		clair = mix(clair, vec3(0.105, 0.190, 0.095) * (0.85 + t2.g * 0.3), noye * smoothstep(0.12, 0.72, ca_herbier(lu) + (t1.g - 0.5) * 0.5) * 0.62);
 		clair *= mix(vec3(1.0), vec3(exp(min(haut, 0.0) * 0.040), exp(min(haut, 0.0) * 0.012), 1.0), noye);
 	}
 

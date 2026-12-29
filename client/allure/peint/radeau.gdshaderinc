@@ -3,6 +3,7 @@
 // toujours un rectangle.
 uniform vec4 radeaux[4]; // centre du pont (x, z), cap (cos, sin)
 uniform vec4 radeaux_taille[4]; // demi-largeur, demi-longueur, vitesse, hauteur du pont sur l'eau
+uniform vec2 radeaux_vitesse[4]; // où il va vraiment (x, z du monde, blocs/s) : à la dérive, pas vers sa proue
 uniform vec4 radeaux_coin[4]; // coin de la grille, depuis ce centre (repère du radeau)
 uniform int radeaux_rangs[48]; // douze rangs par radeau : bit i, la case (i, rang) a un bloc
 uniform int nombre_radeaux = 0;

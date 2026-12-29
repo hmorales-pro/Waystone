@@ -92,8 +92,10 @@ const WORLDGEN_VERSION := 2
 ## world_info["rules"] ; pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs,
 ## core/stone_riddles.gd) ;
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
-## receive_tree_fell, et world_info["stumps"]).
-const PROTOCOL_VERSION := 44
+## receive_tree_fell, et world_info["stumps"]) ;
+## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
+## état, et lâcher la barre en route ne l'arrête plus).
+const PROTOCOL_VERSION := 45
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -590,6 +592,9 @@ const SWELL_CATCHUP := 0.2
 const SWELL_HULL_MAX := 0.20
 const SWELL_SHALLOW := 0.35
 const SWELL_FOLLOW := 9.0
+## Part de cette houle que prend ce qui flotte sans être un radeau, vu d'ici : un nageur,
+## un nénuphar (affichage seul).
+const SWIMMER_BOB := 0.5
 ## À l'ancre, il pivote un peu autour d'elle : jusqu'à cet angle (rad), tant de fois par
 ## SWELL_CYCLE ; et le temps (s) qu'il met à s'y prendre.
 const SWELL_SWING := 0.022
@@ -2372,6 +2377,10 @@ const SHORE_DECOR_SALT := 7219
 ## Ce qui pousse sous la mer, et les bancs de poissons (affichage seulement).
 const SEABED_SALT := 7229
 const FISH_SALT := 7237
+## Les poissons se placent d'après l'heure du monde, la même pour tous, repliée à ce nombre
+## de secondes (un shader compte mal les grands nombres) : une boucle y tient un nombre
+## entier de fois, sinon le pli ferait sauter les bancs.
+const FISH_CYCLE := 21600.0
 ## Densités (pour mille colonnes) par sol.
 const PROPS_GRASS_TUFT_PER_MILLE := 420
 const PROPS_FLOWER_PER_MILLE := 45

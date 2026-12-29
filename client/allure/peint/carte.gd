@@ -1,11 +1,23 @@
 extends Node
+## Carte des hauteurs autour du joueur, un point par bloc, lue par l'eau, la prairie, le
+## sol, les arbres et les fonds. Fabriquée en tâche de fond à partir de la seed et des
+## blocs changés ; affichage seulement. Ses quatre canaux, et nulle part ailleurs :
+##
+##    | à terre                                   | dans l'eau (r négatif, g à -1 ou plus)
+##  r | hauteur du sol montré au-dessus de la mer | la même, négative : la profondeur
+##    | (terre remuée : à sec même sous la mer)   |
+##  g | 0 à 1, densité de l'herbe ; SUR_MOTTE,    | 0 à -1, densité de l'herbier
+##    | une motte d'herbe posée ; REMUE, la       |
+##    | terre remuée                              |
+##  b | 1 en forêt, 0 ailleurs                    | 0 à 1, densité des massifs ; négative
+##    |                                           | en eau douce (DOUCE au plus : galets)
+##  a | 1 sur une dune (oyats), 0 ailleurs        | distance au rivage, en blocs, négative
+##
+## Une densité négative dit donc deux choses : ni g ni b ne se lisent à la main. Ici :
+## pre, foret, remue, noye, herbier, massif, douce (brin pour une motte) ; dans un shader :
+## les mêmes, ca_… de carte.gdshaderinc (pe_motte pour une motte ; accord testé). S'écrivent
+## par `mer` sous l'eau, et par REMUE et SUR_MOTTE à terre.
 signal refaite # la carte montrée est neuve
-
-## Carte des hauteurs autour du joueur, lue par l'eau (profondeur, écume), la
-## prairie (pied des brins) et les ouvrages : r hauteur au-dessus de la mer,
-## g densité de l'herbe, b forêt, a dune (oyats du haut de plage) ou, dans l'eau,
-## distance au rivage en blocs (négative). Sous l'eau, g est la densité des herbiers,
-## négative, et b celle des massifs (négative : eau douce). Fabriquée en tâche de fond à partir de la seed et des blocs construits ; affichage seulement.
 
 const COTE := 256
 const PAS_LARGE := 8 # blocs par point de la carte du monde entier
@@ -34,6 +46,8 @@ const MARGE := 28.0 # avance du joueur avant une carte neuve
 const DELAI := 0.25
 const LOIN_DU_BATI := 2 # cases : rien ne pousse sous l'eau si près d'un ouvrage
 const DOUCE := -0.02 # massifs en eau douce : au plus ceci, jamais 0 (les shaders la reconnaissent)
+const LISIERE := -1.0 # densité : plus bas, c'est de la terre remuée, pas un herbier
+const FOND := -0.5 # hauteur : plus haut, rien ne pousse sous l'eau
 const FONDU := 0.8 # blocs : l'herbe s'éclaircit de part et d'autre de WS.VEIN_CLEARING
 
 var world: World
@@ -98,15 +112,15 @@ func _retoucher(p: Vector3i) -> bool:
 	if _image == null or x < 0 or z < 0 or x >= COTE or z >= COTE:
 		return false
 	var c := _image.get_pixel(x, z)
-	if c.r < -0.5 and c.g >= -1.0 and (c.g < 0.0 or c.b != 0.0):
+	if herbier(c) > 0.0 or massif(c) > 0.0:
 		if absf(float(p.y) - WS.SEA_LEVEL - c.r) > 2.6:
 			return false
 		for dz in range(-1, 2): # sous l'eau, tout autour du bloc
 			for dx in range(-1, 2):
 				if x + dx >= 0 and z + dz >= 0 and x + dx < COTE and z + dz < COTE:
 					var v := _image.get_pixel(x + dx, z + dz)
-					if v.r < -0.5:
-						_image.set_pixel(x + dx, z + dz, Color(v.r, maxf(v.g, 0.0), 0.0, v.a))
+					if v.r < FOND and not remue(v):
+						_image.set_pixel(x + dx, z + dz, mer(v.r, Vector2.ZERO, v.a))
 		return true
 	if c.g <= 0.0 or absf(float(p.y) - WS.SEA_LEVEL - c.r) > 1.6:
 		return false # rien n'y pousse, ou le bloc est loin du dessus
@@ -328,23 +342,21 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 				dune = 1.0
 				var d := pres[a]
 				dense = smoothstep(0.02, 0.34, nappes.get_noise_2d(p.x, p.y) + 0.42 * (1.0 - d / OYATS_LARGE) - 0.10) * float(d <= OYATS_LARGE)
-			var foret := 1.0 if c.y == Biomes.FOREST else 0.0
+			var haut := hx - 0.5 - WS.SEA_LEVEL
+			var k := Color(haut + bosse, dense, 1.0 if c.y == Biomes.FOREST else 0.0, dune)
 			if c.x < WS.SEA_LEVEL:
-				dense = 0.0
-				bosse = 0.0
-				foret = 0.0
+				k = mer(haut, Vector2.ZERO, dune)
 				if x < COTE - 1 and z < COTE - 1 and not pres_du_bati.has(p):
 					var pente := maxf(absf(v[a + 1] - v[a - 1]), absf(v[a + n] - v[a - n])) * 0.5
-					var ici := jardin(fonds, p, c, WS.SEA_LEVEL - hx + 0.5, pente)
-					dense = -ici.x
-					foret = ici.y
+					var ici := jardin(fonds, p, c, -haut, pente)
+					k = mer(haut, ici, dune)
 					if ici != Vector2.ZERO:
 						var carre := Vector2i(floori(p.x / 16.0), floori(p.y / 16.0))
 						jardins[carre] = (jardins.get(carre, Vector3.ZERO) as Vector3).max(Vector3(ici.x, absf(ici.y), float(ici.y < 0.0)))
-			data[j] = hx - 0.5 - WS.SEA_LEVEL + bosse
-			data[j + 1] = dense
-			data[j + 2] = foret
-			data[j + 3] = dune
+			data[j] = k.r
+			data[j + 1] = k.g
+			data[j + 2] = k.b
+			data[j + 3] = k.a
 			j += 4
 	var r := ceili(VeinRocks.BODY[0].x + WS.VEIN_CLEARING + FONDU)
 	for rocher in filons:
@@ -352,11 +364,59 @@ static func _peindre(s: WorldShape, e: ChunkEdits, o: Vector2i, out: Dictionary,
 		for z in range(maxi(m.z - o.y - r, 0), mini(m.z - o.y + r + 1, COTE)):
 			for x in range(maxi(m.x - o.x - r, 0), mini(m.x - o.x + r + 1, COTE)):
 				var ecart := VeinRocks.gap(rocher, Vector2(o.x + x + 0.5, o.y + z + 0.5))
-				data[(z * COTE + x) * 4 + 1] *= smoothstep(WS.VEIN_CLEARING - FONDU, WS.VEIN_CLEARING + FONDU, ecart)
+				var g := (z * COTE + x) * 4 + 1
+				if data[g] > 0.0: # REMUE reste REMUE
+					data[g] *= smoothstep(WS.VEIN_CLEARING - FONDU, WS.VEIN_CLEARING + FONDU, ecart)
 	var img := Image.create_from_data(COTE, COTE, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	img.convert(Image.FORMAT_RGBAH)
 	out["image"] = img
 	out["jardins"] = jardins
+
+
+# --- Lire et écrire un point -----------------------------------------------------
+
+## Densité de l'herbe à terre, 0 à 1.
+static func pre(k: Color) -> float:
+	return clampf(k.g, 0.0, 1.0)
+
+
+static func foret(k: Color) -> float:
+	return clampf(k.b, 0.0, 1.0) if k.r > -0.05 else 0.0
+
+
+## Vrai là où l'on a creusé ou posé.
+static func remue(k: Color) -> bool:
+	return k.g < LISIERE - 0.01
+
+
+## Vrai dans l'eau ; faux à terre, et dans un trou à sec plus bas que la mer.
+static func noye(k: Color) -> bool:
+	return k.r <= -0.05 and not remue(k)
+
+
+## Densité de l'herbier, 0 à 1.
+static func herbier(k: Color) -> float:
+	return clampf(-k.g, 0.0, 1.0) * _au_fond(k)
+
+
+## Densité des massifs, 0 à 1 (en eau douce, des galets).
+static func massif(k: Color) -> float:
+	return clampf(absf(k.b), 0.0, 1.0) * _au_fond(k)
+
+
+static func douce(k: Color) -> bool:
+	return k.b <= -0.01 and k.r <= -0.05
+
+
+## Ce qu'il faut d'eau pour qu'on y pousse, en douceur : au rivage, un shader lit la carte
+## entre deux points, l'un à terre et l'autre dans l'eau.
+static func _au_fond(k: Color) -> float:
+	return 0.0 if remue(k) else 1.0 - smoothstep(FOND - 0.3, FOND, k.r)
+
+
+## Un point du fond : `pousse`, ce que dit `jardin`.
+static func mer(hauteur: float, pousse: Vector2, rivage: float) -> Color:
+	return Color(hauteur, -pousse.x, pousse.y, rivage)
 
 
 # --- Sous la mer -----------------------------------------------------------------

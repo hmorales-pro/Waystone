@@ -5,6 +5,7 @@
 #define PE_VERT 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable; // hauteurs et herbe (carte.gd)
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec4 effaces[4]; // couronnes devant l'œil (ForetView) : leur cœur, la part effacée
 varying vec3 monde;
 varying vec4 teinte;
@@ -39,7 +40,7 @@ void vertex() {
 		ivec2 k = ivec2(floor(u));
 		vec2 f = fract(u);
 		vec4 g = vec4(texelFetch(carte, k, 0).g, texelFetch(carte, k + ivec2(1, 0), 0).g, texelFetch(carte, k + ivec2(0, 1), 0).g, texelFetch(carte, k + ivec2(1, 1), 0).g);
-		float remue = dot(step(g, vec4(-1.0)), vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y)); // carte.gd : REMUE
+		float remue = dot(vec4(ca_remue(g.x), ca_remue(g.y), ca_remue(g.z), ca_remue(g.w)), vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y));
 		float trou = smoothstep(0.03, 0.18, remue) * peint_carte.w;
 		VERTEX.xz = tronc.xz + bras * mix(1.0, min(1.0, 0.42 / loin), trou);
 	}

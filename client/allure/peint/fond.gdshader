@@ -7,6 +7,7 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #define PE_OMBRE_TENDRE 0.45
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec4 nageurs[4]; // xyz du milieu du corps, rayon (bancs.gd)
 uniform vec2 portee = vec2(26.0, 36.0);
 uniform float grande = 0.0; // 1 : laminaires
@@ -25,7 +26,7 @@ void vertex() {
 	vec4 h = INSTANCE_CUSTOM;
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
 	float prof = -k.r;
-	float dense = max(-k.g, 0.0);
+	float dense = ca_herbier(k);
 	float y = UV.y;
 	float nappe = textureLod(pinceau, pied.xz * 0.031 + 0.17, 0.0).g;
 	float taille;
@@ -69,7 +70,7 @@ void vertex() {
 		c0 = vec3(0.075, 0.090, 0.030);
 		c1 = mix(vec3(0.42, 0.34, 0.075), vec3(0.26, 0.42, 0.10), h.w);
 	}
-	float douce = step(k.b, -0.01) * (1.0 - grande);
+	float douce = ca_douce(k) * (1.0 - grande);
 	c1 = mix(c1, vec3(0.17, 0.27, 0.085), douce);
 	couleur = mix(c0, c1 * (0.90 + 0.22 * UV.x), pow(y, 0.80));
 	// Le soleil qui danse passe aussi sur les brins.

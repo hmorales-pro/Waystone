@@ -5,6 +5,7 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #define PE_OMBRE_TENDRE 0.35
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec2 portee = vec2(26.0, 36.0);
 uniform float partout = 0.0; // 1 : aussi en eau douce (les galets)
 uniform float flotte = 0.0; // 1 : nénuphars, posés sur l'eau douce
@@ -17,11 +18,11 @@ void vertex() {
 	vec2 uv = (o.xz - peint_carte.xy) / peint_carte.z;
 	vec4 k = textureLod(carte, uv, 0.0);
 	float d = distance(o.xz, CAMERA_POSITION_WORLD.xz);
-	float dense = partout > 0.5 ? abs(k.b) : k.b;
+	float dense = ca_massif(k) * (partout > 0.5 ? 1.0 : 1.0 - ca_douce(k));
 	float s = step(INSTANCE_CUSTOM.x * 0.80 + 0.14, dense) * step(1.6 - partout, -k.r)
 		* (1.0 - smoothstep(portee.x, portee.y, d)) * peint_carte.w;
 	if (flotte > 0.5) {
-		s = step(INSTANCE_CUSTOM.x * 0.42 + 0.05, -k.g) * step(k.b, -0.01) * step(0.45, -k.r) * (1.0 - smoothstep(3.5, 5.0, -k.r)) * (1.0 - smoothstep(portee.x, portee.y, d)) * peint_carte.w;
+		s = step(INSTANCE_CUSTOM.x * 0.42 + 0.05, ca_herbier(k)) * ca_douce(k) * step(0.45, -k.r) * (1.0 - smoothstep(3.5, 5.0, -k.r)) * (1.0 - smoothstep(portee.x, portee.y, d)) * peint_carte.w;
 	}
 	// Chaque point suit la pente : rien ne flotte au-dessus du sable.
 	vec4 k1 = textureLod(carte, uv + r.xz * s / peint_carte.z, 0.0);

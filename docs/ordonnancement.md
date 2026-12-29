@@ -132,8 +132,9 @@ fini à 29 : aucun décalage.
 
 ### 3.2 Sels du tirage au sort
 
-Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173, et 7201, 7207, 7211, 7213 (décor de
-l'aventure peinte : lucioles, filon peint d'avant les rochers veinés, halte, oiseaux).
+Déjà pris : 1 à 6, 10 à 14, 7001, 7013, 9173, et 7201, 7207, 7211, 7213, 7219,
+7229, 7237 (décor de l'aventure peinte : lucioles, filon peint d'avant les rochers veinés,
+halte, oiseaux, grève, fond de la mer, poissons).
 Réservés par le socle (fait) : `WIND_SALT` **15** (11), `DANGER_SALT` **16** (15),
 `FEATURE_SALT` **17** (14). Ce dernier ne change plus jamais : il place des blocs dans des
 mondes sauvegardés. `VEIN_SALT` **18** : les filons des pierres de chemin

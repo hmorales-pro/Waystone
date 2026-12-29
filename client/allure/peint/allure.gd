@@ -973,6 +973,7 @@ func _flotteurs() -> void:
 		return
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
+	var vitesses := PackedVector2Array()
 	var coins := PackedVector4Array()
 	var assis := PackedVector4Array() # ce que la houle leur fait : monté au milieu, pentes en x et en z
 	var rangs := PackedInt32Array()
@@ -984,13 +985,16 @@ func _flotteurs() -> void:
 		var p := n.global_position
 		var avant: Vector3 = n.get_meta("avant", p)
 		var dt := maxf(_jeu.get_process_delta_time(), 0.001)
-		var vite: float = lerpf(n.get_meta("vite", 0.0), minf(Vector2(p.x - avant.x, p.z - avant.z).length() / dt, 8.0), 0.08)
+		var vers: Vector2 = (n.get_meta("vers", Vector2.ZERO) as Vector2).lerp((Vector2(p.x - avant.x, p.z - avant.z) / dt).limit_length(8.0), 0.08)
+		if vers.length() <= 0.01:
+			vers = Vector2.ZERO
 		n.set_meta("avant", p)
-		n.set_meta("vite", vite if vite > 0.01 else 0.0)
+		n.set_meta("vers", vers)
+		vitesses.append(vers)
 		var pont := (n as Raft).shape.deck
 		var milieu := n.global_transform * Vector3(pont.get_center().x, 0.0, pont.get_center().y)
 		r.append(Vector4(milieu.x, milieu.z, cos(cap), sin(cap)))
-		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite if vite > 0.01 else 0.0, 1.0))
+		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vers.length(), 1.0))
 		var coin := RaftShape.point(Vector2i(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MIN.z) * RaftShape.STEPS) - pont.get_center()
 		coins.append(Vector4(coin.x, coin.y, 0.0, 0.0))
 		var s := (n as Raft).sway
@@ -1018,18 +1022,20 @@ func _flotteurs() -> void:
 		eau.set_shader_parameter("houle", _jeu.swell_sea)
 		eau.set_shader_parameter("radeaux_houle", assis)
 	var sol: ShaderMaterial = matiere_relief()
-	var montre := [r, tailles, coins, rangs, perches] # un radeau amarré ne redit rien
-	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):
+	var montre := [r, tailles, vitesses, coins, rangs, perches] # un radeau amarré ne redit rien
+	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), PackedVector2Array(), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):
 		return
 	eau.set_meta("flotteurs", montre.map(func(a: Variant) -> Variant: return a.duplicate()))
 	r.resize(4)
 	tailles.resize(4)
+	vitesses.resize(4)
 	coins.resize(4)
 	rangs.resize(4 * (WS.RAFT_GRID_MAX.z - WS.RAFT_GRID_MIN.z + 1))
 	perches.resize(4)
 	for m: ShaderMaterial in [eau, sol]: # tiré au bord, il pose aussi son ombre sur le sable
 		m.set_shader_parameter("radeaux", r)
 		m.set_shader_parameter("radeaux_taille", tailles)
+		m.set_shader_parameter("radeaux_vitesse", vitesses)
 		m.set_shader_parameter("radeaux_coin", coins)
 		m.set_shader_parameter("radeaux_rangs", rangs)
 		m.set_shader_parameter("nombre_radeaux", n_r)

@@ -21,6 +21,8 @@ func run() -> void:
 	t._test("vie sous l'eau : rien près de ce qu'on bâtit", _test_clear)
 	t._test("vie sous l'eau : les bancs de poissons", _test_shoals)
 	t._test("vie sous l'eau : ce que ça coûte", _test_budgets)
+	t._test("vie sous l'eau : la carte se lit pareil partout", _test_channels)
+	t._test("vie sous l'eau : un trou à sec n'est pas un fond", _test_dry_hole)
 
 
 func _carte(edits: ChunkEdits) -> Dictionary:
@@ -147,3 +149,90 @@ func _triangles(rangs: Array) -> float:
 	for n: Array in rangs:
 		total += float(n[0]) * float(n[1]) * (2.0 * float(n[2]) - 1.0) * PI * (float(n[4]) * float(n[4]) - float(n[3]) * float(n[3])) / 256.0
 	return total
+
+
+## Ce qu'un shader sait faire et qu'Expression ne sait pas ; ses propres fonctions, ca_….
+class Glsl:
+	var corps := {} # nom -> [paramètre, expression]
+
+	func step(bord: float, x: float) -> float:
+		return 1.0 if x >= bord else 0.0
+
+	func ca_remue(g: float) -> float:
+		return lit("ca_remue", g)
+
+	func ca_fond(k: Color) -> float:
+		return lit("ca_fond", k)
+
+	func lit(nom: String, valeur: Variant) -> float:
+		var e := Expression.new()
+		if e.parse(corps[nom][1], [corps[nom][0]]) != OK:
+			return NAN
+		var out: Variant = e.execute([valeur], self)
+		return NAN if e.has_execute_failed() else float(out)
+
+
+## La table des canaux n'a qu'une définition : ce que carte.gd lit d'un point, les shaders
+## le lisent aussi, et aucun ne lit une densité à la main.
+func _test_channels() -> void:
+	var texte := FileAccess.get_file_as_string(PEINT + "carte.gdshaderinc")
+	var glsl := Glsl.new()
+	for m in RegEx.create_from_string("(?s)float (ca_\\w+)\\((?:vec4|float) (\\w)\\) \\{\\s*return (.*?);").search_all(texte):
+		glsl.corps[m.get_string(1)] = [m.get_string(2), m.get_string(3).replace("CA_REMUE", "(%f)" % carte.LISIERE).replace("CA_FOND", "(%f)" % carte.FOND)]
+	t.check(texte.contains("const float CA_REMUE = %.1f;" % carte.LISIERE) and texte.contains("const float CA_FOND = %.1f;" % carte.FOND) and glsl.corps.size() == 8,
+		"les mêmes seuils des deux côtés (%d lectures)" % glsl.corps.size())
+	var ecart := {}
+	for r: float in [-9.0, -1.2, -0.7, -0.6, -0.3, 0.0, 0.4, 3.0]:
+		for g: float in [carte.REMUE, -1.0, -0.6, -0.1, 0.0, 0.35, 1.0, carte.SUR_MOTTE]:
+			for b: float in [-0.7, carte.DOUCE, 0.0, 0.4, 1.0]:
+				var k := Color(r, g, b, -3.0)
+				for ici: Array in [["ca_pre", carte.pre(k)], ["ca_foret", carte.foret(k)], ["ca_noye", float(carte.noye(k))],
+						["ca_herbier", carte.herbier(k)], ["ca_massif", carte.massif(k)], ["ca_douce", float(carte.douce(k))]]:
+					var lu := glsl.lit(ici[0], k)
+					if not is_equal_approx(lu, ici[1]):
+						ecart[ici[0]] = "%s : %s et %s" % [k, lu, ici[1]]
+				if not is_equal_approx(glsl.ca_remue(g), float(carte.remue(k))):
+					ecart["ca_remue"] = g
+	t.check(ecart.is_empty(), "un point se lit pareil en GDScript et dans un shader %s" % [ecart])
+	var crus := []
+	var brut := RegEx.create_from_string("-\\s*(k|lu)\\.g\\b|\\b(k|lu)\\.b\\b")
+	for f in DirAccess.get_files_at(PEINT):
+		if f.begins_with("carte.") or not f.get_extension() in ["gdshader", "gdshaderinc"]:
+			continue
+		var s := FileAccess.get_file_as_string(PEINT + f)
+		if s.contains("uniform sampler2D carte ") and brut.search(s) != null:
+			crus.append(f)
+	t.check(crus.is_empty(), "un shader passe par ca_… (%s)" % [crus])
+	var k: Color = carte.mer(-4.0, Vector2(0.6, -0.3), -9.0)
+	t.check(is_equal_approx(carte.herbier(k), 0.6) and is_equal_approx(carte.massif(k), 0.3) and carte.douce(k) and carte.noye(k) and carte.pre(k) == 0.0, "écrit par mer, relu tel quel")
+
+
+## L'eau ne coule pas : creusée plus bas que la mer, la grève reste à sec. La carte l'y dit
+## remuée, jamais noyée ; et de la terre remuée au pied d'un rocher le reste.
+func _test_dry_hole() -> void:
+	var shape := WorldShape.new(GRAINE)
+	var avant: Image = _carte(ChunkEdits.new())["image"]
+	var ou := Vector2i.ZERO
+	for z in range(8, carte.COTE - 8):
+		for x in range(8, carte.COTE - 8):
+			var p := ANSE + Vector2i(x, z)
+			if ou == Vector2i.ZERO and shape.surface_height(p.x, p.y) == WS.SEA_LEVEL + 1 and avant.get_pixel(x + 2, z).a < 0.0:
+				ou = Vector2i(x, z)
+	t.check(ou != Vector2i.ZERO, "une grève au ras de l'eau")
+	var edits := ChunkEdits.new()
+	for d in 25:
+		for y in 2: # plus profond, la carte garde la hauteur du bord
+			var q := Vector3i(ANSE.x + ou.x + d % 5 - 2, WS.SEA_LEVEL - y, ANSE.y + ou.y + d / 5 - 2)
+			if shape.surface_height(q.x, q.z) > WS.SEA_LEVEL:
+				edits.set_block(q, Blocks.AIR, shape.block_at(q.x, q.y, q.z))
+	var out := {}
+	var rocher := {"pos": Vector3i(ANSE.x + ou.x + 4, WS.SEA_LEVEL + 1, ANSE.y + ou.y), "heading": 0, "rank": 0}
+	carte._peindre(shape, edits, ANSE, out, [rocher] as Array[Dictionary])
+	var k := (out["image"] as Image).get_pixel(ou.x, ou.y)
+	t.check(k.r < -0.5 and carte.remue(k) and not carte.noye(k) and carte.herbier(k) == 0.0 and carte.massif(k) == 0.0, "au fond du trou : de la terre remuée (%s)" % k)
+	var perdues := 0
+	for d in 25:
+		var p := ANSE + ou + Vector2i(d % 5 - 2, d / 5 - 2)
+		var v := (out["image"] as Image).get_pixel(p.x - ANSE.x, p.y - ANSE.y)
+		perdues += int(shape.surface_height(p.x, p.y) == WS.SEA_LEVEL + 1 and not carte.remue(v))
+	t.check(perdues == 0, "près d'un rocher aussi (%d cases perdues)" % perdues)

@@ -9,6 +9,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
 #include "res://client/allure/peint/radeau.gdshaderinc"
 
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform sampler2D carte_large : filter_linear, repeat_disable; // le monde entier (carte.gd)
 uniform float monde_cote = 2048.0;
 uniform vec3 bord : source_color = vec3(0.67, 0.925, 0.835);
@@ -84,7 +85,7 @@ void fragment() {
 	float ton = smoothstep(0.43, 0.57, touche);
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Un jardin au fond : une nappe plus sombre, qui se lit de loin.
-	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), clamp(max(-lu.g, lu.b * 0.6), 0.0, 1.0) * dans * step(0.1, prof) * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
+	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), max(ca_herbier(lu), ca_massif(lu) * (1.0 - ca_douce(lu)) * 0.6) * dans * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
