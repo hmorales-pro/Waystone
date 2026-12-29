@@ -31,6 +31,7 @@ func run() -> void:
 	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
 	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
 	await t._test_async("sur soi : avec les bottes, on ne grimpe pas sur les meubles, même de biais", _test_furniture)
+	await t._test_async("sur soi : ce qu'on n'a plus ne se porte plus, et un flot de demandes ne coûte rien", _test_worn_told)
 	await t._test_async("sur soi, à bord : une marche du pont, jamais le bastingage", _test_raft_edge)
 	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
 	await t._test_async("en main, en partie : la barre, le clic droit, le sac", _test_play)
@@ -522,5 +523,34 @@ func _test_furniture() -> void:
 			up += int(top > 0.6)
 		t.check(up == (4 if id == Blocks.PLANKS else 0), "%s : monté %d fois sur 4" % [Blocks.get_display_name(id), up])
 		world.apply_block_change(c, Blocks.AIR)
+	await t._stop_game()
+	t._remove_world(t.TEST_WORLD)
+
+
+func _test_worn_told() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	var server: GameServer = t._game.server
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	me.inventory.load_dict({LAMP: 1, BOOTS: 1})
+	server._send_inventory(me)
+	player.toggle_worn(LAMP)
+	t.check(player.worn() == {WS.EQUIP_BELT: LAMP}, "mise : montrée tout de suite")
+	me.inventory.load_dict({BOOTS: 1})
+	server._send_inventory(me)
+	await t.create_timer(0.1).timeout
+	t.check(player.worn() == {}, "la lanterne a quitté le sac : elle n'est plus à la ceinture (%s)" % player.worn())
+	var told := [0]
+	var count := func() -> void: told[0] += 1
+	player.worn_changed.connect(count)
+	for i in 1001:
+		server.request_equip.rpc_id(WS.SERVER_PEER_ID, WS.EQUIP_FEET, BOOTS if i % 2 == 0 else "")
+	t.check(told[0] <= WS.EQUIP_TOLD_BURST, "mille demandes d'un coup : redites %d fois" % told[0])
+	await t.create_timer(1.5 / WS.EQUIP_TOLD_RATE).timeout
+	t.check(player.worn() == {WS.EQUIP_FEET: BOOTS} and me.worn() == player.worn(), "et le dernier choix l'emporte")
+	player.worn_changed.disconnect(count)
 	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)

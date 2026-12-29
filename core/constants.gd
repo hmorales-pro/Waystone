@@ -1456,6 +1456,10 @@ const WEAR_EFFECT_STEP := "waystone:step"
 const WEAR_EFFECTS: Array[String] = [WEAR_EFFECT_STEP]
 ## Triangles qu'une pièce portée ajoute au Passeur, au plus (comme un souvenir).
 const EQUIP_TRIANGLES_MAX := 60
+## Ce qu'un joueur porte se redit à tous, qui refont son dessin : tant de fois d'un coup, puis
+## tant par seconde. Au-delà, rien n'est refusé : seul le dernier état part, un peu plus tard.
+const EQUIP_TOLD_BURST := 6.0
+const EQUIP_TOLD_RATE := 4.0
 ## Glanage (core/glean.gd) : objets glanés au plus par joueur et par jour de
 ## jeu. Atteint : plus rien jusqu'au lendemain, sans message (le glanage reste
 ## une surprise, jamais un compteur). GLEAN_SALT : sel de

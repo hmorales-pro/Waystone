@@ -122,6 +122,11 @@ var structures_wanted := {}
 ## c'est compté (ms). Jamais sauvegardés.
 var _raft_turns: float = WS.RAFT_ACTIONS_BURST
 var _raft_turns_ms := 0
+## Ce que les autres savent de ce qu'il porte (GameServer.tell_worn), et combien de fois on
+## peut encore le leur redire d'ici un instant. Jamais sauvegardés.
+var worn_told := {}
+var _worn_turns: float = WS.EQUIP_TOLD_BURST
+var _worn_turns_ms := 0
 ## Heures (horloge du gardien des bêtes, secondes) des dernières demandes
 ## prises en compte : approcher la main d'une bête, la frapper
 ## (AnimalKeeper.takes_tend_turn, takes_hit_turn). Jamais sauvegardées.
@@ -240,6 +245,16 @@ func takes_raft_turn(now_ms: int) -> bool:
 	if _raft_turns < 1.0:
 		return false
 	_raft_turns -= 1.0
+	return true
+
+
+## Vrai si, à l'heure `now_ms`, on peut redire à tous ce qu'il porte (WS.EQUIP_TOLD_…).
+func takes_worn_turn(now_ms: int) -> bool:
+	_worn_turns = minf(_worn_turns + maxi(now_ms - _worn_turns_ms, 0) / 1000.0 * WS.EQUIP_TOLD_RATE, WS.EQUIP_TOLD_BURST)
+	_worn_turns_ms = now_ms
+	if _worn_turns < 1.0:
+		return false
+	_worn_turns -= 1.0
 	return true
 
 

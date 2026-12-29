@@ -432,6 +432,7 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	var p := new_player(peer_id, proof, nickname, appearance)
 	var roster := roster_for(peer_id)
 	players[peer_id] = p
+	p.worn_told = p.worn() # chacun va l'apprendre avec son arrivée
 	# Carnet : reprise d'un joueur d'avant le carnet, jour de voyage (avant
 	# world_info, qui envoie le carnet).
 	journal_keeper.player_joined(p)
@@ -767,6 +768,7 @@ func _physics_process(delta: float) -> void:
 		vehicles.aboard.clear()
 		for id: int in players:
 			vehicles.aboard[players[id].raft_id] = true
+			tell_worn(players[id], Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
 		_tell_moored()
 		_carry_waiting()
@@ -1461,9 +1463,19 @@ func handle_equip(peer_id: int, slot: String, item: String) -> String:
 	else:
 		p.equipment[slot] = item
 		p.equipment_unknown.erase(slot)
-	for id: int in players:
-		game.receive_player_equipment.rpc_id(id, peer_id, p.worn())
+	tell_worn(p, Time.get_ticks_msec())
 	return ""
+
+
+## Dit à tous, lui compris, ce que `p` porte, si cela a changé : il l'a choisi, ou la pièce a
+## quitté son sac. Trop souvent (WS.EQUIP_TOLD_…), cela attend le prochain pas.
+func tell_worn(p: ServerPlayer, now_ms: int) -> void:
+	var on_him := p.worn()
+	if on_him == p.worn_told or not p.takes_worn_turn(now_ms):
+		return
+	p.worn_told = on_him
+	for id: int in players:
+		game.receive_player_equipment.rpc_id(id, p.peer_id, on_him)
 
 
 ## Joueurs qui voient le geste `peer_id` : tous les autres (celui qui agit
