@@ -11,8 +11,10 @@ varying vec3 monde;
 varying vec3 ici;
 varying float sorte;
 varying float large;
+varying float corde; // longueur de la corde de l'ancre (Raft._reach_bottom l'étire)
 
 void vertex() {
+	corde = length(MODEL_MATRIX[1].xyz);
 	sorte = UV2.x;
 	large = UV2.y;
 	ici = VERTEX;
@@ -44,5 +46,11 @@ void fragment() {
 	pe_touche = t * 0.2;
 	pe_feuille = vec4(c * (toile || sorte > 3.5 ? 0.62 : 0.0), 0.45);
 	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO), 1.0);
-	FOG = pe_brume_mer(monde, CAMERA_POSITION_WORLD); // la corde de l'ancre descend sous la mer
+	// La corde de l'ancre descend sous la mer. Vue d'en haut, elle s'y perd en quelques blocs,
+	// dans la couleur du fond où elle va : au large, elle ferait un trait clair sur le bleu.
+	vec3 la = monde;
+	if (peint_eau.a <= 0.0) {
+		la.y = mix(la.y, min(la.y, PE_MER - corde), smoothstep(0.4, 3.5, PE_MER - monde.y));
+	}
+	FOG = pe_brume_mer(la, CAMERA_POSITION_WORLD);
 }
