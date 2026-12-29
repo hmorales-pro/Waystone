@@ -21,7 +21,7 @@ const SOON := 20 # pas : deux minutes de marche, avant de passer près de nous
 
 ## Vient-il cette nuit-là de lui-même ?
 static func comes(seed_: int, night: int) -> bool:
-	return WorldFeatures.hash2(WorldShape.derive_seed(seed_, WS.GREAT_SALT), night, 5) % WS.GREAT_GIANT_EVERY == 0
+	return GreatSites.luck(seed_, night, -5) % WS.GREAT_GIANT_EVERY == 0
 
 
 ## La forêt est-elle là, ou à quelques pas ?
