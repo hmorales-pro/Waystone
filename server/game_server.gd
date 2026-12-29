@@ -612,12 +612,14 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		return
 	_update_position(peer_id, pos)
 	if p != null:
+		var was_aboard := p.raft_id
 		p.arrived = true
 		p.set_look(yaw, pitch)
 		if raft_position_valid(p, raft_id, raft_local):
 			p.set_raft_position(raft_id, raft_local, vehicles.get_raft(raft_id).owner_key)
 		else:
 			p.set_raft_position(0, Vector3.ZERO)
+		_see_overboard(p, was_aboard)
 		# Émote en boucle : finie au premier déplacement (les arrivants ne le
 		# voient plus assis ; les autres l'ont déjà vu se lever, sauf d'un lit).
 		if p.emote == WS.REST_EMOTE and p.emote_moved():
@@ -646,14 +648,42 @@ func _has_joined_aboard(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 
 const MOORED_TEXT := "L'ancre est jetée : %s."
 const DRIFTING_TEXT := "Le radeau file avec le courant."
+const YOU_OVERBOARD := "tu es à l'eau"
 
-## Une ancre tombée d'elle-même se dit à ceux qui sont à bord.
+
+## Une ancre tombée d'elle-même se dit à ceux qui sont à bord, et à qui est à l'eau.
 func _tell_moored() -> void:
 	for m: Array in vehicles.moored:
+		var who := get_player(m[2])
+		var why: String = m[1] % who.nickname if who != null else m[1]
+		if who == null and m[2] != 0: # déjà parti : plus personne à attendre, rien à dire
+			continue
 		for id: int in players:
-			if m[1] != "" and players[id].raft_id == m[0]:
-				game.receive_message.rpc_id(id, MOORED_TEXT % m[1])
+			if m[1] != "" and id == m[2]:
+				game.receive_message.rpc_id(id, MOORED_TEXT % YOU_OVERBOARD)
+			elif m[1] != "" and players[id].raft_id == m[0]:
+				game.receive_message.rpc_id(id, MOORED_TEXT % why)
 	vehicles.moored.clear()
+
+
+## `p` était à bord du radeau `was` au rapport d'avant (0 : d'aucun) : s'il vient de tomber, ou
+## de sauter, à l'eau d'un radeau qui file, le radeau l'attend. Descendu à terre, ou emmené
+## par le serveur (_move_player_to) : rien.
+func _see_overboard(p: ServerPlayer, was: int) -> void:
+	var now := Time.get_ticks_msec()
+	if p.raft_id != 0:
+		p.left_raft = 0
+	elif was != 0:
+		p.left_raft = was
+		p.left_raft_ms = now
+	if p.left_raft == 0:
+		return
+	var raft := vehicles.get_raft(p.left_raft)
+	if raft == null or now - p.left_raft_ms > int(WS.DRIFT_OVERBOARD * 1000.0):
+		p.left_raft = 0
+	elif not raft.anchored and raft.driver_peer == 0 and world.get_block(Vector3i(p.position.floor())) == Blocks.WATER:
+		p.left_raft = 0
+		vehicles.moor_for(raft, p.peer_id)
 
 
 ## Ceux qui n'ont pas encore ouvert les yeux à bord avancent avec leur radeau.
@@ -882,16 +912,26 @@ func handle_drive(peer_id: int, raft_id: int) -> String:
 	return ""
 
 
+## Le barreur lâche la barre : pour se laisser porter (`drift`, ce que lui disait l'aide), ou
+## pour jeter l'ancre. Pas la place de filer : l'ancre, et _tell_moored dit pourquoi.
 @rpc("any_peer", "call_local", "reliable")
-func request_stop_driving() -> void:
+func request_stop_driving(drift: bool) -> void:
 	if not _admit(&"request_stop_driving"):
 		return
-	var peer_id := _sender()
-	var left := vehicles.stop_driving(peer_id)
-	if left != 0:
-		game.receive_drive_status.rpc_id(peer_id, 0)
-	if left != 0 and not vehicles.get_raft(left).anchored:
-		game.receive_message.rpc_id(peer_id, DRIFTING_TEXT)
+	handle_stop_driving(_sender(), drift)
+
+
+func handle_stop_driving(peer_id: int, drift: bool) -> void:
+	var left := vehicles.stop_driving(peer_id, drift)
+	if left == 0:
+		return
+	game.receive_drive_status.rpc_id(peer_id, 0)
+	if vehicles.get_raft(left).anchored:
+		return
+	for id: int in players:
+		if id == peer_id or players[id].raft_id == left:
+			game.receive_message.rpc_id(id, DRIFTING_TEXT)
+	journal_keeper.gesture(get_player(peer_id), Journal.DRIFT)
 
 
 ## Consignes du barreur (avancer/reculer, tourner), entre -1 et 1.
@@ -1759,6 +1799,7 @@ func _move_player_to(p: ServerPlayer, place: Vector3, raft: VehicleManager.RaftD
 	var now := Time.get_ticks_msec()
 	if vehicles.stop_driving(p.peer_id) != 0:
 		game.receive_drive_status.rpc_id(p.peer_id, 0)
+	p.left_raft = 0
 	if raft != null:
 		_put_aboard(p, raft, local)
 	else:

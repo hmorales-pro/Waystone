@@ -310,6 +310,12 @@
 			"hint": "Un radeau se mène à la barre.",
 			"log": "Pris la barre."
 		},
+		"waystone:drift": {
+			"name": "Au fil de l'eau",
+			"text": "Lâche la barre en avançant : l'eau t'emmène le long des côtes, sans jamais t'y jeter. À l'arrêt, l'ancre tombe, et le radeau t'attend.",
+			"hint": "Un radeau avance aussi quand personne ne rame.",
+			"log": "Laissé l'eau choisir la route."
+		},
 		"waystone:extend_raft": {
 			"name": "Bâtir à bord",
 			"text": "Debout au bord du pont, regarde l'eau juste devant : {place_block} pose une planche de plus. Ensuite, des murs, un toit, un feu. Les invités de tes bases bâtissent avec toi.",
@@ -828,6 +834,21 @@
 			"done": {
 				"cat": "savoir_faire",
 				"key": "waystone:extend_raft"
+			},
+			"evening": false
+		},
+		{
+			"key": "waystone:piste.drift",
+			"text": "En avançant, lâche la barre ({interact}) : le courant t'emmène.",
+			"at": "aboard",
+			"only_at": true,
+			"when": {
+				"cat": "savoir_faire",
+				"key": "waystone:take_helm"
+			},
+			"done": {
+				"cat": "savoir_faire",
+				"key": "waystone:drift"
 			},
 			"evening": false
 		},

@@ -16055,7 +16055,7 @@ func _test_carnet_content() -> void:
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.EXTEND_RAFT, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
-			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD, Journal.PASS_STONE, Journal.STUMP],
+			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD, Journal.PASS_STONE, Journal.STUMP, Journal.DRIFT],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
 			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT, Journal.HOUSE_AFLOAT],
@@ -16082,8 +16082,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 16,
-		"19 matières (11 blocs, 8 objets), les recettes et 16 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 17,
+		"19 matières (11 blocs, 8 objets), les recettes et 17 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -16138,7 +16138,7 @@ func _test_carnet_content() -> void:
 		"la taille de zone citée est celle du jeu")
 	# Pistes.
 	var pistes := CarnetContent.pistes()
-	check(pistes.size() == 15, "15 pistes (%d)" % pistes.size())
+	check(pistes.size() == 16, "16 pistes (%d)" % pistes.size())
 	var piste_keys := {}
 	var evenings := 0
 	var conds_ok := true
@@ -16157,22 +16157,25 @@ func _test_carnet_content() -> void:
 		if p["evening"]:
 			evenings += 1
 	check(piste_keys.size() == pistes.size() and conds_ok, "pistes : clés uniques, conditions connues, entrées du carnet")
-	check(evenings == 2 and pistes[8]["key"] == "waystone:piste.evening" and pistes[9]["key"] == "waystone:piste.bunk" and pistes[0]["key"] == "waystone:piste.break"
+	check(evenings == 2 and pistes[9]["key"] == "waystone:piste.evening" and pistes[10]["key"] == "waystone:piste.bunk" and pistes[0]["key"] == "waystone:piste.break"
 		and pistes[7]["key"] == "waystone:piste.extend_raft" and pistes[7]["done"]["key"] == Journal.EXTEND_RAFT
-		and pistes[11]["key"] == "waystone:piste.waystones" and pistes[12]["key"] == "waystone:piste.animal"
-		and pistes[13]["key"] == "waystone:piste.sail" and pistes[14]["key"] == "waystone:piste.journal",
+		and pistes[12]["key"] == "waystone:piste.waystones" and pistes[13]["key"] == "waystone:piste.animal"
+		and pistes[14]["key"] == "waystone:piste.sail" and pistes[15]["key"] == "waystone:piste.journal",
 		"ordre du plan (les pierres, les bêtes, la voile, avant le carnet), deux pistes du soir : le feu, puis le lit")
-	check(pistes[13]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
+	check(pistes[14]["when"] == {"cat": Journal.MATIERES, "key": "waystone:fleece"}, "la voile : seulement pour qui connaît la toison")
 	var waiting := pistes.filter(func(p: Dictionary) -> bool: return p["when"] != null).map(func(p: Dictionary) -> String: return p["key"])
-	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.bunk", "waystone:piste.sail"],
-		"pistes qui attendent leur moment : le radeau, son pont, le lit, la voile (%s)" % [waiting])
+	check(waiting == ["waystone:piste.raft", "waystone:piste.extend_raft", "waystone:piste.drift", "waystone:piste.bunk", "waystone:piste.sail"],
+		"pistes qui attendent leur moment : le radeau, son pont, le courant, le lit, la voile (%s)" % [waiting])
+	check(pistes[8]["key"] == "waystone:piste.drift" and pistes[8].get("only_at") == true and pistes[8].get("at") == Journal.PLACE_ABOARD
+		and pistes[8]["when"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TAKE_HELM} and pistes[8]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.DRIFT}
+		and pistes[8]["text"] == "En avançant, lâche la barre ({interact}) : le courant t'emmène.", "se laisser porter : à bord seulement, quand on sait tenir la barre")
 	check(Recipes.find("bunk")["in"] == {Blocks.LEAVES: 2, Blocks.PLANKS: 4} and Recipes.find("bunk")["station"] == Recipes.STATION_BENCH, "la couchette coûte ce que dit sa piste")
 	check(pistes[7]["when"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.recipe_key("planks")},
 		"agrandir le pont : seulement pour qui a déjà fait des planches")
-	check(pistes[12]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[12]["text"]),
+	check(pistes[13]["done"] == {"cat": Journal.SAVOIR_FAIRE, "key": Journal.TEND_ANIMAL} and "{interact}" in str(pistes[13]["text"]),
 		"piste des bêtes : une bête approchée, la touche pour tendre la main")
-	check(pistes[11]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
-		and "{toggle_map}" in str(pistes[11]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
+	check(pistes[12]["done"] == {"cat": Journal.PIERRES, "prefix": WS.WAYSTONE_KEY_PREFIX}
+		and "{toggle_map}" in str(pistes[12]["text"]), "piste des pierres : une pierre de chemin, la touche de la carte")
 	# Pierres de chemin : page au crayon d'une contrée, ligne calculée d'un rallumage.
 	var region_hint := CarnetContent.field_of(Journal.PIERRES, "waystone:stone", CarnetContent.FIELD_HINT_REGION)
 	var lit_log := CarnetContent.field_of(Journal.PIERRES, "waystone:stone.3_5", CarnetContent.FIELD_LOG_LIT)
@@ -16362,11 +16365,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 13 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 14 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 14, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 15, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -16375,7 +16378,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 15 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 16 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)
@@ -21303,7 +21306,7 @@ func _test_solo_raft() -> void:
 	check(data.yaw > 0.2, "Q fait tourner à gauche (%.2f rad)" % data.yaw)
 
 	# Lâcher la barre.
-	server.request_stop_driving.rpc_id(me)
+	server.request_stop_driving.rpc_id(me, false)
 	await _frames(2)
 	check(player.driving_raft == null and data.driver_peer == 0, "barre lâchée")
 	await process_frame
@@ -21429,7 +21432,7 @@ func _test_solo_raft() -> void:
 	# Un client (serveur non démarré) ignore ces RPC sans erreur.
 	var idle_server := GameServer.new()
 	idle_server.request_raft_input(1.0, 0.0)
-	idle_server.request_stop_driving()
+	idle_server.request_stop_driving(true)
 	check(not idle_server.is_running(), "RPC de radeau ignorés par un serveur arrêté")
 	idle_server.free()
 
@@ -23410,7 +23413,7 @@ func _test_solo_hotbar_bag() -> void:
 	await process_frame
 	check(probe.seen == seen + 1, "sac fermé : les touches vont de nouveau au jeu")
 	probe.free()
-	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID) # E a pu prendre la barre d'un radeau tout près
+	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID, false) # E a pu prendre la barre d'un radeau tout près
 	hud.set_map_visible(true)
 	hud.open_bag()
 	check(not hud.map_view.visible and bag.visible, "ouvrir le sac ferme la carte")
@@ -25289,7 +25292,7 @@ func _test_solo_journal() -> void:
 		check(is_equal_approx(sp.journal.stat(Journal.STAT_BY_RAFT) - raft_before, 3.0)
 			and sp.journal.stat(Journal.STAT_ON_FOOT) == foot_before,
 			"à la barre : 3 blocs comptés en radeau (%.2f)" % (sp.journal.stat(Journal.STAT_BY_RAFT) - raft_before))
-		server.request_stop_driving()
+		server.request_stop_driving(false)
 		player.flying = true
 		await _frames(3)
 	else:

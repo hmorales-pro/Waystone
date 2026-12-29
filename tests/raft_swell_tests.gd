@@ -4,20 +4,40 @@ extends RefCounted
 
 const DT := 1.0 / 60.0
 
+## Un courant d'essai : vers le nord, toujours, quoi qu'il y ait devant.
+class North extends Current:
+	func _init() -> void:
+		super(WorldShape.new(1))
+
+	func at(_x: float, _z: float, _time: float) -> Vector2:
+		return Vector2(0.0, -WS.CURRENT_SPEED)
+
+
+const ALL_ABOARD := [5, 6, 7]
+const SHORE := "L'ancre est jetée : la rive est tout près."
+
 var t: Object
 var v: Object
+var b: Object
 
 
 func _init(tests: Object) -> void:
 	t = tests
-	v = load("res://tests/vehicle_tests.gd").new(tests)
+	b = load("res://tests/raft_build_tests.gd").new(tests)
+	v = b.v
 
 
 func run() -> void:
 	t._test("houle : pure, bornée, sans saut, une grande maison bouge moins", _test_swell)
 	t._test("courant : longe les rives, jamais dedans, plus lent qu'un nageur", _test_current)
 	t._test("ancre : arrêté il mouille, en route il file, seul il mouille", _test_anchor)
+	t._test("ancre et courant : lâcher la barre, ligne par ligne, et ce qui se dit", _test_let_go)
+	t._test("ancre et courant : à l'eau, plus personne, la nuit, H, évanoui, parti", _test_who_leaves)
+	t._test("ancre et courant : la rive, la base d'un autre, un autre radeau", _test_in_the_way)
+	t._test("ancre et courant : bâtir pendant la dérive", _test_build_adrift)
+	t._test("ancre et courant : sauvé en filant, rouvert à l'ancre, le fichier d'avant", _test_saved_adrift)
 	await t._test_async("radeau à la dérive en partie : l'aide de la barre, l'ancre, le voyage", _test_drift_play)
+	await t._test_async("houle en partie : l'horizon droit, l'option, se hisser au creux et à la crête", _test_swell_play)
 
 
 func _test_swell() -> void:
@@ -103,9 +123,9 @@ func _test_anchor() -> void:
 	# Lâché en route, il file ; quelqu'un est à bord.
 	r.driver_peer = 5
 	r.speed = 4.0
-	vm.stop_driving(5)
 	vm.aboard = {1: true}
-	t.check(not r.anchored and r.state()[5] == Raft.Pace.DRIFT, "la barre lâchée en route : il file")
+	vm.stop_driving(5, true)
+	t.check(not r.anchored and r.state()[5] == Raft.Pace.DRIFT and vm.moored.is_empty(), "la barre lâchée en avançant, pour filer : il file")
 	var fast := 0.0
 	var from := r.position
 	for i in 600:
@@ -136,19 +156,379 @@ func _test_anchor() -> void:
 		inside = inside or r.position.z < north
 	t.check(not inside and r.position.z < from.z - 2.0, "il n'entre pas chez quelqu'un (%.1f)" % (r.position.z - north))
 	vm.kept = Callable()
-	# Lâché arrêté : l'ancre.
+	# Lâché arrêté, ou en route sans vouloir filer : l'ancre, et elle le freine.
+	for speed: float in [0.0, 4.0, -2.0]:
+		r.driver_peer = 5
+		r.anchored = false
+		r.speed = speed
+		vm.stop_driving(5)
+		from = r.position
+		for i in 120:
+			vm.step(DT, 200000 + i * 16)
+		var slid := from.distance_to(r.position)
+		t.check(r.anchored and r.speed == 0.0 and slid <= speed * speed / (2.0 * WS.RAFT_ACCELERATION) + 0.1, "l'ancre à %.0f blocs/s : arrêté en %.1f blocs" % [speed, slid])
+	# Personne à bord : pas même sur son élan.
+	vm.aboard = {}
+	r.driver_peer = 5
+	r.speed = 4.0
+	vm.stop_driving(5)
+	from = r.position
+	vm.step(DT, 300000)
+	t.check(r.anchored and r.position == from, "lâché sans plus personne à bord : il ne bouge plus d'un doigt")
+	vm.rafts.clear()
+
+
+# --- Le tableau, ligne par ligne ---------------------------------------------------------
+
+## Au large, dans une eau où rien ne gêne : le radeau de Tom, et Tom, Lina et Max à bord.
+## [serveur, radeau, ce que le serveur envoie].
+func _crew(cells := {}) -> Array:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only()
+	var vm := server.vehicles
+	var at: Vector3 = v.open_sea(vm, 60.0)
+	vm.waters = v.Sea.new()
+	var r: VehicleManager.RaftData = v._raft(vm, 1, cells, at)
+	r.owner_key = Nickname.key_of("Tom")
+	r.owner_name = "Tom"
+	r.driver_peer = 0
+	var log: Object = t._give_stub_game(server)
+	var n := 0
+	for nick: String in ["Tom", "Lina", "Max"]:
+		b._sailor(server, ALL_ABOARD[n], nick, Vector3(n - 0.5, 1.0, 0.5))
+		n += 1
+	return [server, r, log]
+
+
+## Tom, à la barre à `speed` blocs/s, la lâche ; `drift` : pour se laisser porter.
+func _let_go(server: GameServer, r: VehicleManager.RaftData, speed: float, drift := true) -> void:
 	r.driver_peer = 5
 	r.anchored = false
-	r.speed = 0.2
-	vm.stop_driving(5)
-	t.check(r.anchored, "la barre lâchée à l'arrêt : à l'ancre")
-	vm.rafts.clear()
+	r.speed = speed
+	server.handle_stop_driving(5, drift)
+
+
+func _run_for(server: GameServer, seconds: float) -> void:
+	for i in int(seconds / DT):
+		server._physics_process(DT)
+
+
+## Ce qui s'est dit de l'ancre et du courant depuis le dernier appel : joueur -> textes.
+func _said(log: Object) -> Dictionary:
+	var out := {}
+	for c: Dictionary in log.take():
+		if c["method"] == "receive_message" and (str(c["args"][0]).begins_with("L'ancre") or str(c["args"][0]) == GameServer.DRIFTING_TEXT):
+			out.get_or_add(c["peer"], []).append(c["args"][0])
+	return out
+
+
+## `text` dit à chacun de ces joueurs, une fois, et rien d'autre.
+func _all_told(said: Dictionary, text: String, who: Array = ALL_ABOARD) -> bool:
+	return said.size() == who.size() and who.all(func(id: int) -> bool: return said.get(id) == [text])
+
+
+## Le rapport d'un joueur : `raft_id` 0, il n'est à bord de rien.
+func _report(server: GameServer, id: int, at: Vector3, raft_id := 0, local := Vector3.ZERO) -> void:
+	server.get_player(id).position = at # venu là de lui-même
+	server.handle_report_position(id, at, 0.0, 0.0, raft_id, local)
+
+
+func _test_let_go() -> void:
+	var all := _crew()
+	var server: GameServer = all[0]
+	var r: VehicleManager.RaftData = all[1]
+	var log: Object = all[2]
+	var tom := server.get_player(5)
+	# Quelqu'un ailleurs, qui n'a rien à entendre.
+	var far := ServerPlayer.new(8, "Zoé", "")
+	far.position = server.spawn_point
+	server.players[8] = far
+	_let_go(server, r, 0.0, false)
+	var from := r.position
+	_run_for(server, 3.0)
+	t.check(r.anchored and r.state()[5] == Raft.Pace.REST and r.position == from and _said(log).is_empty(), "lâcher sans avancer : l'ancre, rien à dire")
+	_let_go(server, r, 4.0, false)
+	_run_for(server, 3.0)
+	t.check(r.anchored and _said(log).is_empty() and not tom.journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT), "en route, sans la touche avancer : l'ancre aussi")
+	_let_go(server, r, 4.0)
+	from = r.position
+	_run_for(server, 6.0)
+	var told := _said(log)
+	t.check(not r.anchored and r.state()[5] == Raft.Pace.DRIFT and r.position.distance_to(from) > 3.0, "lâcher en avançant : le courant l'emmène (%.1f blocs)" % r.position.distance_to(from))
+	t.check(_all_told(told, "Le radeau file avec le courant."), "dit une fois à tous ceux qui sont à bord, à eux seuls (%s)" % told)
+	t.check(tom.journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT) and not server.get_player(6).journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT), "carnet de Tom : « Au fil de l'eau »")
+	# Reprendre la barre le fait repartir, sur l'élan qu'il a.
+	tom.position = Raft.transform_at(r.position, r.yaw) * r.shape.seat
+	t.check(server.handle_drive(5, 1) == "" and r.driver_peer == 5 and absf(r.speed) <= WS.CURRENT_SPEED + 0.01, "la barre reprise en route")
+	r.anchored = true
+	r.driver_peer = 5
+	r.speed = 0.0
+	from = r.position
+	for i in 60:
+		server.vehicles.set_input(5, 1.0, 0.0, Time.get_ticks_msec())
+		server._physics_process(DT)
+	t.check(r.position.distance_to(from) > 0.8, "à l'ancre, prendre la barre et avancer suffit à repartir")
+	# « drift » demandé contre une rive : l'ancre tout de suite, et la raison.
+	log.take()
+	for speed: float in [0.6, 2.0, 5.0]:
+		var sea: RaftWaters = server.vehicles.waters
+		r.yaw = 0.0
+		var wall := floori(r.position.z + r.shape.deck.position.y - 2.5)
+		_rocks(sea, r, func(_x: int, z: int) -> bool: return z == wall)
+		_let_go(server, r, speed)
+		t.check(r.anchored, "contre une rive, à %.1f : l'ancre tout de suite" % speed)
+		_run_for(server, 3.0)
+		told = _said(log)
+		t.check(_all_told(told, SHORE) and sea.fits(r.shape, r.position, r.yaw, false), "et c'est dit : %s" % told)
+		_rocks(sea, r, Callable())
+	# Il demande à filer, mais n'avance pas : l'ancre.
+	for speed: float in [0.0, -2.0]:
+		_let_go(server, r, speed)
+		_run_for(server, 1.0)
+		t.check(r.anchored, "« drift » à %.0f bloc/s : l'ancre" % speed)
+	log.take()
+	# Une demande de quelqu'un qui ne tient pas la barre ne touche à rien.
+	r.driver_peer = 6
+	server.handle_stop_driving(5, true)
+	t.check(r.driver_peer == 6 and _said(log).is_empty(), "qui n'a pas la barre ne la lâche pas")
+	b._close(server)
+
+
+## Des rochers autour de `r`, là où `where` le dit (Callable() : plus aucun).
+func _rocks(sea: RaftWaters, r: VehicleManager.RaftData, where: Callable) -> void:
+	sea.rocks = {}
+	if where.is_valid():
+		for x in range(floori(r.position.x) - 24, floori(r.position.x) + 25):
+			for z in range(floori(r.position.z) - 24, floori(r.position.z) + 25):
+				if where.call(x, z):
+					sea.rocks[Vector2i(x, z)] = 0
+	sea._known.clear()
+	sea.version += 1
+
+
+func _test_who_leaves() -> void:
+	var all := _crew()
+	var server: GameServer = all[0]
+	var r: VehicleManager.RaftData = all[1]
+	var log: Object = all[2]
+	var water := func() -> Vector3: return Vector3(r.position.x + 4.0, WS.SEA_LEVEL - 1.2, r.position.z)
+	var board := func(id: int, local: Vector3) -> void: _report(server, id, Raft.transform_at(r.position, r.yaw) * local, 1, local)
+	var lina := Vector3(0.5, 1.0, 0.5)
+	# Lina saute à l'eau pendant qu'il file.
+	board.call(6, lina)
+	_let_go(server, r, 3.0)
+	_run_for(server, 2.0)
+	log.take()
+	_report(server, 6, water.call() + Vector3(0, 3.0, 0)) # d'abord en l'air
+	server._physics_process(DT)
+	t.check(not r.anchored and _said(log).is_empty(), "en l'air : rien encore")
+	_report(server, 6, water.call())
+	_run_for(server, 2.0)
+	var told := _said(log)
+	t.check(r.anchored and told == {5: ["L'ancre est jetée : Lina est à l'eau."], 7: ["L'ancre est jetée : Lina est à l'eau."], 6: ["L'ancre est jetée : tu es à l'eau."]},
+		"quelqu'un à l'eau : l'ancre, dite à bord et à elle (%s)" % told)
+	# Elle nage déjà quand il repart : il ne l'attend plus.
+	_let_go(server, r, 3.0)
+	_report(server, 6, water.call())
+	_run_for(server, 1.0)
+	t.check(not r.anchored and _all_told(_said(log), GameServer.DRIFTING_TEXT, [5, 7]), "elle nageait déjà : il peut filer")
+	# Descendue sur la terre ferme : il file toujours. À la barre, il va où l'on veut.
+	board.call(6, lina)
+	_report(server, 6, server.spawn_point)
+	_run_for(server, 0.5)
+	t.check(not r.anchored and _said(log).is_empty(), "descendue à terre : rien")
+	board.call(6, lina)
+	r.driver_peer = 7
+	_report(server, 6, water.call())
+	_run_for(server, 0.5)
+	t.check(not r.anchored and r.driver_peer == 7 and _said(log).is_empty(), "quelqu'un barre : à lui de voir")
+	r.driver_peer = 0
+	# Plus personne à bord depuis 1,5 s.
+	board.call(6, lina)
+	_let_go(server, r, 3.0)
+	log.take()
+	for id: int in ALL_ABOARD:
+		server.get_player(id).set_raft_position(0, Vector3.ZERO)
+	_run_for(server, WS.DRIFT_ALONE - 0.2)
+	t.check(not r.anchored, "descendus à l'instant : il file encore un peu")
+	_run_for(server, 0.4)
+	var from := r.position
+	_run_for(server, 2.0)
+	t.check(WS.DRIFT_ALONE == 1.5 and r.anchored and r.position == from and _said(log).is_empty(), "plus personne depuis 1,5 s : l'ancre, et rien à dire")
+	# La nuit passe en dormant.
+	for id: int in ALL_ABOARD:
+		board.call(id, Vector3(0.5, 1.0, 0.0))
+	_let_go(server, r, 3.0)
+	_run_for(server, 2.0)
+	log.take()
+	from = r.position
+	server.night_keeper.pass_night()
+	_run_for(server, 2.0)
+	t.check(r.anchored and r.position.distance_to(from) < 0.2 and _all_told(_said(log), "L'ancre est jetée : tu dormais."), "la nuit passée en dormant : l'ancre, et on le dit")
+	server.night_keeper.pass_night()
+	_run_for(server, 0.1)
+	t.check(_said(log).is_empty(), "déjà à l'ancre : rien à dire")
+	# Le barreur s'en va en route : H, évanoui, déconnecté. L'ancre, sans un mot.
+	for how: String in ["H", "évanoui", "éloigné", "déconnecté"]:
+		board.call(5, r.shape.seat)
+		r.driver_peer = 5
+		r.anchored = false
+		r.speed = 4.0
+		log.take()
+		match how:
+			"H":
+				server.handle_go_home(5)
+			"évanoui":
+				server.get_player(5).body = Body.new()
+				server._faint(server.get_player(5))
+			"éloigné":
+				server._release_helm(r, "tu t'es éloigné du radeau")
+			"déconnecté":
+				server._remove_player(5)
+		from = r.position
+		_run_for(server, 3.0)
+		t.check(r.anchored and r.driver_peer == 0 and r.position.distance_to(from) < 4.0 and _said(log).is_empty(), "barreur %s : l'ancre, sans un mot (%.1f blocs)" % [how, r.position.distance_to(from)])
+	# Un départ décidé par le serveur n'est pas une chute à l'eau.
+	board.call(6, lina)
+	r.driver_peer = 7
+	r.anchored = false
+	r.speed = 4.0
+	server.handle_stop_driving(7, true)
+	server.handle_go_home(6)
+	log.take()
+	_report(server, 6, water.call())
+	_run_for(server, 0.5)
+	t.check(not r.anchored and _said(log).is_empty(), "rentrée par H : le radeau ne la cherche pas")
+	b._close(server)
+
+
+## À la dérive vers quelque chose : il s'en écarte, ou mouille et le dit ; jamais dedans.
+func _test_in_the_way() -> void:
+	for cells: Dictionary in [{}, v.house()]:
+		var all := _crew(cells)
+		var server: GameServer = all[0]
+		var vm := server.vehicles
+		var r: VehicleManager.RaftData = all[1]
+		var log: Object = all[2]
+		var sea: RaftWaters = vm.waters
+		vm.current = North.new()
+		var home := r.position
+		var what := "une maison" if not cells.is_empty() else "un simple pont"
+		var size := ceili(maxf(r.shape.deck.size.x, r.shape.deck.size.y))
+		for case: String in ["cap", "anse", "chez Zoé", "radeau"]:
+			r.position = home
+			r.yaw = 0.0
+			sea.rocks = {}
+			sea._known.clear()
+			vm.kept = Callable()
+			vm.rafts.erase(2)
+			var ahead := home.z - size - 6.0
+			match case:
+				"cap": # il peut le contourner
+					_rocks(sea, r, func(x: int, z: int) -> bool: return z < ahead and x > home.x - 1.0)
+				"anse": # fermée de trois côtés
+					_rocks(sea, r, func(x: int, z: int) -> bool: return z < ahead or absf(x + 0.5 - home.x) > size * 0.5 + 2.0)
+				"chez Zoé":
+					vm.kept = func(_r: VehicleManager.RaftData, _x: float, z: float) -> bool: return z < ahead
+				"radeau":
+					var other: VehicleManager.RaftData = v._raft(vm, 2, {}, home + Vector3(0, 0, ahead - home.z - 2.0))
+					other.driver_peer = 0
+			_let_go(server, r, 0.6)
+			log.take()
+			# Coin contre coin, hull_gap compte un peu moins que l'écart vrai (0,7 fois, au pire).
+			var inside := ""
+			for i in int(90.0 / DT):
+				server._physics_process(DT)
+				if r.anchored:
+					break
+				if inside.is_empty():
+					if not sea.fits(r.shape, r.position, r.yaw, false):
+						inside = "la rive"
+					elif vm.rafts.has(2) and RaftShape.hull_gap(r.shape.hull, r.plan(), vm.rafts[2].shape.hull, vm.rafts[2].plan()) < WS.RAFT_HULL_MARGIN * 0.6:
+						inside = "l'autre radeau"
+					elif vm.kept.is_valid() and vm.kept.call(r, r.position.x, r.position.z):
+						inside = "la base"
+					if not inside.is_empty():
+						inside = "dans %s en %s, cap %.2f, après %.1f s" % [inside, r.position - home, r.yaw, i * DT]
+			server._physics_process(DT)
+			var told := _said(log)
+			var gone := r.position.distance_to(home)
+			t.check(inside.is_empty() and gone > 1.0 and (_all_told(told, SHORE) if r.anchored else told.is_empty()),
+				"%s, %s : jamais dedans, %s (%.0f blocs faits) %s %s" % [case, what, "l'ancre est jetée" if r.anchored else "il s'en écarte", gone, told, inside])
+			if case == "anse":
+				t.check(r.anchored, "au fond d'une anse, %s mouille" % what)
+			# De là, la barre reprise, il s'en va : jamais pris.
+			r.driver_peer = 5
+			r.speed = 0.0
+			var there := r.position
+			for i in 240:
+				vm.set_input(5, -1.0, 0.0, Time.get_ticks_msec())
+				vm.step(DT, Time.get_ticks_msec())
+			t.check(r.position.distance_to(there) > 0.5, "%s : il en repart à la barre" % case)
+			r.driver_peer = 0
+			r.anchored = true
+		b._close(server)
+
+
+func _test_build_adrift() -> void:
+	var all := _crew()
+	var server: GameServer = all[0]
+	var r: VehicleManager.RaftData = all[1]
+	var tom := server.get_player(5)
+	_let_go(server, r, 3.0)
+	_run_for(server, 4.0)
+	var from := r.position
+	var side := Vector3i(-1, 0, 0)
+	t.check(server.handle_raft_place(5, 1, side, Blocks.PLANKS) == "" and r.shape.cells.has(side) and tom.inventory.get_count(Blocks.PLANKS) == 49, "une planche de plus pendant qu'il file")
+	_run_for(server, 3.0)
+	t.check(not r.anchored and r.position.distance_to(from) > 1.0, "il file toujours (%.1f blocs)" % r.position.distance_to(from))
+	t.check(server.handle_raft_break(5, 1, side) == "" and not r.shape.cells.has(side) and tom.inventory.get_count(Blocks.PLANKS) == 50, "et elle se reprend")
+	_run_for(server, 1.0)
+	t.check(not r.anchored and server.vehicles.waters.fits(r.shape, r.position, r.yaw, false), "sans l'arrêter")
+	b._close(server)
+
+
+## Rien de la dérive ne s'écrit : un monde s'ouvre toujours ses radeaux à l'ancre, et une
+## version d'avant y lit ce qu'elle a toujours lu.
+func _test_saved_adrift() -> void:
+	var all := _crew(v.house())
+	var server: GameServer = all[0]
+	var r: VehicleManager.RaftData = all[1]
+	_let_go(server, r, 3.0)
+	_run_for(server, 5.0)
+	t.check(not r.anchored, "il file quand on enregistre")
+	var at := r.position
+	var yaw := r.yaw
+	var cells := r.structure.get_blocks().duplicate()
+	t._drop_stub_game(server)
+	server.players.clear()
+	server.save_all()
+	t.check(not r.anchored, "enregistrer ne l'arrête pas")
+	var line: Dictionary = v._json(v.RAFTS)[0]
+	var known := ["id", "owner_key", "owner_name", "position", "yaw"]
+	t.check(line.keys().all(func(k: String) -> bool: return k in known), "rafts.json : les champs d'avant, aucun autre (%s)" % [line.keys()])
+	var vehicles_: Dictionary = v._json("vehicles.json")
+	var fields: Array = vehicles_["vehicles"][0].keys()
+	t.check(not fields.any(func(k: String) -> bool: return "anchor" in k or "drift" in k or "flow" in k), "vehicles.json : rien de l'ancre (%s)" % [fields])
+	server.vehicles.rafts.clear() # l'arrêt n'écrira pas par-dessus une mer d'essai
+	server.vehicles.rafts[1] = r
+	t._stop_server_only()
+	server = t._start_server_only()
+	var again := server.vehicles.raft_of_owner(Nickname.key_of("Tom"))
+	t.check(again != null and again.anchored and again.speed == 0.0 and again.state()[5] == Raft.Pace.REST, "rouvert : à l'ancre")
+	t.check(again.position.distance_to(at) < 0.01 and absf(angle_difference(again.yaw, yaw)) < 0.001 and again.structure.get_blocks() == cells, "là où il était, tous ses blocs (%d)" % cells.size())
+	var from := again.position
+	t._give_stub_game(server)
+	_run_for(server, 3.0)
+	t.check(again.position == from and server.vehicles.moored.is_empty(), "et il y reste")
+	b._close(server)
 
 
 func _test_drift_play() -> void:
 	if not await t._start_game():
 		return
 	var game: Node = t._game
+	var hud: Hud = game.hud
 	var player: Player = game.local_player
 	var server: GameServer = game.server
 	var me := WS.SERVER_PEER_ID
@@ -162,15 +542,37 @@ func _test_drift_play() -> void:
 	t._teleport(player, raft.global_transform * Vector3(0.0, 1.05, 0.9))
 	await t._frames(20)
 	t.check(raft.is_moored() and r.anchored, "appelé, il est à l'ancre")
+	t.check(hud.current_piste().get("key") != "waystone:piste.drift", "il ne sait pas encore barrer : rien du courant")
 	server.handle_drive(me, raft.raft_id)
 	await t._frames(10)
-	t.check(game.hud.hint_text().contains(Hud.HELM_MOOR), "à la barre, arrêté : « %s »" % game.hud.hint_text())
+	t.check(hud.hint_text().contains(Hud.HELM_MOOR) and not player.lets_drift, "à la barre, arrêté : « %s »" % hud.hint_text())
+	t.check(hud.current_piste().get("key") == "waystone:piste.drift", "la barre prise : la piste du courant (%s)" % hud.current_piste().get("key"))
 	Input.action_press("move_forward")
 	for i in 90:
 		await t.physics_frame
-	t.check(game.hud.hint_text().contains(Hud.HELM_DRIFT), "en route : « %s »" % game.hud.hint_text())
-	server.request_stop_driving()
+	t.check(hud.hint_text().contains(Hud.HELM_DRIFT) and player.lets_drift, "en route : « %s »" % hud.hint_text())
+	# La touche lâchée : il va encore de l'avant, mais c'est l'ancre, et l'aide le dit.
 	Input.action_release("move_forward")
+	await t._frames(3)
+	t.check(hud.hint_text().contains(Hud.HELM_MOOR) and not player.lets_drift and raft.headway_seen() > WS.DRIFT_LEAVE_SPEED, "la touche lâchée, sur son élan : « %s »" % hud.hint_text())
+	player.toggle_helm()
+	await t._frames(3)
+	t.check(player.driving_raft == null and r.anchored, "et E jette l'ancre")
+	await t._frames(120)
+	var moored_at: Vector3 = r.position
+	await t._frames(60)
+	t.check(r.position == moored_at and raft.is_moored() and not _heard(hud, "L'ancre est jetée"), "il ne bouge plus, et rien ne se dit")
+	# En avançant, la touche tenue : ce que dit l'aide est ce que fait E.
+	t.check(server.handle_drive(me, raft.raft_id) == "", "la barre reprise")
+	Input.action_press("move_forward")
+	for i in 90:
+		await t.physics_frame
+	t.check(hud.hint_text().contains(Hud.HELM_DRIFT), "en route de nouveau")
+	player.toggle_helm()
+	Input.action_release("move_forward")
+	await t._frames(5)
+	t.check(player.driving_raft == null and not r.anchored and _heard(hud, "Le radeau file avec le courant."), "E : il file, et c'est dit (%s)" % [hud.get_notification_texts()])
+	t.check(hud.current_piste().get("key") != "waystone:piste.drift" and server.get_player(me).journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT), "fait : la piste s'en va, le carnet le note")
 	for i in 180:
 		await t.physics_frame
 	var from: Vector3 = r.position
@@ -184,14 +586,136 @@ func _test_drift_play() -> void:
 	var drawn: Variant = sea.get_shader_parameter("radeaux_vitesse")
 	t.check(drawn is PackedVector2Array and (drawn as PackedVector2Array).size() == 4 and (drawn[0] as Vector2).distance_to(r.flow) < r.flow.length() * 0.3,
 		"l'eau sait où il va vraiment (%s pour %s)" % [drawn, r.flow])
-	# Il s'en va à la nage : l'ancre tombe, le radeau l'attend.
+	# Il s'en va à la nage : l'ancre tombe tout de suite, le radeau l'attend.
+	hud.clear_notifications()
 	t._teleport(player, r.position + Vector3(6.0, 0.2, 0.0))
 	for i in 180:
 		await t.physics_frame
 	from = r.position
 	for i in 60:
 		await t.physics_frame
-	t.check(r.anchored and raft.is_moored() and r.position == from, "descendu : il jette l'ancre et attend")
+	t.check(r.anchored and raft.is_moored() and r.position == from, "à l'eau : il jette l'ancre et attend")
+	t.check(_heard(hud, "L'ancre est jetée : tu es à l'eau."), "et on le lui dit (%s)" % [hud.get_notification_texts()])
+	t._stop_game()
+	await t.process_frame
+	t._cleanup_test_world()
+
+
+func _heard(hud: Hud, text: String) -> bool:
+	return Array(hud.get_notification_texts()).any(func(n: String) -> bool: return text in n)
+
+
+## La mer telle qu'elle se voit : sans écran elle est plate, on la lève ici.
+func _test_swell_play() -> void:
+	if not await t._start_game():
+		return
+	var game: Node = t._game
+	var hud: Hud = game.hud
+	var player: Player = game.local_player
+	var server: GameServer = game.server
+	var center: Vector3 = v.open_sea(server.vehicles, 60.0)
+	player.flying = true
+	t._teleport(player, center + Vector3(0, 1, 0))
+	server.handle_summon_raft(WS.SERVER_PEER_ID, center, 0.0)
+	var raft: Raft = game.rafts.values()[0]
+	player.flying = false
+	t._teleport(player, raft.global_transform * Vector3(1.0, 1.05, -0.9))
+	game.swell_strength = 1.0
+	await t._frames(120)
+	var was_on := hud.swell_on
+	hud.swell_on = true
+	var flat := raft.global_transform
+	var body := player.global_position
+	var leans := 0.0
+	var tilts := 0.0
+	var rises := 0.0
+	var solid := true
+	game.swell_frozen = true
+	for i in 400:
+		game.swell_time += 0.05
+		await t.physics_frame
+		leans = maxf(leans, absf(rad_to_deg(player.camera.global_basis.get_euler().z)))
+		tilts = maxf(tilts, rad_to_deg(raft.sway.basis.y.angle_to(Vector3.UP)))
+		rises = maxf(rises, absf(player.camera.position.y))
+		solid = solid and raft.global_transform.is_equal_approx(flat) and player.global_position.distance_to(body) < 0.01
+	t.check(leans == 0.0 and tilts > 0.4, "le pont penche de %.2f°, l'œil de %.3f°" % [tilts, leans])
+	t.check(rises > 0.02 and rises < WS.SWELL_HULL_MAX + 0.02, "l'œil monte et descend avec le bois (%.3f bloc)" % rises)
+	t.check(solid, "ni le radeau ni le corps du joueur ne bougent : la houle n'est qu'un dessin")
+	# L'écume et le flotteur tiennent au bois : l'eau reçoit ce qui le soulève.
+	var sent: Variant = (VisualSettings.allure().matiere_eau() as ShaderMaterial).get_shader_parameter("radeaux_houle")
+	if sent is PackedVector4Array:
+		t.check(absf((sent as PackedVector4Array)[0].x - raft.lift_at(Vector3(raft.shape.deck.get_center().x, 0.0, raft.shape.deck.get_center().y)).y) < 0.02, "l'écume suit le bois")
+	# Un nageur vu par les autres en prend une part, et l'option n'y change que l'image.
+	game.receive_player_joined({"id": 43, "nickname": "Lina", "state": [43, center + Vector3(12, WS.SEA_LEVEL - WS.SWIM_FLOAT - center.y, 0), 0.0, 0.0, Blocks.AIR, 0, Vector3.ZERO]})
+	var lina: RemotePlayer = game.remote_players[43]
+	var bob := 0.0
+	for i in 200:
+		game.swell_time += 0.05
+		await t.physics_frame
+		bob = maxf(bob, absf(lina._lift.y))
+	t.check(bob > 0.005 and bob <= WS.SWELL_HEIGHT * 2.0 * WS.SWIMMER_BOB, "une nageuse monte et descend un peu (%.3f)" % bob)
+	# « Radeau qui balance : non ».
+	hud.swell_on = false
+	await t._frames(120)
+	var still := 0.0
+	for i in 200:
+		game.swell_time += 0.05
+		await t.physics_frame
+		still = maxf(still, maxf(raft.lift_at(Vector3(1.0, 1.0, -0.9)).length(), maxf(absf(player.camera.position.y), absf(lina._lift.y))))
+	t.check(still < 0.001, "« Radeau qui balance : non » : plus rien ne bouge (%.4f)" % still)
+	# Son bouton : la pause tient en entier, même dans une petite fenêtre.
+	hud.open_pause()
+	var sheet: Control = hud.get_node("%ResumeButton").get_parent().get_parent()
+	for size: Vector2 in [Vector2(1280, 720), Vector2(960, 540)]:
+		hud.pause_panel.size = size
+		await t.process_frame
+		t.check(sheet.get_combined_minimum_size().y <= size.y - 20.0, "la pause tient dans %s (%d de haut)" % [size, sheet.get_combined_minimum_size().y])
+	hud.pause_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud.close_pause()
+	hud.swell_on = true
+	game.receive_player_left(43)
+	# Se hisser arrive sur le bois tel qu'il se voit, au creux comme à la crête.
+	var where := Vector3(raft.shape.deck.end.x - 0.5, 1.0, 0.0)
+	var low := [INF, 0.0]
+	var high := [-INF, 0.0]
+	for i in 400:
+		var at := i * 0.25
+		var y: float = (Swell.under(raft.shape, raft.global_transform, Swell.waves(at, game.wind())) * where).y - where.y
+		if y < low[0]:
+			low = [y, at]
+		if y > high[0]:
+			high = [y, at]
+	for case: Array in [["au creux", low[1]], ["à la crête", high[1]]]:
+		game.swell_time = case[1]
+		t._teleport(player, raft.global_transform * Vector3(raft.shape.deck.end.x + 0.6, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), 0.0))
+		player.rotation.y = raft.global_rotation.y + PI / 2.0
+		player.head.rotation.x = 0.0
+		await t._frames(40)
+		Input.action_press("jump")
+		for i in 60:
+			if player.hoist != null:
+				break
+			await t.physics_frame
+		Input.action_release("jump")
+		var hands := 0.0
+		var steps := 0
+		while player.hoist != null and steps < 240:
+			if player.hoist.aboard:
+				for k in player.hoist.hands().size():
+					hands = maxf(hands, player.hoist.hands()[k].distance_to(raft.shown_at(player.hoist._hands[k])))
+			steps += 1
+			await t.physics_frame
+		var gap := 0.0
+		for i in 30: # à l'arrivée, puis debout
+			var local := raft.global_transform.affine_inverse() * player.global_position
+			gap = maxf(gap, (player.global_position + player._lift).distance_to(raft.shown_at(local)))
+			await t.physics_frame
+		var lifted := raft.lift_at(where).y
+		t.check(steps > 0 and player.raft_under() == raft and absf(lifted) > 0.02 and signf(lifted) == (1.0 if case[0] == "à la crête" else -1.0),
+			"%s (%.3f) : il se hisse (%d pas)" % [case[0], lifted, steps])
+		t.check(gap < 0.03 and hands < 0.001, "%s : ses pieds se posent sur le bois montré (%.3f), ses mains aussi" % [case[0], gap])
+	hud.swell_on = was_on
+	game.swell_strength = 0.0
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()

@@ -156,9 +156,9 @@ static func transform_at(pos: Vector3, yaw: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, yaw), pos)
 
 
-## Vitesse (blocs/s) à laquelle on la voit avancer.
-func speed_seen() -> float:
-	return Vector2(_velocity.x, _velocity.z).length()
+## Vitesse (blocs/s) à laquelle on la voit aller de l'avant ; négative : elle recule.
+func headway_seen() -> float:
+	return -_velocity.dot(global_basis.z)
 
 
 ## Vitesse (monde, blocs/s) à ce pas du point `at` de la structure : ce que garde

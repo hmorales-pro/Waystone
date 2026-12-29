@@ -988,6 +988,8 @@ func _ride_swell(delta: float) -> void:
 	elif not swell_frozen:
 		swell_time = Swell.clock(swell_time, sky.time, delta)
 	swell_sea = Swell.waves(swell_time, wind())
+	for id: int in remote_players:
+		(remote_players[id] as RemotePlayer).sea = swell_sea if hud.swell_on else PackedVector4Array()
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
 		if local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE:

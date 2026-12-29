@@ -732,7 +732,7 @@ func _run() -> void:
 		player.head.rotation.x = -0.3
 		await _settle_for(["1e_a_la_barre"], 60)
 		await _shot("1e_a_la_barre")
-		server.request_stop_driving.rpc_id(me)
+		server.request_stop_driving.rpc_id(me, false)
 		await _settle(5)
 		player.flying = true
 		# Sous la surface, devant le radeau : l'eau vue de dessous (nage).
@@ -1494,7 +1494,7 @@ func _camera_shots(game: Node, land_pos: Vector3) -> void:
 		if rig.mode != CameraRig.Mode.THIRD or server.vehicles.raft_driven_by(me) != data:
 			_failures += 1
 			push_error("8n : plus à la barre, ou pas en troisième personne (mode %s)" % CameraRig.Mode.keys()[rig.mode])
-		server.request_stop_driving.rpc_id(me)
+		server.request_stop_driving.rpc_id(me, false)
 		await _settle(5)
 
 

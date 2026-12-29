@@ -27,6 +27,9 @@ var held_choice := Blocks.AIR
 ## ce radeau (pieds), relayés aux autres pour l'y afficher (set_raft_position).
 var raft_id := 0
 var raft_local := Vector3.ZERO
+## Le radeau qu'il vient de quitter de lui-même, et quand (GameServer._see_overboard).
+var left_raft := 0
+var left_raft_ms := 0
 ## À qui est ce radeau (clé du propriétaire), et place à bord sauvegardée en
 ## partant : {"owner", "local"}, {} s'il était à terre. Toujours par la clé, jamais
 ## par le numéro : GameServer.new_player l'y repose.
