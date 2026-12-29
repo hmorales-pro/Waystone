@@ -116,6 +116,8 @@ static func _search(sites: GiantSites, target: Vector3, eyes: Array, to: Vector2
 	var at := Vector2(target.x, target.z)
 	var found := 0
 	for k in TRIES:
+		if sites.stopped:
+			return
 		var luck := WorldFeatures.hash2(seed_, k, 11)
 		var dir := Vector2.from_angle(TAU * (luck % 1000) / 1000.0)
 		var far := lerpf(WS.GREAT_GIANT_AWAY_LEAST + 6.0, WS.GREAT_GIANT_AWAY_MOST - 6.0, (luck >> 10) % 100 / 100.0)

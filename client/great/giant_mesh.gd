@@ -73,6 +73,7 @@ static func mound_wall() -> ConvexPolygonShape3D:
 		var d := Vector2.from_angle(TAU * k / 14.0)
 		for y: float in [-3.0, 4.6]:
 			points.append(Vector3(MOUND_AT.x + d.x * MOUND.x * 0.97, y, MOUND_AT.z + d.y * MOUND.z * 0.97))
+	points.append(MOUND_AT + Vector3.UP * 12.0) # qui tombe d'un arbre dessus glisse au pied
 	var out := ConvexPolygonShape3D.new()
 	out.points = points
 	return out

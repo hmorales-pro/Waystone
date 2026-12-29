@@ -22,6 +22,7 @@ var pace := func(p: ServerPlayer) -> float: return p.ground_speed(Time.get_ticks
 
 var _task := -1
 var _planned := {}
+var _sites: GiantSites # ceux de la recherche en cours
 var _goal := Vector2.ZERO
 var _arrived := false
 var _sits := false # c'est l'aube : il a choisi où s'asseoir
@@ -40,6 +41,13 @@ func _init(p_keeper: GreatKeeper) -> void:
 	keeper = p_keeper
 	server = p_keeper.server
 	ShownGround.prepare_tables()
+
+
+## La partie se ferme : la recherche en cours s'arrête, on ne l'attend pas jusqu'au bout.
+func close() -> void:
+	if _sites != null:
+		_sites.stopped = true
+	finish()
 
 
 func finish() -> void:
@@ -157,11 +165,12 @@ func _goals() -> Array:
 
 func _plan(work: Callable) -> void:
 	var free := GreatKeeper.is_free.bind(keeper._kept_rects(), server.world.edits)
-	var shape := server.world.shape
+	var sites := GiantSites.make(server.world.shape, free)
+	_sites = sites
 	var into := {}
 	_planned = into
 	_task = WorkerThreadPool.add_task(func() -> void:
-		into.merge(work.call(GiantSites.make(shape, free))), false, "Chemin du géant")
+		into.merge(work.call(sites)), false, "Chemin du géant")
 
 
 ## Un chemin est prêt : il part, il se relève, ou il va plus loin.
@@ -187,6 +196,8 @@ func _take_plan() -> void:
 		_still.clear()
 		_saved_night()
 		_show(GreatRoute.Activity.MOVING)
+		return
+	if _night_left() <= 0.0: # trop tard : l'aube est là, il va s'asseoir
 		return
 	var old := walk.points
 	if m.over or points.size() <= old.size() or m.step + AHEAD >= old.size():
@@ -333,11 +344,14 @@ func _watch_way(m: GiantWalk.Moment) -> void:
 	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
 
 
-## Combien de points garder pour s'asseoir le plus tôt possible, mais sur personne.
+## Combien de points garder pour s'asseoir le plus tôt possible, mais sur personne, ni contre
+## ce qu'on a bâti.
 func _seat_rank(from: int) -> int:
+	var kept := keeper._kept_rects()
 	for count in range(from, mini(from + 6, walk.points.size() + 1)):
 		var at := walk.points[count - 1].lerp(walk.points[count - 2], 0.5)
-		if server.players.values().all(func(p: ServerPlayer) -> bool:
+		if GreatKeeper.is_free(GreatKeeper._around(Vector2i(floori(at.x), floori(at.z)), WS.GREAT_GIANT_SEAT_ROOM), kept, server.world.edits) \
+				and server.players.values().all(func(p: ServerPlayer) -> bool:
 				return Vector2(p.position.x - at.x, p.position.z - at.z).length() > WS.GREAT_GIANT_SEAT_CLEAR):
 			return count
 	return from

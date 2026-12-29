@@ -10,6 +10,8 @@ const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0),
 var shape: WorldShape
 ## Rect2i (colonnes) -> vrai si rien n'y est bâti ni gardé ; sans elle, tout est libre.
 var free := Callable()
+## La partie se ferme : toute recherche en cours s'arrête là, sans chemin.
+var stopped := false
 var _tight := {} # ligne entre deux coins -> ce qu'elle coûte
 var _feet := {} # coin -> hauteur, NAN s'il n'y a pas de place
 
@@ -86,7 +88,7 @@ func way(from: Vector2i, to: Vector2i, near := 0, heading := 4) -> PackedVector3
 	cost[first] = 0.0
 	_push(open, [0.0, 0, first])
 	var count := 0
-	while not open.is_empty() and count < WS.GREAT_GIANT_LOOKS:
+	while not stopped and not open.is_empty() and count < WS.GREAT_GIANT_LOOKS:
 		var s: Vector3i = _pop(open)[2]
 		var c := Vector2i(s.x, s.y)
 		if absi(c.x - to.x) + absi(c.y - to.y) <= near:

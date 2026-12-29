@@ -426,6 +426,30 @@ func _test_built() -> void:
 				close[0] = minf(close[0], Vector2(f["pos"].x - cell.x, f["pos"].z - cell.z).length()))
 	t.check(close[0] > 3.0, "ses pieds restent loin de ce qu'on a posé (%.1f)" % close[0])
 	t.check(not giant.walk.moment(keeper.clock).over, "il a trouvé un autre passage")
+	# L'aube : rien contre ce qu'on a bâti, et un chemin fini trop tard ne le relève pas.
+	giant.finish()
+	m = giant.walk.moment(keeper.clock)
+	var soon := (giant.walk.points[m.step + 1].lerp(giant.walk.points[m.step], 0.5)).floor()
+	server.world.edits.set_block(Vector3i(soon) + Vector3i.UP * 2, Blocks.PLANKS, Blocks.AIR)
+	var rank := giant._seat_rank(m.step + GiantKeeper.AHEAD)
+	t.check(rank > m.step + GiantKeeper.AHEAD, "il ne s'assied pas contre une construction")
+	t.check(WS.GREAT_GIANT_SEAT_ROOM > GiantMesh.MOUND.z, "la place gardée couvre sa butte")
+	server.world_time = floorf(server.world_time) + 1.0 + WS.GREAT_GIANT_SIT + 0.001
+	giant._watch_way(giant.walk.moment(keeper.clock))
+	var count := giant.walk.points.size()
+	var longer := giant.walk.points.duplicate()
+	longer.append(longer[-1] + Vector3(6, 0, 0))
+	giant._planned = {"points": longer, "arrived": false}
+	giant._take_plan()
+	t.check(giant.walk.points.size() == count, "un chemin fini après l'aube ne sert plus")
+	# Fermer la partie pendant une recherche : on ne l'attend pas.
+	giant._plan(func(sites: GiantSites) -> Dictionary:
+		while not sites.stopped:
+			OS.delay_msec(5)
+		return {})
+	var t0 := Time.get_ticks_msec()
+	giant.close()
+	t.check(Time.get_ticks_msec() - t0 < 1000, "la partie se ferme sans attendre son chemin")
 	_end(server)
 
 

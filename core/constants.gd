@@ -3310,6 +3310,7 @@ const GREAT_GIANT_LEFT := 24.0
 ## Quelqu'un à UNDER blocs de là où son pied va se poser : il le garde en l'air, PATIENT
 ## secondes au plus.
 const GREAT_GIANT_UNDER := 2.0
+const GREAT_GIANT_SEAT_ROOM := 6 # blocs autour de lui sans rien de bâti : sa butte (GiantMesh.MOUND)
 const GREAT_GIANT_SEAT_CLEAR := 8.0 # blocs : il ne s'assied pas si près de quelqu'un
 const GREAT_GIANT_PATIENT := 30.0
 ## Il est rencontré (carnet) quand on le regarde à SEEN blocs ou moins ; assis, il reste

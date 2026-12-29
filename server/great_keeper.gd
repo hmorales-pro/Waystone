@@ -98,7 +98,7 @@ func setup(bases_unreadable: bool) -> void:
 func _exit_tree() -> void:
 	_finish_task()
 	if giant != null:
-		giant.finish()
+		giant.close()
 	if _composing >= 0:
 		WorkerThreadPool.wait_for_task_completion(_composing)
 	if _laying >= 0:
