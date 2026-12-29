@@ -1471,6 +1471,8 @@ func handle_equip(peer_id: int, slot: String, item: String) -> String:
 ## quitté son sac. Trop souvent (WS.EQUIP_TOLD_…), cela attend le prochain pas.
 func tell_worn(p: ServerPlayer, now_ms: int) -> void:
 	var on_him := p.worn()
+	if on_him.size() < p.equipment.size():
+		p.equipment = on_him.duplicate() # retrouvée plus tard, elle ne se remet pas d'elle-même
 	if on_him == p.worn_told or not p.takes_worn_turn(now_ms):
 		return
 	p.worn_told = on_him
