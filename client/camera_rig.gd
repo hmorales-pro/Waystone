@@ -12,6 +12,9 @@ extends Node3D
 ## La caméra de tête reste toujours l'œil : la visée (BlockInteraction.aim_ray),
 ## la portée et l'appel du radeau partent de là, quelle que soit la vue.
 ##
+## Longue-vue (BlockInteraction.looks_far) : tant que le bouton est gardé, on regarde
+## par l'œil, de plus près ; la souris tourne d'autant moins. Rien n'en part au serveur.
+##
 ## Le mode choisi avec V est gardé dans le profil local ([options] vue).
 ## Des « raisons » forcent la troisième personne (REASON_HELM à la barre,
 ## REASON_EMOTE pendant une émote) ; V reste permis (il bascule la vue tant
@@ -52,7 +55,12 @@ var last_photo_path := ""
 ## Recul de la caméra (blocs) tel qu'utilisé à cette image.
 var distance := 0.0
 
+## La longue-vue à l'œil, de 0 à 1.
+var look_far := 0.0
+
 var _reasons := {}
+var _own_fov := 0.0
+var _lens_veil: SpyglassView
 ## V appuyé pendant une troisième personne forcée : première personne
 ## jusqu'à la fin des raisons.
 var _override := false
@@ -110,6 +118,8 @@ func _session() -> Node:
 func effective_mode() -> Mode:
 	if _photo:
 		return Mode.PHOTO
+	if look_far > 0.0:
+		return Mode.FIRST
 	if not _reasons.is_empty():
 		return Mode.FIRST if _override else Mode.THIRD
 	return preferred
@@ -195,11 +205,40 @@ func _sync_lens() -> void:
 	camera.far = player.camera.far
 
 
+# --- Longue-vue --------------------------------------------------------------------
+
+## Focale de l'œil quand la longue-vue y est à `share` (0 à 1), `own` : la sienne.
+static func far_fov(own: float, share: float) -> float:
+	var t := lerpf(tan(deg_to_rad(own) * 0.5), tan(deg_to_rad(WS.SPYGLASS_FOV) * 0.5), smoothstep(0.4, 1.0, share))
+	return rad_to_deg(atan(t)) * 2.0
+
+
+## Ce dont la souris tourne encore : une même main, un même trajet sur l'image.
+func look_scale() -> float:
+	return tan(deg_to_rad(player.camera.fov) * 0.5) / tan(deg_to_rad(_own_fov) * 0.5) if look_far > 0.0 else 1.0
+
+
+func _look_far(delta: float) -> void:
+	var on := player.interaction != null and player.interaction.looks_far() and not _photo
+	if not on and look_far <= 0.0:
+		return
+	if look_far <= 0.0:
+		_own_fov = player.camera.fov
+	look_far = move_toward(look_far, 1.0 if on else 0.0, delta / WS.SPYGLASS_RAISE_TIME) if not _photo else 0.0
+	player.camera.fov = far_fov(_own_fov, look_far) if look_far > 0.0 else _own_fov
+	if _lens_veil == null:
+		_lens_veil = SpyglassView.new()
+		add_child(_lens_veil)
+	_lens_veil.show_share(smoothstep(0.4, 1.0, look_far))
+	_apply_mode()
+
+
 # --- Image par image --------------------------------------------------------------
 
 func _process(delta: float) -> void:
 	if player == null or camera == null:
 		return
+	_look_far(delta)
 	if mode == Mode.THIRD:
 		_follow(delta)
 	elif mode == Mode.PHOTO:
@@ -237,7 +276,7 @@ func _update_avatar() -> void:
 		player.avatar.set_fade(fade)
 	if player.arms != null:
 		player.arms.visible = first and arms_shown and not player.waiting_for_terrain \
-			and player.driving_raft == null and not player.is_resting()
+			and player.driving_raft == null and not player.is_resting() and look_far < 0.6
 
 
 ## Troisième personne : pivot lissé (épaule, ou au-dessus du barreur),

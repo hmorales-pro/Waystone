@@ -5,7 +5,8 @@ extends RefCounted
 ## le Passeur, à taille réelle (blocs).
 ##
 ## La forme vient de l'icône de l'objet (Items, « icon »), jamais de sa clé :
-## l'outil d'un pack en choisit une. Forme inconnue ici : un manche nu.
+## l'outil d'un pack en choisit une. Forme inconnue ici : un manche nu. Les mêmes en
+## main, chez soi et chez les autres (ItemMesh) ; la longue-vue s'y tient comme un manche.
 ##
 ## Repère : le poing à l'origine ; le manche suit X (la tête vers +X, du côté
 ## du pouce), le coup part vers -Z, les flancs sont de part et d'autre de Y.
@@ -32,6 +33,14 @@ const LASHING_HALF := Vector3(0.007, 0.0125, 0.014)
 const EDGE_LIGHT := 0.35
 const SIDE_SHADE := 0.14
 
+## Longue-vue, sur un tour, de l'œil au grand verre : [distance au poing, rayon, teinte].
+enum Barrel { WOOD, BRASS, RIM, GLASS }
+const SPYGLASS := [[-0.085, 0.0, Barrel.BRASS], [-0.085, 0.017, Barrel.BRASS], [-0.072, 0.019, Barrel.BRASS], [-0.070, 0.0145, Barrel.WOOD],
+	[-0.01, 0.0145, Barrel.WOOD], [-0.008, 0.021, Barrel.BRASS], [0.006, 0.021, Barrel.BRASS], [0.008, 0.0185, Barrel.BRASS], [0.075, 0.0185, Barrel.BRASS],
+	[0.077, 0.027, Barrel.RIM], [0.09, 0.027, Barrel.RIM], [0.092, 0.024, Barrel.WOOD], [0.175, 0.029, Barrel.WOOD], [0.177, 0.034, Barrel.RIM],
+	[0.2, 0.036, Barrel.RIM], [0.2, 0.028, Barrel.GLASS], [0.194, 0.0, Barrel.GLASS]]
+const SPYGLASS_SIDES := 9
+
 ## Maillages déjà construits (forme + couleur -> ArrayMesh).
 static var _meshes := {}
 
@@ -47,6 +56,8 @@ static func mesh(key: String) -> ArrayMesh:
 
 ## Construit la forme `shape` (WS.ITEM_ICON_SHAPES), sa tête de couleur `color`.
 static func build(shape: String, color: Color) -> ArrayMesh:
+	if shape == "waystone:spyglass":
+		return _spyglass(color)
 	var st := PasseurMesh._begin()
 	var rings: Array = []
 	for s: Array in HANDLE:
@@ -65,7 +76,23 @@ static func build(shape: String, color: Color) -> ArrayMesh:
 				rings.append(_ring(Vector3(PICK_AT + s[1], 0.0, s[0]), Vector3(s[2], 0.0, 0.0), Vector3(0.0, s[3], 0.0)))
 			_loft(st, rings, color, color)
 			_lash(st, PICK_AT - 0.028)
-	return st.commit()
+	var out := st.commit()
+	out.surface_set_material(0, PasseurMesh.material())
+	return out
+
+
+static func _spyglass(brass: Color) -> ArrayMesh:
+	var tones := {Barrel.WOOD: ItemIcons.HANDLE, Barrel.BRASS: brass, Barrel.RIM: brass.lightened(0.18), Barrel.GLASS: ItemIcons.LENS}
+	var turn: Array = []
+	var colors: Array = []
+	for p: Array in SPYGLASS:
+		turn.append([p[0], p[1]])
+		colors.append(tones[p[2]])
+	var s := Sculpt.new()
+	s.piece()
+	s.lathe(turn, colors, SPYGLASS_SIDES)
+	s.move(Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3.ZERO))
+	return s.mesh(PasseurMesh.material())
 
 
 static func _lash(st: SurfaceTool, x: float) -> void:

@@ -47,6 +47,8 @@ const LIST := [
 		"station": STATION_BENCH},
 	{"key": "pickaxe", "in": {Blocks.PLANKS: 2, Blocks.CUT_STONE: 2, "waystone:shed_antler": 1}, "out": "waystone:pickaxe",
 		"n": 1, "station": STATION_BENCH},
+	# Regarder au loin (jalon 11), à l'établi.
+	{"key": "spyglass", "in": {Blocks.GLASS: 2, Blocks.PLANKS: 1}, "out": "waystone:spyglass", "n": 1, "station": STATION_BENCH},
 	# Cuisine (jalon 10), au feu de camp.
 	{"key": "baked_egg", "in": {"waystone:egg": 1}, "out": "waystone:baked_egg", "n": 1, "station": STATION_FIRE},
 	{"key": "berry_tart", "in": {"waystone:berries": 4, "waystone:egg": 1}, "out": "waystone:berry_tart", "n": 1,

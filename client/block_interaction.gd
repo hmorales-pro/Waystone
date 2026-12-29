@@ -63,6 +63,8 @@ const NOTHING_TEXT := "Rien à poser : prends d'abord un bloc ({break_block})."
 const OTHER_SLOT_TEXT := "Tu n'as rien en main : choisis un bloc de ta barre ({slot_1} à {slot_9})."
 const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag}) et choisis un bloc."
 ## Clic droit avec un objet en main qui n'a rien à faire là.
+## Ce que fait le clic droit avec un objet en main, par usage (Items.act_of).
+const USES := {WS.ITEM_ACT_EAT: &"_use_eat", WS.ITEM_ACT_LOOK_FAR: &"_use_look_far"}
 const NOT_PLACED_TEXT := "« %s » ne se pose pas : pour bâtir, choisis un bloc ({slot_1} à {slot_9})."
 const NO_APPETITE_TEXT := "« %s » : ici, on n'a pas besoin de manger. Les bêtes, elles, aiment bien ({interact})."
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
@@ -134,6 +136,7 @@ var _held_timer := 0.0
 ## Outil du sac qui sert dans le geste qu'on vient d'envoyer ("" : la main) :
 ## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
 var gesture_tool := ""
+var _looking := false
 var _target_beast: AnimalView
 var _waters: RaftWaters # l'eau autour des radeaux, pour y bâtir
 ## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
@@ -928,11 +931,32 @@ func let_go() -> void:
 ## (le serveur décide, et dit pourquoi non) ; le reste dit ce qu'il fait. Toujours une
 ## réponse, une fois par appui. Vrai si une demande est partie.
 func use_item(key: String) -> bool:
-	if Items.food_value(key) > 0 and player.rules.appetite_enabled():
-		player.eat(key)
-		return true
-	_refuse((NO_APPETITE_TEXT if Items.food_value(key) > 0 else NOT_PLACED_TEXT) % Items.display_name(key))
+	var act := Items.act_of(key)
+	if not USES.has(act):
+		_refuse(NOT_PLACED_TEXT % Items.display_name(key))
+		return false
+	return call(USES[act], key)
+
+
+func _use_eat(key: String) -> bool:
+	if not player.rules.appetite_enabled():
+		_refuse(NO_APPETITE_TEXT % Items.display_name(key))
+		return false
+	player.eat(key)
+	return true
+
+
+## La longue-vue : tant que le bouton est gardé (looks_far), chez soi seulement.
+func _use_look_far(_key: String) -> bool:
+	_looking = true
 	return false
+
+
+## Vrai tant que l'on regarde au loin : bouton gardé, longue-vue toujours en main.
+func looks_far() -> bool:
+	_looking = _looking and Input.is_action_pressed("place_block") and player != null and player.takes_game_input() \
+		and Items.act_of(held_item()) == WS.ITEM_ACT_LOOK_FAR
+	return _looking
 
 
 ## Demande au serveur de poser le bloc choisi devant le bloc visé. Rien à poser

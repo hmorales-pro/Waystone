@@ -38,6 +38,7 @@ const DEFAULT_COLORS := {
 	"waystone:shell": Color("d9744a"),
 	"waystone:axe": Color("aab0b8"),
 	"waystone:pickaxe": Color("8f979f"),
+	"waystone:spyglass": Color("c08a3e"),
 	"waystone:pouch": Color("b08a5c"),
 }
 ## Couleurs des détails.
@@ -46,6 +47,7 @@ const STEM := Color("e9dcc3")
 const YOLK := Color("f0a93a")
 const FILLING := Color("7a2a4a")
 const HANDLE := Color("8a5f38")
+const LENS := Color("bfe0e6")
 const TIE := Color("6b4a2b")
 
 static var _icons := {}
@@ -184,6 +186,13 @@ static func _pieces(shape: String, color: Color) -> Array:
 			_piece(out, _poly([0.08, 0.4, 0.16, 0.24, 0.32, 0.12, 0.52, 0.09, 0.72, 0.18, 0.86, 0.36, 0.92, 0.66, 0.76, 0.46,
 				0.6, 0.33, 0.44, 0.27, 0.26, 0.29]), color)
 			_piece(out, _strip([Vector2(0.24, 0.92), Vector2(0.6, 0.16)], 0.09), HANDLE)
+		"waystone:spyglass":
+			# Trois tubes, du plus fin au plus large, et le verre au bout.
+			_piece(out, _strip([Vector2(0.1, 0.86), Vector2(0.34, 0.66)], 0.13), HANDLE)
+			_piece(out, _strip([Vector2(0.32, 0.68), Vector2(0.58, 0.46)], 0.2), color)
+			_piece(out, _poly([0.46, 0.42, 0.74, 0.14, 0.92, 0.36, 0.62, 0.62]), HANDLE.lightened(0.12))
+			_piece(out, _poly([0.68, 0.16, 0.76, 0.08, 0.98, 0.34, 0.89, 0.41]), color.lightened(0.12))
+			_piece(out, _strip([Vector2(0.82, 0.15), Vector2(0.94, 0.3)], 0.07), LENS)
 		_:
 			_piece(out, _poly([0.38, 0.32, 0.26, 0.12, 0.42, 0.18, 0.5, 0.1, 0.58, 0.18, 0.74, 0.12, 0.62, 0.32]), color)
 			_piece(out, _poly([0.4, 0.3, 0.6, 0.3, 0.8, 0.5, 0.88, 0.72, 0.76, 0.9, 0.5, 0.94, 0.24, 0.9, 0.12, 0.72,

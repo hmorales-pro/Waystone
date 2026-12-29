@@ -11796,7 +11796,7 @@ func _test_fp_arms_pose() -> void:
 	var hand_mat := arms._hand_mesh.material_override as ShaderMaterial
 	check(hand_mat != mat and hand_mat.shader == mat.shader and arms._held.material_override == mat
 		and FileAccess.get_file_as_string(shade).contains("held_cover"), "main : son matériau, avec l'ombre de ce qu'elle tient")
-	var held_was := arms.held
+	var held_was : Variant = arms.held
 	arms._show_held(Blocks.PLANKS)
 	arms._apply_pose(arms.pose(0, 1.0, {}))
 	var to_block := arms.held_shadow_transform()
@@ -14394,7 +14394,7 @@ func _test_inventory() -> void:
 func _test_items_content() -> void:
 	var warnings: Array = []
 	var reg := Items.load_path(WS.ITEMS_CONTENT_PATH, warnings)
-	check(warnings.is_empty() and reg.size() == 13, "items.json : 13 objets, aucun avertissement (%d, %s)" % [reg.size(), warnings])
+	check(warnings.is_empty() and reg.size() == 14, "items.json : 14 objets, aucun avertissement (%d, %s)" % [reg.size(), warnings])
 	check(Items.registry() == reg and Items.registry().is_read_only(), "registre du jeu : le même, figé")
 	var ok := true
 	for key: String in reg:
@@ -14406,6 +14406,8 @@ func _test_items_content() -> void:
 			fine = fine and d["max"] == 1 and WS.TOOL_EFFECTS.has(d["tool"].get("effect")) \
 				and Animals.is_namespaced(d["tool"]["family"]) and int(d["tool"]["extra"]) > 0 \
 				and not str(d["one"]).begins_with("«")
+		elif d["kind"] == WS.ITEM_KIND_GEAR:
+			fine = fine and d["max"] == 1 and d["tool"].is_empty() and not str(d["one"]).begins_with("«") and not str(d["use"]).is_empty()
 		else:
 			fine = fine and d["max"] == WS.STACK_MAX and d["tool"].is_empty()
 		if not fine:
@@ -19491,7 +19493,7 @@ func _test_solo_avatars() -> void:
 	check(sp.held_choice == player.interaction.get_selected_block() or sp.held_choice == Blocks.AIR,
 		"le serveur connaît le bloc choisi (%d / %d)" % [sp.held_choice, player.interaction.get_selected_block()])
 	check(sp.held_entry() == player.interaction.held_block(), "même bloc en main pour le serveur et pour soi")
-	check(own.held == player.interaction.held_block(), "son Passeur le tient")
+	check(Items.same_entry(own.held, player.interaction.held_entry()), "son Passeur le tient")
 	# Geste joué tout de suite par son ombre, dès la demande.
 	player.interaction.action_sent.emit(WS.GESTURE_PLACE)
 	check(own.current_gesture() == WS.GESTURE_PLACE, "son ombre pose le bloc")
@@ -20235,8 +20237,8 @@ func _test_solo_cameras() -> void:
 	check(arms._switch_t < 0.5, "changement de case : la main s'abaisse")
 	player.interaction.select_slot(slot)
 	await _frames(30)
-	check(arms.held == player.interaction.held_block(), "puis tient le bloc de la case (%d / %d)"
-		% [arms.held, player.interaction.held_block()])
+	check(Items.same_entry(arms.held, player.interaction.held_entry()), "puis tient le bloc de la case (%s / %s)"
+		% [arms.held, player.interaction.held_entry()])
 	check(arms.triangle_count() <= WS.ARMS_MAX_TRIANGLES + WS.MATTER_TRIANGLES_MAX, "triangles bornés, ce qu'il tient compris")
 	player.waiting_for_terrain = true
 	rig._update_avatar()

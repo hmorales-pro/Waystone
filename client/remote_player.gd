@@ -230,7 +230,7 @@ func clock() -> float:
 ## n'est jamais affiché sans vérification.
 func set_held(entry: Variant) -> void:
 	held = Hotbar.held_of(entry)
-	avatar.set_held(held if held is int else Blocks.AIR)
+	avatar.set_held(held)
 
 
 ## Geste accepté par le serveur (WS.GESTURES) ; un geste inconnu est ignoré.

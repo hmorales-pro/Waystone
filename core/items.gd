@@ -20,6 +20,7 @@ extends RefCounted
 ## - "tool" : {family, effect, extra}, {} sans effet (effet inconnu compris) ;
 ## - "use" : ce qu'on dit en le recevant (à quoi il sert, touches entre accolades),
 ##   "" si rien n'est à dire ;
+## - "act" : ce que fait le clic droit avec lui en main (WS.ITEM_ACTS), "" si rien ;
 ## - "icon" : {shape, color} (couleur transparente : celle de la forme).
 ##
 ## Une « entrée » d'inventaire ou de recette est un id de bloc (int) ou une
@@ -143,6 +144,11 @@ static func use_of(key: String, reg: Variant = null) -> String:
 	return def(key, reg)["use"]
 
 
+## Ce que fait le clic droit avec cet objet en main (une des WS.ITEM_ACTS) ; "" : rien.
+static func act_of(key: String, reg: Variant = null) -> String:
+	return def(key, reg)["act"]
+
+
 ## Nombre maximum qu'on porte de cet objet (au plus WS.STACK_MAX).
 static func max_of(key: String, reg: Variant = null) -> int:
 	return def(key, reg)["max"]
@@ -225,6 +231,10 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	for field: String in ["single", "several"]:
 		d[field] = _text(src, field, d["name"], at, warnings)
 	d["use"] = _text(src, "use", "", at, warnings)
+	d["act"] = _text(src, "act", "", at, warnings)
+	if not d["act"].is_empty() and not WS.ITEM_ACTS.has(d["act"]):
+		_warn(warnings, "%s : usage « %s » inconnu, aucun à la place" % [at, d["act"]])
+		d["act"] = ""
 	d["kind"] = WS.ITEM_KIND_DEFAULT
 	var raw_kind: Variant = src.get("kind")
 	if raw_kind is String and WS.ITEM_KINDS.has(raw_kind):
@@ -232,6 +242,8 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	elif raw_kind != null:
 		_warn(warnings, "%s : sorte « %s » inconnue, « %s » à la place" % [at, str(raw_kind), d["kind"]])
 	d["food"] = _int(src, "food", 1, 1, WS.ITEM_FOOD_MAX, at, warnings) if d["kind"] == WS.ITEM_KIND_FOOD else 0
+	if d["food"] > 0 and d["act"].is_empty():
+		d["act"] = WS.ITEM_ACT_EAT
 	d["max"] = _int(src, "max", WS.STACK_MAX, 1, WS.STACK_MAX, at, warnings)
 	d["tool"] = _tool(src, at, warnings) if d["kind"] == WS.ITEM_KIND_TOOL else {}
 	d["icon"] = _icon(src, at, warnings)

@@ -28,6 +28,11 @@ const PARENTS := {
 ## elle-même ; elle reste droite quand l'avant-bras se lève (_process).
 const HELD_OFFSET := Vector3(0.0, -0.075, -0.07)
 const HELD_TURN := 0.5
+## Un outil dans le poing (ToolMesh) : au creux de la main, le manche en travers de
+## l'avant-bras et redressé de FIST_TILT (rad) ; le coup part du côté des doigts.
+const FIST_AT := Vector3(0.0, -0.055, -0.015)
+const FIST_BASIS := Basis(Vector3(0.0, 0.0, -1.0), Vector3(-1.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0))
+const FIST_TILT := 0.45
 ## Rame de gouverne du barreur, dans le repère des pieds (assis à la barre ;
 ## z > 0 vers l'arrière) : elle s'appuie sur la poupe, à droite (x, hauteur
 ## au-dessus du pont ; la poupe est à RAFT_LENGTH / 2 - RAFT_SEAT_BACK
@@ -83,7 +88,7 @@ const MAX_STEP := 0.25
 
 var appearance := {}
 var state: AvatarMotion.State = AvatarMotion.State.IDLE
-var held := Blocks.AIR
+var held: Variant = Blocks.AIR
 var far := false
 ## Appels de dessin des pièces affichées (une surface chacun, hors rame et
 ## bloc tenu) : comparé à WS.AVATAR_PARTS_MAX par les tests.
@@ -300,14 +305,24 @@ func get_fade() -> float:
 	return _fade
 
 
-## Bloc tenu en main droite (Blocks.AIR : main vide).
-func set_held(id: int) -> void:
-	if id == held:
+## Ce qu'il tient en main droite : id de bloc ou clé d'objet (Blocks.AIR : main vide).
+## Il finit d'abord sa bouchée.
+func set_held(entry: Variant) -> void:
+	if Items.same_entry(entry, held) or _eats_held():
 		return
-	held = id
-	if id != Blocks.AIR:
-		_held.mesh = MatterMesh.mesh(id)
+	held = entry
+	if is_holding():
+		_held.mesh = ItemMesh.of(entry)
 		_held.cast_shadow = _part_shadow("held")
+
+
+func is_holding() -> bool:
+	return not Hotbar.is_empty_entry(held)
+
+
+## Il mange, et c'est ce qu'il tient.
+func _eats_held() -> bool:
+	return current_gesture() == WS.GESTURE_EAT and held is String and Items.food_value(held) > 0
 
 
 ## Geste `gesture` (WS.GESTURES), joué sur le bras droit. Il met fin à une
@@ -512,7 +527,7 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_params["speed"] = speed
 	_params["vspeed"] = velocity.y
 	_params["turn"] = turn
-	_params["holding"] = held != Blocks.AIR
+	_params["holding"] = is_holding()
 	_params["hip_yaw"] = frame[0]
 	var count := 0
 	for s: int in _weights:
@@ -543,14 +558,19 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_update_scarf(delta, local, pose)
 	_hold_oar(helm, turn)
 	_hold_edge(edge, delta)
-	# Mains sur la rame, sur un bord, posées (assis, allongé) ou portées à la bouche :
-	# rien en main.
-	var share := AvatarMotion.held_share(current_gesture(), _gesture_t)
-	_held.visible = held != Blocks.AIR and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5 \
+	# Mains sur la rame, sur un bord, posées (assis, allongé) ou portées à la bouche.
+	# Rien en main, sauf ce qu'il mange.
+	var share := 1.0 if _eats_held() else AvatarMotion.held_share(current_gesture(), _gesture_t)
+	_held.visible = is_holding() and share > 0.0 and helm < OAR_SHOW_WEIGHT and lying < 0.5 \
 		and state != AvatarMotion.State.CLIMB
-	if share > 0.0:
+	if share > 0.0 and ItemMesh.in_fist(held):
+		_held.position = FIST_AT
+		_held.basis = Basis(Vector3.RIGHT, FIST_TILT) * FIST_BASIS * Basis.from_scale(Vector3.ONE * WS.AVATAR_TOOL_SCALE * share)
+	elif share > 0.0:
+		_held.position = HELD_OFFSET
+		var side := WS.AVATAR_ITEM_SIZE if held is String else WS.AVATAR_HELD_SIZE
 		var raised: float = pose["shoulder_r"].x + pose["elbow_r"].x
-		_held.basis = Basis(Vector3.RIGHT, -raised) * Basis(Vector3.UP, HELD_TURN) * Basis.from_scale(Vector3.ONE * WS.AVATAR_HELD_SIZE * share)
+		_held.basis = Basis(Vector3.RIGHT, -raised + ItemMesh.lean(held)) * Basis(Vector3.UP, HELD_TURN) * Basis.from_scale(Vector3.ONE * side * share)
 	_emote_drop = minf(joint_transform("head").origin.y - _rest_head_y, 0.0) if _loop_emote != "" else 0.0
 
 

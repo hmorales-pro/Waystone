@@ -125,6 +125,7 @@ const GLEAN_SEARCH := 96
 const GLEAN_TREE_HEIGHT := 20
 ## Hache donnée au client, et hauteur du tronc qu'il coupe avec.
 const AXE := "waystone:axe"
+const TART := "waystone:berry_tart"
 const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 ## Ce qu'il en a : la souche reste (Felling).
 const CLIENT_FELLED := CLIENT_TRUNK - 1
@@ -627,10 +628,10 @@ func _run_host() -> void:
 		return _fail("l'hôte n'a pas vu le client creuser (geste)")
 	var client_drop := Blocks.drop_of(world.shape.block_at(theirs.x, theirs.y, theirs.z))
 	t0 = Time.get_ticks_msec()
-	while avatar.held != client_drop and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while not Items.same_entry(avatar.held, client_drop) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if avatar.held != client_drop:
-		return _fail("le client devrait tenir %d, l'hôte voit %d" % [client_drop, avatar.held])
+	if not Items.same_entry(avatar.held, client_drop):
+		return _fail("le client devrait tenir %d, l'hôte voit %s" % [client_drop, avatar.held])
 	_log("l'hôte voit le client creuser puis tenir le bloc %d" % client_drop)
 	# À son tour, l'hôte prend des planches en main (par sa barre, comme un
 	# joueur) et creuse : le client doit le voir.
@@ -649,6 +650,19 @@ func _run_host() -> void:
 	if refusal != "":
 		return _fail("l'hôte ne peut pas creuser %s : %s" % [dig, refusal])
 	_log("l'hôte tient des planches et creuse %s" % dig)
+	# Puis des objets : la hache, la tourte ; le client répond par ce qu'il tient.
+	host_sp.inventory.add_item(AXE)
+	host_sp.inventory.add_item(TART)
+	_game.server._send_inventory(host_sp)
+	var host_slot := player.interaction.selected_slot
+	for step: Array in [[Blocks.AIR, AXE], [client_drop, TART], [Blocks.AIR, Blocks.PLANKS]]:
+		if not await _sees_held(avatar, step[0]):
+			return _fail("le client devrait tenir %s, l'hôte voit %s" % [step[0], avatar.held])
+		player.interaction.assign_to_selected(step[1])
+	player.interaction.select_slot(host_slot)
+	if not await _sees_held(avatar, client_drop):
+		return _fail("le client devrait reprendre son bloc")
+	_log("l'hôte a montré sa hache, puis sa tourte")
 	# Carnet : « had_guests », et la découverte des planches par le client,
 	# annoncée à tous (receive_discovery).
 	if not _game.server.save.had_guests:
@@ -992,16 +1006,24 @@ func _run_client() -> void:
 		return _fail("le bloc ramassé n'est pas dans la barre du client")
 	player.interaction.select_slot(drop_slot)
 	t0 = Time.get_ticks_msec()
-	while (host_avatar.held != Blocks.PLANKS or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
+	while (not Items.same_entry(host_avatar.held, Blocks.PLANKS) or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
 			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if host_avatar.held != Blocks.PLANKS:
-		return _fail("le client ne voit pas les planches dans la main de l'hôte (%d)" % host_avatar.held)
+	if not Items.same_entry(host_avatar.held, Blocks.PLANKS):
+		return _fail("le client ne voit pas les planches dans la main de l'hôte (%s)" % host_avatar.held)
 	if int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
 		return _fail("le client n'a pas vu l'hôte creuser (geste)")
 	if host_avatar.gesture_counts.size() != 1:
 		return _fail("gestes inattendus de l'hôte : %s" % host_avatar.gesture_counts)
 	_log("le client voit l'hôte tenir des planches et creuser")
+	for step: Array in [[-1, AXE], [drop_slot, TART], [-1, Blocks.PLANKS]]:
+		player.interaction.select_slot(step[0] if step[0] >= 0 else player.interaction.hotbar.slots.find(Blocks.AIR))
+		if not await _sees_held(host_avatar, step[1]):
+			return _fail("le client devrait voir l'hôte tenir %s (%s)" % [step[1], host_avatar.held])
+		if host_avatar.avatar._held.mesh != ItemMesh.of(step[1]):
+			return _fail("%s : pas la même forme que chez l'hôte" % [step[1]])
+	player.interaction.select_slot(drop_slot)
+	_log("le client voit la hache, puis la tourte, dans la main de l'hôte")
 
 	# Artisanat : l'hôte nous donne des troncs ; on en fait des planches.
 	t0 = Time.get_ticks_msec()
@@ -3853,6 +3875,14 @@ func _connect() -> bool:
 	while not _is_connected() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	return _is_connected()
+
+
+## Attend de voir `entry` dans la main de l'autre joueur.
+func _sees_held(who: RemotePlayer, entry: Variant) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not Items.same_entry(who.held, entry) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	return Items.same_entry(who.held, entry)
 
 
 func _remove_world() -> void:

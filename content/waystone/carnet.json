@@ -264,15 +264,21 @@
 		},
 		"waystone:axe": {
 			"name": "Hache",
-			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup, et l'arbre se couche. Elle reste dans le sac et ne s'use jamais.",
+			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup, et l'arbre se couche. En main ou au fond du sac, elle sert pareil et ne s'use jamais.",
 			"hint": "Le bois que perd un cerf ferait un bon manche.",
 			"log": "Emmanché la première hache."
 		},
 		"waystone:pickaxe": {
 			"name": "Pioche",
-			"text": "La main suffit à la pierre ; avec une pioche, le bloc de derrière vient aussi. Elle reste dans le sac et ne s'use jamais.",
+			"text": "La main suffit à la pierre ; avec une pioche, le bloc de derrière vient aussi. En main ou au fond du sac, elle sert pareil et ne s'use jamais.",
 			"hint": "Un bois de mue, de la pierre taillée : la roche se creuserait deux fois plus vite.",
 			"log": "Emmanché la première pioche."
+		},
+		"waystone:spyglass": {
+			"name": "Longue-vue",
+			"text": "Deux verres au bout d'une planche roulée. Le large, les cimes, un ami sur l'autre rive : tout se rapproche.",
+			"hint": "Deux verres l'un derrière l'autre, et ce qui est loin l'est moins.",
+			"log": "Regardé au loin dans la première longue-vue."
 		},
 		"waystone:baked_egg": {
 			"name": "Œuf cuit",

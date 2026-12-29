@@ -1408,7 +1408,7 @@ const AURORA_REPLAY_FADE := 3.0
 # Provisions, matières et outils : décrits en données
 # (content/waystone/items.json, core/items.gd, lues une fois puis figées),
 # désignés partout par leur clé texte (sauvegardes et réseau). Ils vont dans
-# le sac, jamais dans la barre.
+# le sac ; ceux qui se tiennent en main, aussi dans la barre.
 
 ## Objets du jeu (lus une fois, puis figés).
 const ITEMS_CONTENT_PATH := "res://content/waystone/items.json"
@@ -1424,6 +1424,11 @@ const ITEM_KINDS_IN_HAND: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_TOOL, ITEM_
 const ITEM_KIND_DEFAULT := ITEM_KIND_MATERIAL
 ## Crans d'appétit d'une nourriture : de 1 à toute la jauge (BODY_APPETITE_MAX).
 const ITEM_FOOD_MAX := 10
+## Ce que fait le clic droit avec l'objet en main (« act » ; BlockInteraction.USES) : une
+## provision se mange, sans avoir à le dire. Usage inconnu : il ne fait rien de plus.
+const ITEM_ACT_EAT := "waystone:eat"
+const ITEM_ACT_LOOK_FAR := "waystone:look_far"
+const ITEM_ACTS: Array[String] = [ITEM_ACT_EAT, ITEM_ACT_LOOK_FAR]
 ## Effets d'outils connus : la colonne de blocs au-dessus de celui qu'on casse
 ## (hache), le bloc derrière (pioche), et leur nombre de blocs en plus. Un
 ## effet inconnu (pack) : l'outil ne fait rien de plus que la main.
@@ -1436,7 +1441,7 @@ const TOOL_EXTRA_MAX := 16
 const ITEM_ICON_DEFAULT := "waystone:pouch"
 const ITEM_ICON_SHAPES: Array[String] = ["waystone:berries", "waystone:mushroom", "waystone:seeds", "waystone:egg",
 	"waystone:baked_egg", "waystone:tart", "waystone:cake", "waystone:antler", "waystone:feather", "waystone:fleece",
-	"waystone:shell", "waystone:axe", "waystone:pickaxe", ITEM_ICON_DEFAULT]
+	"waystone:shell", "waystone:axe", "waystone:pickaxe", "waystone:spyglass", ITEM_ICON_DEFAULT]
 ## Glanage (core/glean.gd) : objets glanés au plus par joueur et par jour de
 ## jeu. Atteint : plus rien jusqu'au lendemain, sans message (le glanage reste
 ## une surprise, jamais un compteur). GLEAN_SALT : sel de
@@ -2613,6 +2618,14 @@ const AVATAR_TEND_TIME := 0.9
 const AVATAR_EAT_TIME := 0.8
 ## Côté (blocs) de ce qu'il tient en main.
 const AVATAR_HELD_SIZE := 0.17
+## Un objet dans la paume, un peu plus grand ; un outil dans le poing (ToolMesh, fait à la
+## taille du bras en vue subjective), agrandi d'autant : ils se reconnaissent à dix blocs.
+const AVATAR_ITEM_SIZE := 0.27
+const AVATAR_FLAT_LEAN := 0.75
+const AVATAR_TOOL_SCALE := 2.1
+## Longue-vue : focale (degrés), et temps pour la porter à l'œil (s).
+const SPYGLASS_FOV := 18.0
+const SPYGLASS_RAISE_TIME := 0.22
 ## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
 ## vitesse (blocs/s) qui les soulève à l'horizontale.
 const AVATAR_SCARF_STIFFNESS := 60.0

@@ -7,6 +7,7 @@ const AXE := "waystone:axe"
 const TART := "waystone:berry_tart"
 const BERRIES := "waystone:berries"
 const FEATHER := "waystone:feather"
+const GLASS := "waystone:spyglass"
 const UNKNOWN := "pack:boussole"
 
 var t: Object
@@ -20,6 +21,9 @@ func run() -> void:
 	t._test("en main : une barre de blocs et d'objets, lue, rangée, réécrite", _test_hotbar_mixed)
 	t._test("en main : ce que l'on tient, montré seulement si on l'a", _test_held)
 	t._test("en main : un outil dans la barre ou dans le sac sert pareil", _test_tool_in_bag)
+	t._test("en main : une forme par objet, la même chez soi et chez les autres", _test_item_shapes)
+	t._test("en main : dans le poing, dans la paume, jusqu'à la bouche", _test_hold_item)
+	t._test("en main : la longue-vue, sa recette et son image", _test_spyglass)
 	await t._test_async("en main, en partie : la barre, le clic droit, le sac", _test_play)
 
 
@@ -83,6 +87,101 @@ func _test_held() -> void:
 	t.check(Items.same_entry(p.held_entry(), AXE) and Items.same_entry(p.network_state()[4], AXE), "on l'a : les autres la voient")
 	p.set_held_choice(UNKNOWN)
 	t.check(Items.same_entry(p.held_entry(), Blocks.AIR), "un objet inconnu : main vide")
+
+
+## Ce qui se tient a sa forme à lui, reconnaissable à sa silhouette.
+func _test_item_shapes() -> void:
+	var seen := {}
+	var sizes := []
+	for key in Items.keys():
+		if not Items.goes_in_bar(key):
+			continue
+		var mesh := ItemMesh.of(key)
+		var n := PasseurMesh.mesh_triangles(mesh)
+		sizes.append(n)
+		t.check(n > 0 and n <= WS.MATTER_TRIANGLES_MAX and not seen.has(mesh) and mesh.surface_get_material(0) != null, "%s : %d triangles, une forme à lui" % [key, n])
+		seen[mesh] = true
+		var box := mesh.get_aabb()
+		if ItemMesh.in_fist(key):
+			t.check(box.size.x > 2.0 * box.size.y and box.position.x < 0.0 and box.end.x > 0.15, "%s : un manche dans le poing (%s)" % [key, box])
+		else:
+			t.check(AABB(Vector3.ONE * -0.55, Vector3.ONE * 1.1).encloses(box) and box.get_longest_axis_size() > 0.55, "%s : tient dans la paume (%s)" % [key, box])
+	t.check(seen.size() >= 9 and ItemMesh.of(AXE) == ToolMesh.mesh(AXE) and ItemMesh.of(Blocks.STONE) == MatterMesh.mesh(Blocks.STONE), "le même maillage partout (%s)" % [sizes])
+	t.check(ItemMesh.of(Blocks.AIR) == null and PasseurMesh.mesh_triangles(ItemMesh.of(UNKNOWN)) > 0 and not ItemMesh.in_fist(Blocks.PLANKS), "rien, un objet inconnu, un bloc")
+
+
+func _test_hold_item() -> void:
+	var arms := FirstPersonArms.new()
+	arms.setup(Appearance.from_nickname("Yuki"))
+	var settle := func(n: int = 20) -> void:
+		for i in n:
+			arms.update_motion(0.05, {})
+	arms.set_held(AXE)
+	settle.call()
+	t.check(arms._tool.visible and not arms._held.visible and arms._tool.mesh == ItemMesh.of(AXE) and arms._hand_mesh.mesh == arms._fp_parts[ArmMesh.GRIP], "la hache dans le poing, sans geste")
+	arms.play_gesture(WS.GESTURE_DIG)
+	settle.call()
+	t.check(arms._tool.visible and arms.tool == AXE, "un coup sans elle : elle reste")
+	arms.play_gesture(WS.GESTURE_DIG, "waystone:pickaxe")
+	settle.call(6)
+	t.check(arms._tool.visible and arms.tool == "waystone:pickaxe", "sur la roche, la pioche du sac prend sa place")
+	settle.call(30)
+	t.check(arms._tool.visible and arms.tool == AXE, "puis la hache revient")
+	arms.set_held(TART)
+	settle.call()
+	t.check(arms._held.visible and not arms._tool.visible and arms._hand_mesh.mesh == arms._fp_parts[ArmMesh.HOLD], "la tourte dans la paume")
+	arms.play_gesture(WS.GESTURE_EAT)
+	arms.set_held(Blocks.AIR)
+	var seen := true
+	for i in 7:
+		arms.update_motion(0.1, {})
+		seen = seen and arms._held.visible and arms._held_pivot.scale.is_equal_approx(Vector3.ONE)
+	t.check(seen, "mangée jusqu'au bout, la dernière aussi")
+	settle.call()
+	t.check(not arms._held.visible and Items.same_entry(arms.held, Blocks.AIR), "puis la main est vide")
+	arms.set_held(Blocks.STONE)
+	settle.call()
+	arms.play_gesture(WS.GESTURE_EAT)
+	settle.call(8)
+	t.check(not arms._held.visible, "une pierre ne se porte jamais à la bouche")
+	arms.free()
+	var p := Passeur.new()
+	p.setup(Appearance.from_nickname("Tom"))
+	var still := {"velocity": Vector3.ZERO, "on_ground": true}
+	for e: Variant in [AXE, TART, Blocks.PLANKS]:
+		p.set_held(e)
+		for i in 20:
+			p.update_motion(0.05, still)
+		var up: Vector3 = p.joint_transform("hand_r").basis * p._held.basis.x.normalized()
+		t.check(p.is_holding() and p._held.visible and p._held.mesh == ItemMesh.of(e) and (not ItemMesh.in_fist(e) or up.y > 0.5), "le Passeur tient %s (%s)" % [e, up])
+	p.set_held(TART)
+	p.play_gesture(WS.GESTURE_EAT)
+	p.update_motion(0.05, still)
+	p.set_held(Blocks.AIR)
+	p.update_motion(0.3, still)
+	t.check(p._held.visible and Items.same_entry(p.held, TART), "il finit sa bouchée")
+	for i in 30:
+		p.update_motion(0.05, still)
+	p.set_held(Blocks.AIR)
+	p.update_motion(0.05, still)
+	t.check(not p._held.visible, "puis n'a plus rien")
+	p.free()
+
+
+func _test_spyglass() -> void:
+	var r := Recipes.find("spyglass")
+	t.check(r["out"] == GLASS and r["in"] == {Blocks.GLASS: 2, Blocks.PLANKS: 1} and Items.max_of(GLASS) == 1 and Items.goes_in_bar(GLASS), "deux verres, une planche")
+	t.check(Items.act_of(GLASS) == WS.ITEM_ACT_LOOK_FAR and Items.act_of(TART) == WS.ITEM_ACT_EAT and Items.act_of(AXE) == "" and Items.act_of(UNKNOWN) == "", "un usage par objet")
+	var warnings := []
+	t.check(Items.item_def("pack:x", {"act": "pack:voler"}, warnings)["act"] == "" and warnings.size() == 1, "usage inconnu : aucun, avec un avertissement")
+	for act: String in WS.ITEM_ACTS:
+		t.check(BlockInteraction.USES.has(act), "usage « %s » : fait quelque chose" % act)
+	t.check(is_equal_approx(CameraRig.far_fov(80.0, 0.0), 80.0) and is_equal_approx(CameraRig.far_fov(80.0, 1.0), WS.SPYGLASS_FOV), "de sa focale à celle de la longue-vue")
+	var last := 81.0
+	for i in 21:
+		var fov := CameraRig.far_fov(80.0, i / 20.0)
+		t.check(fov <= last, "sans à-coup")
+		last = fov
 
 
 ## Retirer un objet de la barre ne change rien à ce que l'on peut faire.
@@ -156,6 +255,24 @@ func _test_play() -> void:
 		hand.select_slot(4)
 		hand.step_slot(1)
 		t.check(hand.selected_slot == (5 if preset == WS.RULES_DEFAULT else Hotbar.TOTEM_SLOT), "la molette passe par les objets que l'on a (%d)" % hand.selected_slot)
+		# La longue-vue : le temps du bouton gardé, chez soi seulement.
+		me.inventory.add_item(GLASS)
+		game.server._send_inventory(me)
+		hand.select_slot(3)
+		hand.assign_to_selected(GLASS)
+		said.clear()
+		var rig := player.camera_rig
+		var own := player.camera.fov
+		rig.set_preferred(CameraRig.Mode.THIRD)
+		Input.action_press("place_block")
+		hand.press_place()
+		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(rig.look_far == 1.0 and is_equal_approx(player.camera.fov, WS.SPYGLASS_FOV) and rig.mode == CameraRig.Mode.FIRST and rig.look_scale() < 0.3
+			and not player.arms.visible and said.is_empty(), "bouton gardé : on voit loin (%s, %s, %s)" % [rig.look_far, player.camera.fov, said])
+		Input.action_release("place_block")
+		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(rig.look_far == 0.0 and is_equal_approx(player.camera.fov, own) and rig.mode == CameraRig.Mode.THIRD and rig.look_scale() == 1.0, "relâché : comme avant")
+		rig.set_preferred(CameraRig.Mode.FIRST)
 		hand.refused.disconnect(note)
 		await t._stop_game()
 		t._remove_world(world)

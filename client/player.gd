@@ -263,7 +263,7 @@ func _process(delta: float) -> void:
 		_helm_turn = 0.0
 	_was_at_helm = at_helm
 	_ride(delta)
-	avatar.set_held(interaction.held_block())
+	avatar.set_held(interaction.held_entry())
 	var edge := hoist.hands() if hoist != null else PackedVector3Array()
 	avatar.update_motion(delta, {
 		"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
@@ -282,7 +282,7 @@ func _process(delta: float) -> void:
 		if _cover_timer <= 0.0:
 			_cover_timer = WS.FP_ARMS_COVER_INTERVAL
 			_exposure = light_exposure()
-		arms.set_held(interaction.held_block())
+		arms.set_held(interaction.held_entry())
 		arms.update_motion(delta, {
 			"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
 			"on_ground": waiting_for_terrain or is_on_floor(),
@@ -291,6 +291,7 @@ func _process(delta: float) -> void:
 			"hoist": hoist.part() if hoist != null else 0.0,
 			"edge": edge,
 			"view": camera.global_transform,
+			"look": camera_rig.look_far,
 			"sun_direction": sun_direction(),
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
@@ -402,7 +403,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_photo_mode() or controls_paused():
 		return
 	if event is InputEventMouseMotion and is_mouse_captured():
-		var turn := look_turn(event)
+		var turn := look_turn(event) * camera_rig.look_scale()
 		rotate_y(-turn.x)
 		head.rotate_x(-turn.y)
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
