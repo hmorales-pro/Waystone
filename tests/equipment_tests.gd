@@ -291,8 +291,11 @@ func _test_play() -> void:
 		t.check((Hud.EAT_HELP % "Baies" in str(hud.aim_gestures())) == (preset == WS.RULES_VOYAGE), "des baies en main : l'aide dit de les manger, en Voyage (%s)" % [hud.aim_gestures()])
 		said.clear()
 		if preset == WS.RULES_VOYAGE:
+			for i in WS.LESSON_SUCCESSES:
+				hand.press_place()
+			t.check(me.inventory.get_item(BERRIES) == 2 and not hud.lessons.knows(GestureLessons.EAT), "le ventre plein : refusé, et l'aide n'en tient pas compte")
 			me.body.appetite = 2.0
-			t.check(hand.press_place() and me.inventory.get_item(BERRIES) == 1 and said.is_empty(), "Voyage : clic droit, une bouchée")
+			t.check(hand.press_place() and me.inventory.get_item(BERRIES) == 1 and said.is_empty() and hud.lessons._done[GestureLessons.EAT] == 1, "Voyage : clic droit, une bouchée")
 			t.check(not hand.try_place() and me.inventory.get_item(BERRIES) == 1, "bouton gardé : une seule")
 			me.inventory.add_item(TART) # bien plus nourrissante : c'est pourtant ce qu'il tient qu'il mange
 			game.server._send_inventory(me)
@@ -352,10 +355,18 @@ func _test_play() -> void:
 		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
 		t.check(rig.look_far == 0.0 and is_equal_approx(player.camera.fov, own) and rig.mode == CameraRig.Mode.THIRD and rig.look_scale() == 1.0, "relâché : comme avant")
 		rig.set_preferred(CameraRig.Mode.FIRST)
+		hud.lessons.reset()
 		for i in WS.LESSON_SUCCESSES:
+			hand.press_place() # à peine appuyé : il n'a rien vu
+			await t._frames(2)
+		t.check(Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "trois appuis trop brefs : l'aide dit encore de garder le bouton")
+		for i in WS.LESSON_SUCCESSES:
+			Input.action_press("place_block")
 			hand.press_place()
-		await t._frames(2)
-		t.check(not Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "le geste su, l'aide n'en dit plus rien")
+			await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+			Input.action_release("place_block")
+			await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(not Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "vu loin trois fois : l'aide n'en dit plus rien")
 		hand.refused.disconnect(note)
 		await t._stop_game()
 		t._remove_world(world)

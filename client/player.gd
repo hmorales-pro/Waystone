@@ -981,6 +981,7 @@ func eat(key := "") -> void:
 ## Le serveur a accepté la bouchée (receive_body, « eat ») : le Passeur et ses
 ## bras mangent.
 func play_eat_gesture() -> void:
+	interaction.ate()
 	if avatar != null:
 		avatar.play_gesture(WS.GESTURE_EAT)
 	if arms != null:

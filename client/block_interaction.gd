@@ -143,6 +143,8 @@ var _held_timer := 0.0
 ## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
 var gesture_tool := ""
 var _looking := false
+## Une bouchée demandée par ce clic droit attend la réponse du serveur (ate).
+var _eating := false
 var _target_beast: AnimalView
 var _waters: RaftWaters # l'eau autour des radeaux, pour y bâtir
 ## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
@@ -528,6 +530,7 @@ func _new_press() -> void:
 	_refusal_said = false
 	_press_tried = false
 	_struck = Vector4i.ZERO
+	_eating = false
 	_raft_sent = []
 	_raft_answers.clear()
 
@@ -967,15 +970,23 @@ func _use_eat(key: String) -> bool:
 		var liked := player.rules.animals_enabled() and Animals.is_liked(key)
 		_refuse(NO_APPETITE_TEXT % Items.display_name(key) + (LIKED_TEXT if liked else ""))
 		return false
+	_eating = true
 	player.eat(key)
-	item_used.emit(GestureLessons.EAT)
 	return true
 
 
-## La longue-vue : tant que le bouton est gardé (looks_far), chez soi seulement.
+## Le serveur a accepté une bouchée (Player.play_eat_gesture) ; d'un clic droit, c'est un
+## geste réussi. Refusée, le ventre plein, elle n'apprend rien.
+func ate() -> void:
+	if _eating:
+		_eating = false
+		item_used.emit(GestureLessons.EAT)
+
+
+## La longue-vue : tant que le bouton est gardé (looks_far), chez soi seulement. Le geste est
+## réussi une fois qu'elle est à l'œil (CameraRig) : un appui trop bref ne montre rien.
 func _use_look_far(_key: String) -> bool:
 	_looking = true
-	item_used.emit(GestureLessons.LOOK_FAR)
 	return false
 
 
