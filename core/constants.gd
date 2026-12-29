@@ -3271,6 +3271,17 @@ const GREAT_PERCH_FROM := 17.5 / 24.0
 const GREAT_PERCH_TO := 20.0 / 24.0
 ## Une base à cette distance de son nid : éveillé, il en change.
 const GREAT_NEST_BASE := 48
+## Le géant de mousse marche d'un coin de cellule d'arbre au suivant (TREE_CELL), un pas par
+## GREAT_GIANT_STEP secondes. Demi-largeur d'un pied, dénivelé sous lui et entre deux pas,
+## ce qui peut flotter ; ce que coûtent un virage et un tronc tout près, comptés en pas, et coins regardés au plus.
+const GREAT_GIANT_STEP := 6.0
+const GREAT_GIANT_FOOT := 0.83
+const GREAT_GIANT_UNEVEN := 1.0
+const GREAT_GIANT_RISE := 4.0
+const GREAT_GIANT_FLOAT := 0.27
+const GREAT_GIANT_TURN := 1.6
+const GREAT_GIANT_TIGHT := 0.4
+const GREAT_GIANT_LOOKS := 4000
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
 ## rejoint, écart (secondes) au-delà duquel elle saute.
 const GREAT_CLOCK_INTERVAL := 5.0

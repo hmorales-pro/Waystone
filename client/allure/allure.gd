@@ -374,6 +374,12 @@ func matiere_dragon() -> ShaderMaterial:
 	return garde("dragon", func() -> Material: return matiere(preload("res://client/great/dragon.gdshader")))
 
 
+## Le géant de mousse (GiantView) : COLOR et CUSTOM0/1 comme GiantMesh les donne ; doit
+## inclure client/great/geant_os.gdshaderinc, qui pose ses os et fait pendre ses mousses.
+func matiere_geant() -> ShaderMaterial:
+	return garde("geant", func() -> Material: return matiere(preload("res://client/great/geant.gdshader")))
+
+
 ## Matière des fleurs ; la même que le rocher éveillé par défaut.
 func matiere_fleurs_filon() -> Material:
 	return matiere_filon(true)

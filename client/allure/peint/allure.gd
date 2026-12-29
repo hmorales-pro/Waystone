@@ -304,6 +304,10 @@ func matiere_dragon() -> ShaderMaterial:
 	return peinte("dragon", "dragon")
 
 
+func matiere_geant() -> ShaderMaterial:
+	return peinte("geant", "geant")
+
+
 # --- Formes ----------------------------------------------------------------------
 
 func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:
