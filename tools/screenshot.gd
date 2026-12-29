@@ -2791,6 +2791,7 @@ func _relight_shots(game: Node, player: Player, s: Waystones.Stone) -> void:
 		_failures += 1
 		push_error("9f : offrande refusée à %s (%s)" % [s.key, refusal])
 		return
+	game.hud._text_queue_from = 0 # la carte tout de suite, sans attendre que la pierre s'allume
 	if _wants(["9f_fragment_carte"]):
 		await _wait_text_card()
 		print("  9f : fragment %s, carte %s" % [s.fragment, game.hud.text_card()])
@@ -3609,7 +3610,7 @@ func _waystone_display_shots(game: Node, player: Player) -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = st.stones[key]
-		if c != relit and not c.lit and Waystones.offering_id(c) >= 0 and (dormant == null
+		if c != relit and not c.lit and Waystones.offering_id(c) >= 0 and not Waystones.has_riddle(c) and (dormant == null
 				or Vector2(c.pos.x - spawn.x, c.pos.z - spawn.z).length() < Vector2(dormant.pos.x - spawn.x, dormant.pos.z - spawn.z).length()):
 			dormant = c
 	if dormant == null:
@@ -3948,6 +3949,8 @@ static func _nearest_stone(st: Waystones, spawn: Vector3, biome: String) -> Ways
 		var s: Waystones.Stone = st.stones[key]
 		if biome != "" and s.biome != biome:
 			continue
+		if biome == "" and Waystones.has_riddle(s):
+			continue # celle-ci se rallume par une vraie offrande
 		var d := Vector2(s.pos.x + 0.5 - spawn.x, s.pos.z + 0.5 - spawn.z).length()
 		if d < best_d:
 			best_d = d

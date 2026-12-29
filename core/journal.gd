@@ -54,6 +54,8 @@ const WELCOME_GUEST := "waystone:welcome_guest"
 const RELIGHT_STONE := "waystone:relight_stone"
 ## Passé par une pierre de passage (jalon 11).
 const PASS_STONE := "waystone:pass_stone"
+## Un arbre abattu, et sa souche laissée : il repousse (jalon 11, Regrowth).
+const STUMP := "waystone:stump"
 const TEND_ANIMAL := "waystone:tend_animal"
 const SHOO_ANIMAL := "waystone:shoo_animal"
 const FEED_ANIMAL := "waystone:feed_animal"

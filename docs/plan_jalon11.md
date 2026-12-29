@@ -1,8 +1,9 @@
 # Plan du jalon 11 — transports avancés
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
-b1.1 à b1.7, protocole 38), et une première livraison de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
-qui touche un arbre, puis 41 pour la terre remuée). Restent le voyage entre pierres de chemin (b2.1 et b2.2) et les lots 11c à
+b1.1 à b1.7, protocole 38), et deux livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
+qui touche un arbre, 41 pour la terre remuée, 44 pour l'arbre qui repousse). Le voyage entre pierres de
+chemin l'est aussi (b2.1 et b2.2, protocole 43). Restent les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -665,7 +666,7 @@ Une référence durable à un radeau passe **toujours par la clé du propriétai
 
 Deux livraisons, dans cet ordre : **b1**, la pierre de passage, **construite** (a à g, j et k ;
 protocole 38) ; **b2**, le voyage entre pierres de chemin rallumées, option du monde éteinte par
-défaut, **à construire** (h et i). b1 est entière sans b2. Dans les deux cas le
+défaut, **construite** (h et i ; protocole 43). b1 est entière sans b2. Dans les deux cas le
 serveur décide **au moment de partir**, jamais d'après ce que l'écran montrait.
 
 #### a) Fabriquer, poser, prendre
@@ -899,9 +900,14 @@ Règle `waystone:waystone_travel`, **fausse dans les deux préréglages**.
 - Destinations : les pierres rallumées **de son propre carnet**. La Pierre-Mère suit la même règle ;
   sans bloc, elle n'est ni départ ni arrivée. Un nouveau venu ne profite pas des kilomètres des
   autres.
-- **Arrivée dans la zone protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la
-  plus proche de son pied dans le volume gardé (`Waystones.stone_guard`, `mother_guard`), pas dans
-  un radeau : personne n'y bâtit, donc personne ne la bouche. On regarde la pierre.
+- **Arrivée à quelques pas de la pierre** (`Passages.stone_foot`), devant l'une de ses deux grandes
+  faces, où courent ses veines : contre elle, elle remplissait l'écran. On cherche de
+  `WS.PASSAGE_STAND_BACK` blocs jusqu'à elle, sur un sol libre d'où l'on rejoint la pierre à pied,
+  hors de toute base, d'un radeau et d'un rocher de filon. En dernier recours, **dans la zone
+  protégée**, contre la pierre (8 cases, 16 pour la Mère), à la hauteur la plus proche de son pied
+  dans le volume gardé (`Waystones.stone_guard`, `mother_guard`) : personne n'y bâtit, donc personne
+  ne la bouche. On regarde la pierre, un peu de côté (`Player.STONE_LOOK_ASIDE`).
+- Partir ferme la carte de texte qu'on relisait ; une autre carte attend que le voile se lève.
 - Option éteinte : rien ne change, au mot près.
 
 | # | Contrôle | Phrase |
@@ -1209,7 +1215,7 @@ juste après le jalon 10 et **avant a2** (`ordonnancement.md` §4).
 
 `SAVE_FORMAT_VERSION` et `WORLDGEN_VERSION` ne changent pas.
 
-### 4.8 Retours de jeu : l'arbre tombe, on sort de l'eau (fait, protocoles 39 et 40)
+### 4.8 Retours de jeu : l'arbre tombe et repousse, on sort de l'eau (fait, protocoles 39, 40 et 42)
 
 Demandé après avoir joué : un arbre qu'on casse changeait d'un coup de dessin ; de l'eau, le saut ne
 suffisait pas pour remonter à bord, et l'on finissait sur E ; rien ne disait le souffle.
@@ -1235,7 +1241,7 @@ l'arbre tombe et laisse sa souche. *n* rondins en *n* coups, souche comprise ; l
   feuilles posées que là où son dessin ne montre plus rien.
 - L'encoche s'ouvre d'un seul côté, celui du premier coup, de 15 à 50 % du tronc : le serveur le garde
   en mémoire, qui arrive après voit un côté tiré de la case de l'arbre. Le jour de la chute se garde
-  dans `world.json` (`felled`), pour la repousse, qui n'est pas faite.
+  dans `world.json` (`felled`), pour la repousse (plus bas).
 
 **Sortir de l'eau** (`client/hoist.gd`). On nage contre le bord, et l'on se hisse, en 0,5 à 0,9 s ;
 Espace fait la même chose, et d'une brassée d'un radeau, sans même le regarder. Jusqu'à 1,8 bloc au-dessus
@@ -1257,8 +1263,71 @@ les yeux de plus de 50° en avançant, un tiers de seconde, ou appuyer sur C. À
 | en pause, à plusieurs | il remonte seul | il remonte seul |
 | en mode photo | retenu | il passe ; au dernier tiers, le mode se ferme |
 
-Pas faits, pour des livraisons à part : l'arbre qui repousse de sa souche ; la houle, le fond de la mer
-et ses poissons.
+**L'arbre qui repousse** (livraison 2, protocole 44 ; `world/regrowth.gd`, `server/grove_keeper.gd`).
+Sa souche laissée, un arbre abattu revient : des tiges le lendemain, un jeune arbre le jour d'après,
+l'arbre entier le troisième. Prendre la souche, c'est dire non. Les arbres abattus par les versions déjà
+en ligne repoussent aussi : leur jour était noté.
+
+Ce qu'on en voit (`client/allure/repousses.gd`) n'est qu'un dessin : on le traverse, et c'est la souche que
+l'on vise. Le jeune arbre a sa propre forme, jamais celle de l'arbre en petit. À `WS.GROVE_GROW_NEAR`
+blocs ou moins, l'arbre rendu grandit en deux secondes ; plus loin, il est là. Un jour de plus commence à
+l'aube, jamais à minuit, et l'arbre rendu attend pour grandir qu'on le regarde, sans rien devant : debout, au
+jour, une minute au plus. Sinon il pousserait dans le dos de tout le monde, ou derrière le mur de qui dort.
+Dès qu'on pose quelque chose sur la souche ou contre elle, ses tiges restent plus basses qu'elle. La souche
+d'un jeune arbre prise, il se couche. En cubes : la souche, puis l'arbre.
+
+À l'écran, selon ce que l'on regarde : la souche (« si tu la prends, il ne reviendra pas »), le jeune arbre
+(« sera grand demain »), et, le jour venu, à qui se tient dans ses branches, « recule un peu ».
+
+Le jour venu, il attend tant que l'une de ces lignes est vraie (la première dit pourquoi), puis il revient :
+
+| Dans l'ordre | Ce qui se passe |
+|---|---|
+| la souche n'est plus là, ou l'arbre a été remis debout bloc par bloc | son jour s'oublie, plus rien ne reviendra |
+| un de ses blocs, ou la terre sous lui, est dans un chunk qu'on ne sait pas lire | il attend |
+| quelque chose est posé dans une de ses cases, contre son tronc ou sur sa cime | il attend, à l'état de tiges |
+| un lit est juste sous l'une de ses feuilles : elle le fermerait | il attend, à l'état de tiges |
+| un de ses blocs est dans la zone d'une pierre de chemin | il attend |
+| un de ses blocs est dans une base dont celui qui l'a abattu n'est pas membre (personne de connu : toute base) | il attend |
+| un joueur, ou un radeau même échoué, est dans ses colonnes | il attend |
+| la terre sous la souche est creusée | il attend |
+| un autre arbre vient de revenir à ce passage | au passage suivant, une seconde après |
+
+Un mur, un pilier ou un toit bâti dessous, même tout contre ses feuilles, ne le fait pas attendre : elles
+ne prennent la place de rien.
+
+Le jeu coupé pendant qu'il enregistre ne laisse ni moitié d'arbre ni souche oubliée : ce qui est tombé ou
+revenu depuis la dernière sauvegarde est marqué dans `world.json` (une troisième valeur dans son entrée de
+`felled`) jusqu'à ce que ses blocs soient écrits, et la réouverture finit le geste. Une pierre rallumée ou
+une base fondée, qui écrit les blocs entre deux sauvegardes, passe par le même chemin. Une version d'avant garde
+une entrée marquée telle quelle, sans la comprendre.
+
+Tous ses blocs d'origine reviennent d'un coup, et plus rien n'en est gardé dans la sauvegarde. Une bête
+ne le retient pas : elle s'écarte, comme d'un bloc posé. Ni une pierre de passage posée contre la
+souche : l'arrivée contourne le tronc.
+
+Ce que cela rapporte : *n* − 1 rondins (3 à 5) et 4 feuillages au plus par arbre, une fois tous les
+trois jours du monde, soit une heure de jeu, ou une demi-heure environ en dormant toutes les nuits.
+Une forêt porte déjà un arbre sur quatre cases de cinq (six blocs sur six), qui en donnent autant tout de
+suite : garder ses souches n'enrichit pas, c'est le pays qui se referme derrière soi. Le glanage garde
+son plafond d'une journée.
+
+**Les couronnes suspendues** des mondes d'avant (le bas du tronc pris bloc par bloc) se couchent toutes
+seules quand un joueur passe à moins de vingt blocs, une toutes les trois secondes au plus, à l'opposé de
+lui ; personne n'y gagne rien, et celle qui a encore sa souche repoussera. Jamais dans une base, quelle
+qu'elle soit, ni dans la zone d'une pierre, ni si elle porte quelque chose, ni si l'on a posé quoi que ce
+soit dans ses colonnes et celles d'à côté, à toute hauteur, ni sur quelqu'un : une couronne gardée exprès
+au-dessus d'un banc, d'un chemin ou d'une pièce creusée y reste.
+
+Mesuré (`_test_cost` de `tests/regrow_tests.gd`, machine partagée), un passage par seconde : 0,02 à
+0,03 ms quand rien n'est mûr, avec 0, 100 ou 2 000 souches ; 1,4 à 2,8 ms une seule fois, le jour où
+les 2 000 mûrissent ensemble ; 0,35 ms tant que des arbres mûrs attendent ; 1,3 ms pour en rendre un (3 au
+pire). Dans une vraie partie, dessin compris chez l'hôte (`_test_cost` de `tests/regrow_look_tests.gd`,
+réglage « moyenne ») : 4,3 à 4,7 ms au milieu, 5,4 à 6,2 au pire, une fois par arbre rendu, contre 11 à 13 quand les
+filons, la grève et les repousses relisaient tout à chacun de ses blocs. C'est encore un peu plus que les
+4 ms que l'on vise : ce qui reste est la pose des cinquante blocs elle-même et la forêt.
+
+Pas faits, pour des livraisons à part : la houle, le fond de la mer et ses poissons.
 
 ## 5. Performances
 

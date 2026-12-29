@@ -20,10 +20,13 @@ var _bases := {}
 var _me: Player
 var _waystones: Waystones
 var _rules: WorldRules
+var _journal: Journal
 var _cells: Array[Vector3i] = []
 var _seen := {} # id de base -> true
 ## Lieux où mène chaque base (id -> liste), 0 : tous ; refaits quand quelque chose a changé.
 var _places := {}
+## Lieux où mène chaque pierre de chemin (clé -> liste), refaits de même.
+var _stone_places := {}
 ## Contrée de chaque lieu montré (case -> nom, dans une phrase) : elle ne change jamais.
 var _regions := {}
 ## Combien de bases lui sont ouvertes, et combien d'entre elles ont leur pierre ; [] : à refaire.
@@ -34,13 +37,14 @@ var _answers_until := 0
 
 
 ## `bases`, `ws` et les autres sont ceux de la partie, qu'elle tient à jour (touch) ; `info` :
-## world_info["passages"]. `_journal` : le carnet, que lira le voyage entre pierres de chemin.
-func setup(world: World, bases: Dictionary, info: Variant, me: Player, ws: Waystones, _journal: Journal, rules: WorldRules) -> void:
+## world_info["passages"] ; `journal` : son carnet, où sont les pierres de chemin trouvées.
+func setup(world: World, bases: Dictionary, info: Variant, me: Player, ws: Waystones, journal: Journal, rules: WorldRules) -> void:
 	_world = world
 	_bases = bases
 	_me = me
 	_waystones = ws
 	_rules = rules
+	_journal = journal
 	asleep = not info is Dictionary
 	if not asleep:
 		for id: int in info.get("visited", []):
@@ -51,9 +55,10 @@ func setup(world: World, bases: Dictionary, info: Variant, me: Player, ws: Wayst
 	touch()
 
 
-## Une base, un invité ou une pierre de chemin a changé : tout se redemande.
+## Une base, un invité, une pierre de chemin ou son carnet a changé : tout se redemande.
 func touch() -> void:
 	_places.clear()
+	_stone_places.clear()
 	_tally.clear()
 	_answers.clear()
 	changed.emit()
@@ -95,6 +100,22 @@ func base_places(cell: Vector3i) -> Array[Dictionary]:
 	var base := base_at(cell)
 	var none: Array[Dictionary] = []
 	return _places_from(base["id"]) if not base.is_empty() and _me.is_member_of(base) else none
+
+
+## Les pierres de chemin où mène celle de clé `from` (Passages.stone_places), sans ordre ;
+## aucune si ce monde n'a pas l'option.
+func stone_places(from: String) -> Array[Dictionary]:
+	if not _stone_places.has(from):
+		var none: Array[Dictionary] = []
+		_stone_places[from] = Passages.stone_places(_waystones, from, func(key: String) -> bool: return _journal.has(Journal.PIERRES, key)) \
+			if _rules.waystone_travel() else none
+	return _stone_places[from]
+
+
+## Vrai si la pierre de chemin `key` est à portée de `eye`, et mène quelque part.
+func stone_in_reach(key: String, eye: Vector3) -> bool:
+	return not stone_places(key).is_empty() and Passages.stone_cells(_waystones, key).any(func(cell: Vector3i) -> bool:
+		return BlockInteraction.within_reach(eye, cell, WS.REACH_TOLERANCE))
 
 
 ## Vrai si l'on peut rejoindre la base `base_id` par une pierre : elle est ouverte, et une

@@ -206,12 +206,16 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	animal_keeper.server = self
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
+<<<<<<< HEAD
 	if rules().great_beasts_enabled():
 		great_keeper = GreatKeeper.new()
 		great_keeper.name = "GreatKeeper"
 		great_keeper.server = self
 		add_child(great_keeper)
 		great_keeper.setup(_bases_unreadable)
+=======
+	waystone_keeper.settle_riddles()
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -413,9 +417,11 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.load_dict(data)
 		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Parti à bord d'un radeau : il y revient, où que le radeau soit allé. Sinon,
-		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus.
+		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus ; dans un
+		# arbre qui a repoussé depuis : à côté.
 		if not _put_back_aboard(p) and waystone_keeper != null:
 			waystone_keeper.unstick(p)
+			grove_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -523,6 +529,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
 		# qu'on lui en avait dit ; null si bases.json est illisible.
 		"passages": travel_keeper.info_for(p),
+		# Arbres abattus qui repoussent (protocole 44) : [[x, z, jour de la chute], …].
+		"stumps": grove_keeper.network_state(),
 	}
 
 
@@ -579,8 +587,8 @@ func request_break(pos: Vector3i, player_pos: Vector3) -> void:
 	if not _admit(&"request_break"):
 		return
 	_update_position(_sender(), player_pos)
-	if grove_keeper.fell_just_now(pos): # un coup parti avant de voir l'arbre tomber
-		_reject(_sender(), pos)
+	if grove_keeper.changed_just_now(pos): # un coup parti avant de voir l'arbre tomber, ou revenir
+		_reject_break(_sender(), pos)
 		return
 	handle_break(_sender(), pos)
 
@@ -728,6 +736,7 @@ func _physics_process(delta: float) -> void:
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
 		night_keeper.step(delta)
+		grove_keeper.step(delta)
 		if guard != null:
 			guard.tick(delta)
 
@@ -1156,9 +1165,10 @@ func _create_base(p: ServerPlayer, totem: Vector3i) -> void:
 func _store_bases_now() -> void:
 	if _bases_unreadable:
 		return
-	var err := save.store_chunk_edits(world.edits)
-	if err == OK:
-		err = save.store_bases(bases.to_save())
+	var err := store_blocks()
+	if not world.edits.is_dirty(): # ses blocs écrits, la base suit, même si world.json n'a pas pu l'être
+		var stored := save.store_bases(bases.to_save())
+		err = err if err != OK else stored
 	if err != OK:
 		push_error("Sauvegarde des bases impossible : %s" % error_string(err))
 
@@ -1553,7 +1563,8 @@ func handle_offer(peer_id: int, pos: Vector3i) -> String:
 			# expliqué ; la Pierre-Mère (écoutée chez le client) : rien.
 			refusal = waystone_keeper.stray_offer_refusal(pos)
 		elif common == "trop loin":
-			refusal = WaystoneKeeper.OFFER_TOO_FAR
+			refusal = WaystoneKeeper.RIDDLE_TOO_FAR if Waystones.has_riddle(waystone_keeper.state.stones[key]) \
+				else WaystoneKeeper.OFFER_TOO_FAR
 		elif common != "" or world.edits.is_locked_at(waystone_keeper.state.stones[key].top()):
 			refusal = WaystoneKeeper.OFFER_LOCKED
 		else:
@@ -1831,7 +1842,31 @@ func handle_passage(peer_id: int, from: Vector3i, base_id: int) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	var refusal := travel_keeper.pass_to_base(p, from, base_id)
+	return _tell_travel(peer_id, travel_keeper.pass_to_base(p, from, base_id))
+
+
+## Au pied de la pierre de chemin `from_key`, rallumée : aller à celui de `to_key` (option du
+## monde, WorldRules.waystone_travel). Le reste comme request_passage.
+@rpc("any_peer", "call_local", "reliable")
+func request_waystone_travel(from_key: String, to_key: String, player_pos: Vector3) -> void:
+	if not _admit(&"request_waystone_travel"):
+		return
+	var p := get_player(_sender())
+	if p.waits_ashore or p.waits_aboard or _moves_too_soon(p):
+		return
+	_update_position(p.peer_id, player_pos)
+	handle_waystone_travel(p.peer_id, from_key, to_key)
+
+
+## Comme handle_passage.
+func handle_waystone_travel(peer_id: int, from_key: String, to_key: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	return _tell_travel(peer_id, travel_keeper.pass_to_stone(p, from_key, to_key))
+
+
+func _tell_travel(peer_id: int, refusal: String) -> String:
 	if refusal != "" and not TravelKeeper.SILENT.has(refusal):
 		game.receive_message.rpc_id(peer_id, refusal)
 	return refusal
@@ -2219,15 +2254,14 @@ func handle_break(peer_id: int, pos: Vector3i) -> String:
 			# qu'on ait rien vu venir.
 			var one_by_one := tree != null and (tree.carries or tree.kept)
 			var more := _break_with_tool(p, pos, current) if natural and not one_by_one else 0
+			if tree != null:
+				grove_keeper.taken_apart(p, tree.tree)
 			_send_inventory(p)
 			journal_keeper.block_gathered(p, current, 1 + more)
 			if not found.is_empty():
 				journal_keeper.item_gained(p, found)
 	else:
-		_reject(peer_id, pos)
-		var guessed := Felling.first_taken(world.shape, world.edits, pos)
-		if guessed != pos:
-			_reject(peer_id, guessed) # c'est ce rondin-là qu'il avait ôté chez lui
+		_reject_break(peer_id, pos)
 		_block_refusal_message(peer_id, refusal)
 	block_action.emit(peer_id, "casser", pos, refusal)
 	return refusal
@@ -2294,25 +2328,40 @@ func _strike_tree(p: ServerPlayer, pos: Vector3i, block_id: int, f: Felling) -> 
 ## ou contre un chunk qu'on ne sait pas lire (on y a peut-être pendu quelque chose) :
 ## personne ne le fait tomber d'un coup.
 func _keeps_tree(p: ServerPlayer, f: Felling) -> bool:
-	var t := f.tree
+	if tree_is_unread(f.tree):
+		return true
+	var cells := f.cells()
+	return cells.any(func(cell: Vector3i) -> bool: return bases.build_refusal(p.key, cell) != "") or tree_touches_stone(f.tree, cells)
+
+
+## Vrai si un morceau du monde qu'on ne sait pas lire est contre l'arbre `t`, ou à `under`
+## blocs sous son pied : on y a peut-être pendu, ou creusé, quelque chose.
+func tree_is_unread(t: Vector4i, under := 0) -> bool:
 	var out := WS.TREE_CROWN_RADIUS + 1
-	var lo := ChunkEdits.chunk_of(Vector3i(t.x - out, t.z, t.y - out))
+	var lo := ChunkEdits.chunk_of(Vector3i(t.x - out, t.z - under, t.y - out))
 	var hi := ChunkEdits.chunk_of(Vector3i(t.x + out, t.w + 1, t.y + out))
 	for x in range(lo.x, hi.x + 1):
 		for y in range(lo.y, hi.y + 1):
 			for z in range(lo.z, hi.z + 1):
 				if world.edits.is_locked(Vector3i(x, y, z)):
 					return true
-	# Aucune zone de pierre sur ses colonnes (presque toujours) : ne pas la chercher bloc par bloc.
+	return false
+
+
+## Vrai si l'un des blocs `cells` de l'arbre `t` est dans la zone d'une pierre de chemin.
+func tree_touches_stone(t: Vector4i, cells: Array[Vector3i]) -> bool:
+	if waystone_keeper.state == null:
+		return false
+	# Aucune zone sur ses colonnes (presque toujours) : ne pas la chercher bloc par bloc.
+	var out := WS.TREE_CROWN_RADIUS + 1
 	var around := Rect2i(t.x - out, t.y - out, 2 * out + 1, 2 * out + 1)
-	var stone_near: bool = waystone_keeper.state != null \
-		and waystone_keeper.state.guard_rects().any(func(r: Rect2i) -> bool: return r.intersects(around))
-	return f.cells().any(func(cell: Vector3i) -> bool:
-		return bases.build_refusal(p.key, cell) != "" or stone_near and waystone_keeper.build_refusal(cell) != "")
+	return waystone_keeper.state.guard_rects().any(func(r: Rect2i) -> bool: return r.intersects(around)) \
+		and cells.any(func(cell: Vector3i) -> bool: return waystone_keeper.build_refusal(cell) != "")
 
 
-## Vers où tombe l'arbre `t` que `p` vient d'abattre (Felling.way) : ni sur une
-## construction, ni sur quelqu'un, une bête ou un radeau ; sur un autre arbre, faute de mieux.
+## Vers où tombe l'arbre `t` (Felling.way) que `p` vient d'abattre, ou qui se couche à son
+## passage (GroveKeeper) : ni sur une construction, ni sur quelqu'un, une bête ou un radeau ;
+## sur un autre arbre, faute de mieux.
 func _fall_way(p: ServerPlayer, t: Vector4i) -> int:
 	var reach := t.w - t.z + WS.TREE_CROWN_RADIUS + 2 # de son pied au bout de sa couronne, et un peu plus
 	var folk: Array[Vector3] = []
@@ -2517,6 +2566,14 @@ func _reject(peer_id: int, pos: Vector3i) -> void:
 		game.receive_block_change.rpc_id(peer_id, pos, world.get_block(pos))
 
 
+## De même pour un coup en `pos` : sur un arbre, c'est un autre rondin qu'il avait ôté chez lui.
+func _reject_break(peer_id: int, pos: Vector3i) -> void:
+	_reject(peer_id, pos)
+	var guessed := Felling.first_taken(world.shape, world.edits, pos)
+	if guessed != pos:
+		_reject(peer_id, guessed)
+
+
 func _send_inventory(p: ServerPlayer) -> void:
 	game.receive_inventory.rpc_id(p.peer_id, p.inventory.to_network())
 
@@ -2532,15 +2589,16 @@ func save_all() -> Error:
 	if guard != null:
 		guard.before_save()
 	save.last_played_at = Time.get_datetime_string_from_system(true)
-	save.world_time = world_time
-	if grove_keeper != null:
-		save.felled = grove_keeper.to_save()
 	# On tente chaque partie même si une autre a échoué, en gardant la 1re erreur.
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
-	var errors: Array[Error] = [save.store_unwritten(), save.store_to_disk(),
+	var errors: Array[Error] = [save.store_unwritten(), _store_world(true),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
+<<<<<<< HEAD
 		great_keeper.store_file() if great_keeper != null else OK,
 		save.store_chunk_edits(world.edits)]
+=======
+		store_blocks(true)]
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.
 	if not _vehicles_unreadable:
@@ -2560,6 +2618,28 @@ func save_all() -> Error:
 	if err != OK:
 		push_error("Sauvegarde du monde « %s » impossible (erreur %d)" % [save.world_name, err])
 	return guard.after_save(err) if guard != null else err
+
+
+## world.json, tel que la partie est à l'instant. `before_blocks` : voir GroveKeeper.to_save.
+func _store_world(before_blocks: bool) -> Error:
+	save.world_time = world_time
+	if grove_keeper != null:
+		save.felled = grove_keeper.to_save(before_blocks)
+	return save.store_to_disk()
+
+
+## Écrit les blocs modifiés : le seul chemin, pour une sauvegarde entière comme pour une base
+## qui naît ou une pierre rallumée. Un arbre tombé ou rendu depuis la dernière fois est d'abord
+## marqué dans world.json (`marked` : c'est fait), puis démarqué, ses blocs écrits : le jeu coupé
+## entre les deux, le monde rouvert sait le finir (GroveKeeper).
+func store_blocks(marked := false) -> Error:
+	var err := OK
+	if not marked and grove_keeper != null and grove_keeper.has_marks():
+		err = _store_world(true)
+	var blocks := save.store_chunk_edits(world.edits) # même si world.json n'a pas pu s'écrire
+	if blocks == OK and grove_keeper != null and grove_keeper.blocks_stored():
+		blocks = _store_world(false)
+	return err if err != OK else blocks
 
 
 ## Arrête le serveur (retour au menu) : plus de diffusion ni de sauvegarde

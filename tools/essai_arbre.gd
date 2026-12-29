@@ -10,6 +10,12 @@ extends SceneTree
 ##     [--film]     la chute en trente images
 ##     [--rondins=6]  un tronc de cette hauteur, s'il y en a un (4 à 6 ; 5 d'office)
 ##     [--mesure=16]  le temps pris au fil principal, sur seize arbres abattus à la suite
+##     [--repousse=entier,jour0,jour1,jour2,jour3]  ce qui repousse de la souche, jour après jour,
+##                  de l'arbre entier à l'arbre rendu ; pousse : il grandit, en sept images, puis
+##                  sa région le reprend
+##     [--sur=planche,lanterne,rondin]  la souche et ses tiges, ceci posé dessus (avec --repousse)
+##     [--sol=pre,pente]  où est l'arbre (avec --repousse)
+##     [--souches=50]  ce que coûtent cinquante souches qui repoussent, toutes en vue
 ## Imprime la part de l'image qui n'est plus la même que juste avant, et le pire passage
 ## d'affilée sur le fil principal (Entames.pire).
 
@@ -24,7 +30,12 @@ const VUES := {
 	"oeil": [2.7, 1.62, 1.35, 80.0],
 	"pres": [1.9, 1.62, 1.0, 80.0],
 	"loin": [13.0, 1.62, 3.4, 50.0],
+	"r4": [4.0, 1.62, 1.75, 80.0],
+	"r13": [13.0, 1.62, 2.4, 50.0],
+	"r10": [10.0, 1.62, 3.2, 50.0],
+	"r14": [14.0, 1.62, 4.3, 50.0],
 }
+const JOURS := 5 # le monde en est là quand une souche repousse : l'arbre est tombé avant
 
 var out := "/tmp"
 var essences := PackedStringArray(["rond"])
@@ -36,6 +47,10 @@ var abattre := false
 var hache := false
 var film := false
 var mesure := 0
+var repousse := PackedStringArray()
+var sur := PackedStringArray()
+var sols := PackedStringArray(["pre"])
+var souches := 0
 var rondins := 5
 var heure := 0.36
 var game: Node
@@ -67,6 +82,14 @@ func _initialize() -> void:
 			film = true
 		elif a.begins_with("--mesure="):
 			mesure = int(a.trim_prefix("--mesure="))
+		elif a.begins_with("--repousse="):
+			repousse = a.trim_prefix("--repousse=").split(",", false)
+		elif a.begins_with("--sur="):
+			sur = a.trim_prefix("--sur=").split(",", false)
+		elif a.begins_with("--sol="):
+			sols = a.trim_prefix("--sol=").split(",", false)
+		elif a.begins_with("--souches="):
+			souches = int(a.trim_prefix("--souches="))
 		elif a.begins_with("--rondins="):
 			rondins = int(a.trim_prefix("--rondins="))
 	_run.call_deferred()
@@ -77,7 +100,16 @@ func _run() -> void:
 	if essences == PackedStringArray(["parasol"]):
 		tout_parasol()
 	await ouvrir()
-	for nom in essences:
+	for sol in sols if not repousse.is_empty() else PackedStringArray():
+		for nom in essences:
+			var t := choisir(nom, sol == "pente")
+			if t == Vector4i.ZERO:
+				print("PAS D'ARBRE ", nom, " ", sol)
+				continue
+			for h in heures:
+				heure = JOURS + float(HEURES[h])
+				await repousser("%s_%s_%s" % [nom, sol, h], t)
+	for nom in essences if repousse.is_empty() and souches == 0 else PackedStringArray():
 		var t := choisir(nom)
 		if t == Vector4i.ZERO:
 			print("PAS D'ARBRE ", nom)
@@ -91,6 +123,8 @@ func _run() -> void:
 					await abattage("%s_%s" % [nom, h], t, d)
 	if mesure > 0:
 		await mesurer(mesure)
+	if souches > 0:
+		await cinquante(souches)
 	fermer()
 
 
@@ -157,8 +191,8 @@ func essence_de(t: Vector4i) -> String:
 
 
 ## L'arbre de cette essence le mieux dégagé : sol plat, pas de voisin, une place à
-## quatre et à treize blocs.
-func choisir(nom: String) -> Vector4i:
+## quatre et à treize blocs. `pente` : au contraire, sur un sol qui monte de trois blocs.
+func choisir(nom: String, pente := false) -> Vector4i:
 	var best := Vector4i.ZERO
 	var note := INF
 	var portee := 60 if nom in ["conifere", "saule"] else 26
@@ -169,6 +203,9 @@ func choisir(nom: String) -> Vector4i:
 			if t.w == 0 or essence_de(t) != nom:
 				continue
 			var n := cote(t).z
+			if pente:
+				var d := Vector2(shape.surface_height(t.x + 2, t.y) - shape.surface_height(t.x - 2, t.y), shape.surface_height(t.x, t.y + 2) - shape.surface_height(t.x, t.y - 2))
+				n = n * 0.25 + absf(d.length() - 3.0) * 12.0
 			n += absf(t.w - t.z - rondins) * 2.0 + Vector2(dx, dz).length() * 0.12
 			if n < note:
 				note = n
@@ -277,6 +314,145 @@ func suite(nom: String, t: Vector4i) -> void:
 			for b in liste + poses:
 				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
 			await calme()
+
+
+## Une souche qui repousse, jour après jour, puis l'arbre rendu qui grandit.
+func repousser(nom: String, t: Vector4i) -> void:
+	var c := cote(t)
+	var foret: ForetView = game.forest
+	var r := foret.repousses
+	var cellule := cellule_de(t)
+	var pied := Vector3(t.x + 0.5, t.z, t.y + 0.5)
+	print("ARBRE %s %s" % [nom, t])
+	for v in vues:
+		var p: Array = VUES[v]
+		var oeil := pied + Vector3(c.x, 0, c.y) * float(p[0])
+		oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), t.z - 1.0) + float(p[1])
+		await poser(oeil, pied + Vector3.UP * float(p[2]), p[3])
+		if "entier" in repousse:
+			await calme()
+			await photo("%s_%s_entier" % [nom, v])
+		foret.frapper(cellule, posmod(Felling.side(t, oeil) + 1, Felling.WAYS))
+		var ote := otes("souche", t, oeil)
+		for b in ote:
+			world.apply_block_change(b, Blocks.AIR)
+		await calme()
+		await create_timer(3.0).timeout
+		for e in repousse:
+			if e.begins_with("jour") and int(e.right(1)) < WS.GROVE_BACK_DAYS:
+				r.souche(cellule, r.aujourdhui - int(e.right(1)))
+				await calme()
+				await photo("%s_%s_%s" % [nom, v, e])
+		for chose in sur:
+			var ou := Vector3i(t.x, t.z + 1, t.y)
+			world.apply_block_change(ou, {"planche": Blocks.PLANKS, "lanterne": Blocks.LANTERN, "rondin": Blocks.LOG}[chose])
+			r.souche(cellule, r.aujourdhui - 1)
+			await calme()
+			await photo("%s_%s_sur_%s" % [nom, v, chose])
+			world.apply_block_change(ou, Blocks.AIR)
+			await calme()
+		if "pousse" in repousse:
+			r.souche(cellule, r.aujourdhui - 2)
+			await calme()
+			Engine.time_scale = 0.0 # ni vent ni nuages : ce qui change, c'est l'arbre
+			var avant := await photo("%s_%s_p0" % [nom, v])
+			for b in ote:
+				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
+			game.receive_tree_back([cellule.x, cellule.y])
+			while not r._pousses.has(cellule):
+				await process_frame
+			r.set_process(false)
+			var parts := []
+			for k in 7:
+				r._pousses[cellule]["temps"] = 0.0
+				r._pousses[cellule]["attend"] = Repousses.PATIENCE # on est là, on le voit
+				r._grandir(WS.GROVE_GROW_SECONDS * minf(k / 6.0, 0.999))
+				var img := await photo("%s_%s_p%d" % [nom, v, k + 1])
+				parts.append("%.1f" % (100.0 * change(avant, img)))
+				avant = img
+			r._grandir(WS.GROVE_GROW_SECONDS)
+			var fini := await photo("%s_%s_p8" % [nom, v])
+			r.set_process(true)
+			foret.presse = true # le temps est arrêté : ce qui attend un moment de calme n'attend pas
+			await calme()
+			foret.presse = false
+			var rentre := await photo("%s_%s_p9" % [nom, v])
+			print("POUSSE %s %s : image changée, d'une étape à l'autre, à %s %% ; à la fin %.2f %%, rendu à sa région %.2f %% ; au pire %.1f ms d'affilée (repousses), %.1f (entames)" % [nom, v,
+				parts, 100.0 * change(avant, fini), 100.0 * change(fini, rentre), r.pire / 1000.0, foret.entames.pire / 1000.0])
+			Engine.time_scale = 1.0
+		else:
+			r.souche(cellule, 0)
+			await calme()
+			for b in ote:
+				world.apply_block_change(b, shape.block_at(b.x, b.y, b.z))
+			await calme()
+			if "jour3" in repousse:
+				await photo("%s_%s_jour3" % [nom, v])
+
+
+## Ce que coûtent `n` souches qui repoussent, toutes en vue : dessins et triangles de l'image,
+## fil principal quand elles changent d'état, et ce qui se réécrit quand on ne bouge pas.
+func cinquante(n: int) -> void:
+	var foret: ForetView = game.forest
+	var r := foret.repousses
+	heure = JOURS + 0.36
+	# Là où elles sont le plus serrées : tout se voit de près.
+	var tous: Array[Vector4i] = []
+	var c := cellule_de(choisir("rond"))
+	for dz in range(-24, 25):
+		for dx in range(-24, 25):
+			var t := WorldFeatures.tree_cell(shape, c.x + dx, c.y + dz)
+			if t.w != 0:
+				tous.append(t)
+	var ecart := func(a: Vector4i, b: Vector4i) -> float: return Vector2(a.x - b.x, a.y - b.y).length()
+	var ici := tous[0]
+	var serre := INF
+	for t in tous:
+		var loins := PackedFloat32Array()
+		for o in tous:
+			loins.append(ecart.call(o, t))
+		loins.sort()
+		if loins.size() >= n and loins[n - 1] < serre:
+			serre = loins[n - 1]
+			ici = t
+	tous.sort_custom(func(a: Vector4i, b: Vector4i) -> bool: return ecart.call(a, ici) < ecart.call(b, ici))
+	var liste := tous.slice(0, n)
+	var loin := 0.0
+	for t in liste:
+		loin = maxf(loin, Vector2(t.x - ici.x, t.y - ici.y).length())
+	var pied := Vector3(ici.x + 0.5, ici.z, ici.y + 0.5)
+	var oeil := pied + Vector3(0, 0, loin + 3.0)
+	oeil.y = maxf(ReliefMesh.surface_y(shape, oeil.x, oeil.z), pied.y) + 6.0
+	await poser(oeil, pied, 80.0)
+	await compter("%d arbres entiers, jusqu'à %.0f blocs" % [liste.size(), loin])
+	for t in liste:
+		for b in otes("souche", t, oeil):
+			world.apply_block_change(b, Blocks.AIR)
+	await calme()
+	await create_timer(1.0).timeout
+	await calme()
+	await compter("les souches seules")
+	for jours: int in [1, 2]:
+		r.pire = 0
+		foret.entames.pire = 0
+		var t0 := Time.get_ticks_msec()
+		for t in liste:
+			r.souche(cellule_de(t), r.aujourdhui - jours)
+		var images := await calme()
+		var dt := Time.get_ticks_msec() - t0
+		await compter("%d jour(s) après" % jours)
+		var avant := r.ecrits
+		for i in 60:
+			await process_frame
+		print("SOUCHES %d, %d jour(s) : au pire %.1f ms d'affilée (repousses), %.1f (entames), montrées en %d images (%d ms) ; %d maillages réécrits en 60 images sans bouger" % [
+			liste.size(), jours, r.pire / 1000.0, foret.entames.pire / 1000.0, images, dt, r.ecrits - avant])
+
+
+func compter(quoi: String) -> void:
+	await photo("souches_" + quoi.left(12).replace(" ", "_"))
+	var lots: int = game.forest.repousses._lots.values().filter(func(x: Array) -> bool: return not (x[1] as Array).is_empty()).size()
+	print("IMAGE %s : %d dessins, %d triangles, dont %d dessins de repousses" % [quoi, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), lots])
 
 
 ## Ce que le vent change à lui seul dans l'image, d'une photo à l'autre : à ôter des parts

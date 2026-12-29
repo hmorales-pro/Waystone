@@ -123,6 +123,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_rafts_state(states: Array) : authority, call_local, unreliable_ordered, 0",
 	"receive_teleport(pos: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
 	"receive_time(t: float) : authority, call_local, unreliable_ordered, 0",
+	"receive_tree_back(tree: Array) : authority, call_local, reliable, 0",
 	"receive_tree_fell(tree: Array) : authority, call_local, reliable, 0",
 	"receive_tree_struck(tree: Array) : authority, call_local, reliable, 0",
 	"receive_vehicle_placed(state: Array, info: Dictionary) : authority, call_local, reliable, 0",
@@ -159,10 +160,12 @@ const DATA_DIR := "waystone-tests"
 const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft_build_tests.gd", "res://tests/raft_life_tests.gd",
 	"res://tests/raft_sail_tests.gd", "res://tests/raft_home_tests.gd", "res://tests/raft_aboard_tests.gd",
 	"res://tests/night_tests.gd", "res://tests/bed_tests.gd", "res://tests/tree_tests.gd", "res://tests/tree_look_tests.gd",
+	"res://tests/regrow_tests.gd", "res://tests/regrow_look_tests.gd",
 	"res://tests/world_files_tests.gd", "res://tests/world_shelf_tests.gd", "res://tests/world_rescue_tests.gd",
 	"res://tests/world_menu_tests.gd", "res://tests/package_tests.gd",
-	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/passage_look_tests.gd",
-	"res://tests/swim_tests.gd",
+	"res://tests/travel_tests.gd", "res://tests/travel_view_tests.gd", "res://tests/stone_travel_tests.gd", "res://tests/passage_look_tests.gd",
+	"res://tests/swim_tests.gd", "res://tests/riddle_tests.gd",
+	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd", "res://tests/great_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
@@ -2503,6 +2506,17 @@ func _test_vein_rocks() -> void:
 	var back := VeinRocks.unpack(packed)
 	check(packed.size() == 2 * VeinRocks.PACKED_SIZE and back.size() == 2 and back[1]["pos"] == Vector3i(130, 71, 190)
 		and back[0]["heading"] == 63 and back[1]["rank"] == 3, "liste envoyée puis relue")
+	# Un bloc qui change loin d'eux n'en fait relire aucun ; près d'eux, aucun n'est oublié.
+	var near := Waystones.new()
+	near.veins = {"waystone:stone.1_1": [list[0]], "waystone:stone.3_5": [list[1]]}
+	var missed := 0
+	for r: Dictionary in list:
+		for x in range(-4, 5):
+			for y in range(-3, 4):
+				for z in range(-4, 5):
+					var cell: Vector3i = r["pos"] + Vector3i(x, y, z)
+					missed += int(VeinRocks.depends_on(r, cell) and not near.is_by_vein(cell))
+	check(missed == 0 and not near.is_by_vein(Vector3i(110, 70, 200)) and not Waystones.new().is_by_vein(Vector3i.ZERO), "les colonnes de leurs rochers, et elles seules")
 	check(VeinRocks.unpack(null).is_empty() and VeinRocks.unpack([1, 2, 3, 4, 5]).is_empty()
 		and VeinRocks.unpack(PackedInt32Array([1, 2, 3])).is_empty(), "liste mal formée : aucun rocher")
 	var pos := Vector3i(100, 70, 200)
@@ -5899,7 +5913,7 @@ func _test_animal_wake_clear() -> void:
 		var herd: AnimalKeeper.Herd = k.herds[data["key"]]
 		beasts += herd.beasts.size()
 		for b in herd.beasts:
-			if world.edits.has_edits_near(Vector3i(b.column.x, b.feet, b.column.y), WS.ANIMAL_CLEAR_RADIUS):
+			if HerdSites.is_disturbed(shape, world.edits, Vector3i(b.column.x, b.feet, b.column.y)):
 				close["%s en %s" % [b.key, b.pos]] = true
 			var e := _beast_problem(server, b)
 			if not e.is_empty():
@@ -6116,7 +6130,7 @@ func _test_animal_waking() -> void:
 	var bad := ""
 	for b in k.all_beasts():
 		var spot := HerdSites.wake_spot(shape, server.spawn_point, b.herd.data, b.rank, day)
-		if server.world.edits.has_edits_near(spot, WS.ANIMAL_CLEAR_RADIUS):
+		if HerdSites.is_disturbed(shape, server.world.edits, spot):
 			spot = b.herd.data["anchor"] # près d'une pierre de chemin
 		if b.column != Vector2i(spot.x, spot.z) or b.feet != spot.y:
 			if server.waystone_keeper.build_refusal(spot).is_empty():
@@ -7465,6 +7479,9 @@ class StubGame:
 		pass
 
 	func receive_tree_fell(_tree: Array) -> void:
+		pass
+
+	func receive_tree_back(_tree: Array) -> void:
 		pass
 
 	func receive_inventory(_data: Dictionary) -> void:
@@ -9674,12 +9691,12 @@ var _ws_world: World
 ## Serveur seul (sans scène ni joueur), sur le monde de test : la pose des
 ## pierres se fait dans start(). Sans bêtes, sauf `beasts` (réglage de
 ## session, jamais écrit dans le monde de test).
-func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false) -> GameServer:
+func _start_server_only(preset := WS.RULES_DEFAULT, without_body := false, beasts := false, seed_value := TEST_SEED) -> GameServer:
 	_ws_world = World.new()
 	_ws_server = GameServer.new()
 	_ws_server.world = _ws_world
 	root.add_child(_ws_server)
-	if _ws_server.start(TEST_WORLD, TEST_SEED, preset, without_body, _beast_overrides(beasts)) != OK:
+	if _ws_server.start(TEST_WORLD, seed_value, preset, without_body, _beast_overrides(beasts)) != OK:
 		check(false, "démarrage du serveur de test")
 	return _ws_server
 
@@ -10295,6 +10312,17 @@ func _test_waystones_server_rules() -> void:
 	var free := ServerPlayer.new(6, "Libre", "")
 	free.position = Vector3(best.pos) + Vector3(3.5, 0, 0.5)
 	check(not k.unstick(free), "joueur à côté : pas déplacé")
+	# Debout au pied de la pierre, sur le sol montré, souvent un peu sous la face des blocs.
+	var under := 0
+	for x in range(-WS.WAYSTONE_GUARD_HALF, WS.WAYSTONE_GUARD_HALF + 1):
+		for z in range(-WS.WAYSTONE_GUARD_HALF, WS.WAYSTONE_GUARD_HALF + 1):
+			if x == 0 and z == 0:
+				continue
+			free.position = Vector3(best.pos) + Vector3(x + 0.5, 0.0, z + 0.5)
+			free.position.y = server.world.shown_floor(free.position.x, free.position.z, best.pos.y + 1.0)
+			under += int(floori(free.position.y) < server.world.shape.surface_height(best.pos.x + x, best.pos.z + z))
+			check(not k.unstick(free), "debout à son pied, en %s : pas déplacé" % free.position)
+	check(under > 0, "dont %d où le sol montré est sous la face du bloc" % under)
 	_stop_server_only()
 	_cleanup_test_world()
 
@@ -12465,6 +12493,13 @@ func _test_midpoly_ambience() -> void:
 	check(not halo.visible, "halo éteint au départ")
 	MidPolyStyle.set_halo(halo, Color.ORANGE, WS.HALO_STRENGTH)
 	check(halo.visible and halo.get_instance_shader_parameter("halo_color") == Color.ORANGE, "halo allumé, coloré")
+	# Celui d'une pierre rallumée sort de sa roche et s'efface à son pied ; les autres, non.
+	for id: int in Blocks.light_sources():
+		MidPolyStyle.fit_halo(halo, id)
+		var stone: bool = id in [Blocks.WAYSTONE_LIT, Blocks.MOTHER_LIT]
+		check(halo.get_instance_shader_parameter("halo_near") == (WS.HALO_NEAR_STONE if stone else Vector2.ZERO)
+			and halo.get_instance_shader_parameter("halo_forward") == (WS.HALO_FORWARD_STONE if stone else WS.HALO_FORWARD), "halo de « %s »" % Blocks.get_def(id)["name"])
+	check(WS.HALO_NEAR_STONE.x >= WS.PASSAGE_STAND_BACK and WS.HALO_FORWARD_STONE < WS.HALO_NEAR_STONE.x, "au pied d'une pierre, rien ne voile le pays")
 	halo.free()
 	check(WS.HALO_SIZE / 2.0 < Blocks.light_of(Blocks.LANTERN)["range"] and WS.HALO_STRENGTH <= 1.0, "halo discret")
 	MidPolyStyle.set_night_factor(0.0)
@@ -14072,7 +14107,11 @@ func _test_world_rules() -> void:
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
 		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
+<<<<<<< HEAD
 		WS.RULE_ANIMALS: true, WS.RULE_GREAT_BEASTS: false}}, "to_network (%s)" % [net])
+=======
+		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false}}, "to_network (%s)" % [net])
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -14093,6 +14132,9 @@ func _test_world_rules() -> void:
 	var no_stones := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: false}})
 	check(not no_stones.waystones_enabled() and no_stones.to_network()["values"][WS.RULE_WAYSTONES] == false,
 		"override faux : monde sans pierres")
+	var no_way := WorldRules.from_dict({"preset": WS.RULES_BALADE, "overrides": {WS.RULE_WAYSTONES: false, WS.RULE_WAYSTONE_TRAVEL: true}})
+	check(not no_way.waystone_travel() and no_way.to_network()["values"][WS.RULE_WAYSTONE_TRAVEL] == false,
+		"option du voyage gardée d'un monde qui n'a plus ses pierres : éteinte, ici et chez les joueurs")
 	for bad_v: Variant in ["non", 0, 1, null, [true]]:
 		var rb := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_WAYSTONES: bad_v}})
 		check(rb.waystones_enabled() and rb.overrides[WS.RULE_WAYSTONES] == bad_v,
@@ -14116,8 +14158,8 @@ func _test_world_rules() -> void:
 		"overrides": {WS.RULE_OFFERING_RANGE: [1, 20]}}).to_network()["values"][WS.RULE_OFFERING_RANGE]
 	check(net_range == [4, 8], "réseau : plage résolue et bornée (%s)" % [net_range])
 	check(WS.RULE_WAYSTONES.begins_with("waystone:") and WS.RULE_OFFERING_RANGE.begins_with("waystone:")
-		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and not WS.RULES_PRESETS[WS.RULES_BALADE].has(WS.RULE_WAYSTONE_TRAVEL),
-		"réglages des pierres : clés texte ; le voyage entre pierres est réservé, sans valeur")
+		and WS.RULE_WAYSTONE_TRAVEL.begins_with("waystone:") and WS.RULES_PRESETS.values().all(func(p: Dictionary) -> bool: return p[WS.RULE_WAYSTONE_TRAVEL] == false),
+		"réglages des pierres : clés texte ; le voyage entre pierres, éteint dans tous les préréglages")
 	check(WS.VOYAGE_MAX_HORIZONTAL_SPEED > WS.PLAYER_SPRINT_SPEED
 		and WS.VOYAGE_MAX_HORIZONTAL_SPEED < WS.PLAYER_FLY_SPEED, "bride : entre la course et le vol")
 	check(WS.PROTOCOL_VERSION >= 13, "version du protocole : au moins 13 (règles du monde)")
@@ -16018,7 +16060,7 @@ func _test_carnet_content() -> void:
 		Journal.MATIERES: [],
 		Journal.SAVOIR_FAIRE: [Journal.FOUND_BASE, Journal.SUMMON_RAFT, Journal.TAKE_HELM, Journal.EXTEND_RAFT, Journal.GO_HOME,
 			Journal.LIGHT_NIGHT, Journal.WELCOME_GUEST, Journal.RELIGHT_STONE, Journal.TEND_ANIMAL, Journal.SHOO_ANIMAL,
-			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD, Journal.PASS_STONE],
+			Journal.FEED_ANIMAL, Journal.EAT, Journal.REST_BY_FIRE, Journal.HOME_ABOARD, Journal.PASS_STONE, Journal.STUMP],
 		Journal.ETAPES: [Journal.FIRST_NIGHT, Journal.ONE_KM, Journal.LONG_VOYAGE, Journal.UNDERGROUND, Journal.WORLD_EDGE,
 			Journal.ALL_REGIONS, Journal.ALL_ANIMALS, Journal.ANIMAL_FOLLOWS, Journal.ONE_WEEK, Journal.FIRST_FAINT,
 			Journal.FIRST_VEIN, Journal.FIRST_STONE, Journal.MOTHER_LIT, Journal.HOUSE_AFLOAT],
@@ -16046,8 +16088,8 @@ func _test_carnet_content() -> void:
 			expected[Journal.MATIERES].append(key)
 	for rr: Dictionary in Recipes.LIST:
 		expected[Journal.SAVOIR_FAIRE].append(Journal.recipe_key(rr["key"]))
-	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 15,
-		"19 matières (11 blocs, 8 objets), les recettes et 15 gestes attendus")
+	check(expected[Journal.MATIERES].size() == 19 and expected[Journal.SAVOIR_FAIRE].size() == Recipes.LIST.size() + 16,
+		"19 matières (11 blocs, 8 objets), les recettes et 16 gestes attendus")
 	for cat: String in expected:
 		var have := CarnetContent.keys_of(cat)
 		var want: Array = expected[cat]
@@ -16326,11 +16368,11 @@ func _test_journal_texts() -> void:
 		and regions[0]["noted"] and not regions[2]["noted"], "contrées : notées par jour, puis vides, inconnue ignorée (%s)" % [keys])
 	var skills := JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, false)
 	var skill_keys: Array = skills.map(func(e: Dictionary) -> String: return e["key"])
-	check(skills.size() == Recipes.LIST.size() + 12 and not skill_keys.has(Journal.WELCOME_GUEST)
+	check(skills.size() == Recipes.LIST.size() + 13 and not skill_keys.has(Journal.WELCOME_GUEST)
 		and skill_keys[0] == "waystone:planks" and skills[0]["group"] == JournalPanel.GROUP_RECIPES
 		and skills[skills.size() - 1]["group"] == JournalPanel.GROUP_GESTURES,
 		"savoir-faire : recettes puis gestes, pas d'accueil en solo (%s)" % [skill_keys])
-	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 13, "avec des invités : accueillir")
+	check(JournalPanel.page_entries(JournalPanel.Tab.SKILLS, j, true).size() == Recipes.LIST.size() + 14, "avec des invités : accueillir")
 	# Manger et se reposer au coin du feu : en Voyage seulement (en Balade, ou
 	# sans connaître les règles, pas même une page vide) ; notés, gardés.
 	var skills_of := func(who: Journal, rules: WorldRules) -> Array:
@@ -16339,7 +16381,7 @@ func _test_journal_texts() -> void:
 	var voyage := WorldRules.with_preset(WS.RULES_VOYAGE)
 	var no_appetite := WorldRules.from_dict({"preset": WS.RULES_VOYAGE, "overrides": {WS.RULE_APPETITE: false}})
 	var in_voyage: Array = skills_of.call(j, voyage)
-	check(in_voyage.size() == Recipes.LIST.size() + 14 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
+	check(in_voyage.size() == Recipes.LIST.size() + 15 and in_voyage.has(Journal.EAT) and in_voyage.has(Journal.REST_BY_FIRE),
 		"Voyage : pages de « Manger » et « Se reposer au coin du feu »")
 	for rules: WorldRules in [WorldRules.with_preset(WS.RULES_BALADE), null]:
 		var plain: Array = skills_of.call(j, rules)
@@ -18552,6 +18594,11 @@ func _start_game(world_name := TEST_WORLD, rules := WS.RULES_DEFAULT, beasts := 
 	return player
 
 
+## Ce que fait un clic sur ce bouton, son petit bruit à part.
+func _acts(b: Button) -> Array:
+	return b.pressed.get_connections().filter(func(c: Dictionary) -> bool: return not (c["callable"] as Callable).get_object() is UiSounds)
+
+
 func _stop_game() -> void:
 	if _game != null and is_instance_valid(_game):
 		_game.server.save_all()
@@ -18879,7 +18926,7 @@ func _test_startup_screen(script: GDScript, text: String) -> void:
 	var shown := node.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.replace("\u00a0", " ") == text)
 	check(was_paused and layers.size() == 1 and shown, "problème : jeu en pause et texte montré")
 	check(layers.size() == 1 and (layers[0] as CanvasLayer).process_mode == Node.PROCESS_MODE_ALWAYS and buttons.size() == 1
-		and not (buttons[0] as Button).pressed.get_connections().is_empty(), "problème : « Quitter » marche malgré la pause")
+		and _acts(buttons[0]).size() > 0, "problème : « Quitter » marche malgré la pause")
 	node.free()
 	# Quand on peut jouer quand même : le premier bouton rend la partie.
 	node = script.new()
@@ -20538,7 +20585,7 @@ func _test_solo_waystone_offer() -> void:
 	keys.sort()
 	for key: String in keys:
 		var c: Waystones.Stone = ks.state.stones[key]
-		if c.lit or c.found or Waystones.offering_id(c) < 0:
+		if c.lit or c.found or Waystones.offering_id(c) < 0 or Waystones.has_riddle(c):
 			continue
 		if s == null or Waystones.horizontal_distance(sp.position, c.pos) < Waystones.horizontal_distance(sp.position, s.pos):
 			s = c
@@ -20707,6 +20754,10 @@ func _test_solo_waystone_offer() -> void:
 	check(player.inventory.get_count(id) == 2, "et son inventaire")
 	check(_count_notifications(WaystoneKeeper.LIT_SELF) >= 1 and _count_notifications(WaystoneKeeper.OFFER_LIT) >= 1,
 		"« Pierre de chemin rallumée. », puis « Cette pierre brûle déjà. »")
+	check(hud.text_cards_shown == cards and hud.queued_text_cards().size() == 1 and hud._text_queue_from > Time.get_ticks_msec()
+		and WS.CARD_AFTER_LIGHT > WS.IGNITE_SPIRAL_SECONDS, "la pierre s'allume d'abord, sans rien devant")
+	hud._text_queue_from = Time.get_ticks_msec()
+	await _frames(2)
 	check(hud.text_cards_shown == cards + 1 and hud.text_card().size() == 2
 		and hud.text_card()[0] == CarnetContent.name_of(Journal.FRAGMENTS, expected_fragment)
 		and hud.text_card()[1] == CarnetContent.text_of(Journal.FRAGMENTS, expected_fragment), "le fragment s'affiche en carte")
@@ -20981,6 +21032,7 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 	ks.relight(far.key, lea)
 	check(far.lit and lea.journal.has(Journal.FRAGMENTS, frag) and not sj.has(Journal.FRAGMENTS, frag)
 		and not sj.has(Journal.PIERRES, far.key), "à 33 blocs : rien dans son carnet")
+	hud._text_queue_from = 0 # la carte du témoin, sans attendre que la pierre s'allume
 	await _frames(3)
 	check(_count_notifications("Léa a rallumé la ") == 2 and _count_notifications(WaystoneKeeper.OFFER_LIT) == 1
 		and _count_notifications(WaystoneKeeper.OFFER_CONFLICT) == 1, "messages : « Léa a rallumé… », refus doux")
@@ -20991,6 +21043,7 @@ func _test_offer_witnesses(done: Waystones.Stone) -> void:
 ## après elle attend qu'elle soit lue.
 func _test_solo_text_card_pause() -> void:
 	var hud: Hud = _game.hud
+	hud._text_queue.clear() # rien d'autre à lire
 	hud.show_text_card("Entre deux pierres", "Une pierre seule ne sert à rien.")
 	hud.clear_notifications()
 	hud.notify_after_card("Après la carte.")
@@ -22608,6 +22661,12 @@ func _test_game_cursor() -> void:
 	button.disabled = true
 	GameCursor._shape(button)
 	check(button.mouse_default_cursor_shape == Control.CURSOR_ARROW, "un bouton éteint garde la flèche")
+	# Un panneau ôté puis remis repasse avec ses boutons : branché deux fois, Godot dirait une erreur.
+	var cursor := GameCursor.new()
+	for again in 2:
+		cursor._point_at(button)
+	check(button.mouse_entered.get_connections().size() == 1, "un bouton remis n'est branché qu'une fois")
+	cursor.free()
 	button.free()
 
 
@@ -22679,7 +22738,7 @@ func _test_menu_pages() -> void:
 	var list: Control = menu.get_node("%WorldList")
 	check(others.visible and not home.visible and list.get_child_count() == worlds.size()
 		and list.get_child(1).world == "Test menu un" and list.get_child(1).note.text.ends_with("Balade"), "la liste des mondes, avec leurs règles")
-	check((list.get_child(1).open_button as Button).pressed.get_connections().size() == 1, "un clic en ouvre un")
+	check(_acts(list.get_child(1).open_button).size() == 1, "un clic en ouvre un")
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	check(home.visible and not others.visible, "Échap revient à la première page")
@@ -24384,7 +24443,11 @@ func _test_solo_rules_and_days() -> void:
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
 		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false,
+<<<<<<< HEAD
 		WS.RULE_ANIMALS: false, WS.RULE_GREAT_BEASTS: false}},
+=======
+		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false}},
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())
@@ -25543,7 +25606,12 @@ func _test_solo_journal_panel() -> void:
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.piste_key() == "waystone:piste.waystones" and not hud.is_piste_finishing(), "la Pierre-Mère vue : pas encore")
-	all_done["entries"][Journal.PIERRES]["waystone:stone.4_4"] = {"day": 1}
+	# Une pierre à offrande : celles à énigme ne donnent pas de piste.
+	var offered: Array = _game.waystones.stones.keys().filter(func(k: String) -> bool:
+		var c: Waystones.Stone = _game.waystones.stones[k]
+		return k != WS.MOTHER_KEY and not c.lit and not Waystones.has_riddle(c))
+	offered.sort()
+	all_done["entries"][Journal.PIERRES][offered[0]] = {"day": 1}
 	_game.journal.load_save(all_done)
 	await _frames(3)
 	check(hud.is_piste_finishing(), "une pierre de chemin vue : la piste se raye")
@@ -25554,7 +25622,7 @@ func _test_solo_journal_panel() -> void:
 		await _frames(3)
 	await piste_struck.call()
 	# Tant qu'elle attend son offrande, c'est d'elle qu'on parle.
-	var asleep: Waystones.Stone = _game.waystones.stones["waystone:stone.4_4"]
+	var asleep: Waystones.Stone = _game.waystones.stones[offered[0]]
 	check(hud.piste_key().begins_with(asleep.key) and hud.piste_text().contains(Blocks.get_display_name(Waystones.offering_id(asleep))),
 		"la pierre trouvée passe avant (%s : %s)" % [hud.piste_key(), hud.piste_text()])
 	asleep.lit = true
@@ -25693,6 +25761,7 @@ func _test_solo_mother() -> void:
 	check(_text_card_has(title, _game_const("MOTHER_LIT_TEXT")), "carte « %s » (affichée ou après la carte en cours)" % title)
 	# Une carte déjà affichée (le fragment de la cinquième pierre) n'est pas
 	# coupée : celle de l'embrasement suit.
+	hud._text_queue_from = 0 # le temps de voir une pierre s'allumer
 	if hud.text_card().is_empty() or hud.text_card()[0] != title:
 		hud._text_card.visible = false
 		await _frames(3)
@@ -26391,6 +26460,11 @@ func _test_peint_figures() -> void:
 	check(bas.position.x < -0.5 and bas.end.x > 0.5 and bas.position.y < -0.5 and bas.end.y > 0.5, "le cœur du socle est caché %s" % bas)
 	var roche: String = (load(PEINT + "roche.gdshader") as Shader).code
 	check(not roche.contains("sillon"), "ni spirale ni cercles gravés")
+	var lueurs: MeshInstance3D = peint._halos()
+	var lueur := lueurs.material_override as ShaderMaterial
+	check(lueur.get_shader_parameter("pres") == WS.HALO_NEAR_STONE and lueur.get_shader_parameter("avance") == WS.HALO_FORWARD_STONE,
+		"leur lueur sort de la roche, et s'efface à leur pied")
+	lueurs.free()
 
 	# Un arbre entamé et une haie posée gardent le pinceau des arbres : boules
 	# lisses, qui couvrent leur bloc, à peu de triangles.
@@ -27182,6 +27256,7 @@ func _test_arrival_veil() -> void:
 ## maillage, socle compris, d'aussi loin que le relief ; à qui il manque un bloc,
 ## ses cubes.
 func _test_peint_stones() -> void:
+	ReliefMesh.prepare()
 	var peint: Allure = (load(PEINT + "allure.gd") as GDScript).new()
 	check(peint.pierres_entieres() and not Allure.new().pierres_entieres(), "l'allure peinte montre les pierres en entier")
 	var shape := WorldShape.new(1234)
@@ -27970,7 +28045,7 @@ func _test_image_panel() -> void:
 	var button: Button = menu.get_node("%ImageButton")
 	var panel: ImagePanel = menu.get_node("ImagePanel")
 	var corner := button.get_parent().get_children().map(func(c: Node) -> String: return c.name)
-	check(corner == ["Version", "KeysButton", "ImageButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
+	check(corner == ["Version", "KeysButton", "ImageButton", "SoundButton", "QuitButton"] and button.theme_type_variation == menu.get_node("%KeysButton").theme_type_variation,
 		"« Image » entre « Touches » et « Quitter », comme eux (%s)" % [corner])
 	var version: Label = menu.get_node("%Corner/Version")
 	check(version.text == "Version %s" % ProjectSettings.get_setting("application/config/version") and version.visible, "la version du jeu se lit au menu")

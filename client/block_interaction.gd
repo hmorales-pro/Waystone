@@ -47,6 +47,8 @@ signal refused(text: String)
 ## Un appui n'a trouvé aucun bloc à portée (pour poser : un bloc en main). Le HUD
 ## n'y répond que le temps d'apprendre.
 signal missed(placing: bool)
+## Un bloc vient d'être montré changé avant la réponse du serveur (invité seulement).
+signal predicted(pos: Vector3i)
 
 ## Ce que la case choisie permet de poser (in_hand) : son bloc ; rien, mais une
 ## autre case le permet ; rien dans la barre, mais dans le sac ; rien du tout.
@@ -83,6 +85,9 @@ var target_place: Variant = null
 var target_raft: Raft
 var raft_cell: Variant = null
 var raft_place: Variant = null
+## Case (Vector2i) du jeune arbre que le regard rencontre, ou null. On le traverse : le bloc visé, s'il
+## y en a un, est derrière.
+var young: Variant = null
 ## Bêtes affichées, et celle qu'on vise (beast) : jamais avec un bloc.
 var animal_field: AnimalField
 ## Rochers des filons affichés, et vrai si l'on en vise un (jamais avec un bloc ni
@@ -380,12 +385,15 @@ func _keeps_tree(f: Felling) -> bool:
 	return f.cells().any(is_kept_from_me)
 
 
-## Le tronc visé est celui d'un arbre qui ne tombera pas : pourquoi, ou "". Il se prend quand
-## même, et sa couronne restera en l'air : autant le savoir avant.
+## Le tronc visé est celui d'un arbre qui ne tombera pas : pourquoi. Il se prend quand même, et sa
+## couronne restera en l'air : autant le savoir avant. Sinon, ce qui repousse là (Repousses.mot_de),
+## que l'on vise la souche ou que l'on regarde le jeune arbre ; ou "".
 func tree_word() -> String:
 	var world := _world()
-	if target == null or world == null or world.get_block(target) != Blocks.LOG:
+	if world == null:
 		return ""
+	if target == null or world.get_block(target) != Blocks.LOG:
+		return Repousses.de(world).mot_de(young) if young != null and Repousses.de(world) != null else ""
 	_forget_zones()
 	if not _tree_words.has(target):
 		var said := ""
@@ -394,6 +402,8 @@ func tree_word() -> String:
 			var f := Felling.read(world.shape, world.edits, t)
 			if not f.leaves.is_empty(): # un tronc nu se prend de toute façon bloc par bloc
 				said = TREE_CARRIES_TEXT if f.carries else TREE_KEPT_TEXT if _keeps_tree(f) else ""
+			if said.is_empty() and target == Vector3i(t.x, t.z, t.y) and not f.stands() and Repousses.de(world) != null:
+				said = Repousses.de(world).mot_de(Entames.cellule_de(t))
 		_tree_words[target] = said
 	return _tree_words[target]
 
@@ -603,6 +613,7 @@ func _update_target() -> void:
 	raft_place = null
 	aims_rock = false
 	aims_great = false
+	young = null
 	var aimed_beast: AnimalView = null
 	var shown_on: ReliefMesh = null # carré de sol montré dont on vise un bloc
 	var touched_from: Variant = null # case d'où le rayon touche le bloc visé
@@ -667,6 +678,8 @@ func _update_target() -> void:
 			target_raft = null
 			raft_cell = null
 			raft_place = null
+		elif world.relief != null and Repousses.de(world) != null and float(ray[1]) > 0.0:
+			young = Repousses.de(world).jeune_vise(ray[0], forward, minf(ray[1], hidden_from))
 	_aim_at(aimed_beast)
 	_show_marker(touched_from, shown_on, -cam.global_transform.basis.z if cam != null else Vector3.FORWARD)
 
@@ -1032,6 +1045,7 @@ func press_place() -> bool:
 func _predict(pos: Vector3i, block: int) -> void:
 	if not multiplayer.is_server():
 		_world().apply_block_change(pos, block)
+		predicted.emit(pos)
 
 
 func _world() -> World:

@@ -87,8 +87,18 @@ const WORLDGEN_VERSION := 2
 ## versions qui la liraient autrement laisseraient des rondins fantômes ;
 ## 41 : aucun message nouveau, mais le sol remué ne se lit plus pareil (ShownGround) : entre deux
 ## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort ;
+<<<<<<< HEAD
 ## 42 : les grandes créatures, receive_great, request_great et world_info["great"]).
 const PROTOCOL_VERSION := 42
+=======
+## 42 : jamais mis en ligne ;
+## 43 : voyager entre pierres de chemin rallumées, request_waystone_travel et sa règle dans
+## world_info["rules"] ; pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs,
+## core/stone_riddles.gd) ;
+## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
+## receive_tree_fell, et world_info["stumps"]).
+const PROTOCOL_VERSION := 44
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -264,6 +274,22 @@ const NOTCH_MOST := 0.50
 ## frissonne CROWN_SHAKE secondes.
 const CHIPS := 8
 const CROWN_SHAKE := 0.35
+## Un arbre abattu repousse de sa souche (Regrowth). Jours du monde après la chute : des tiges
+## autour d'elle, un jeune arbre qui la cache (GROVE_YOUNG_SIZE de sa taille), puis l'arbre
+## entier, rendu à la grille.
+const GROVE_SHOOTS_DAYS := 1
+const GROVE_YOUNG_DAYS := 2
+const GROVE_BACK_DAYS := 3
+const GROVE_YOUNG_SIZE := 0.60
+## Une couronne que plus rien ne tient (le bas du tronc pris un jour, avant que les arbres ne
+## tombent) se couche d'elle-même quand un joueur passe à moins de GROVE_WAKE blocs de son
+## tronc ; une toutes les GROVE_FALL_EVERY secondes au plus.
+const GROVE_WAKE := 20
+const GROVE_FALL_EVERY := 3.0
+## Rendu à moins de GROVE_GROW_NEAR blocs du joueur, il grandit en GROVE_GROW_SECONDS secondes ;
+## plus loin, il est là.
+const GROVE_GROW_NEAR := 40.0
+const GROVE_GROW_SECONDS := 2.0
 ## Les feuilles autour du tronc commencent à TREE_CROWN_DROP blocs sous son sommet.
 const TREE_CROWN_DROP := 2
 ## Pas d'arbre au-dessus de la limite des neiges (pied du tronc plus haut).
@@ -799,8 +825,9 @@ const RULE_WAYSTONES := "waystone:waystones"
 ## Réglage (jalon 9) : quantité demandée par une offrande, [min, max], fixée à
 ## la pose (WorldRules.offering_range, bornée à WAYSTONE_OFFERING_FLOOR..CEIL).
 const RULE_OFFERING_RANGE := "waystone:offering_range"
-## Réservé (jalon 11) : voyager d'une pierre rallumée à l'autre. Aucun code,
-## aucune valeur dans les préréglages (pas de réglage sans effet).
+## Réglage (jalon 11) : voyager d'une pierre de chemin rallumée à une autre. Faux dans les
+## deux préréglages : c'est une option du monde (WorldRules.OPTIONS), jamais sans les pierres
+## (WorldRules.waystone_travel).
 const RULE_WAYSTONE_TRAVEL := "waystone:waystone_travel"
 ## Réglage (jalon 10) : le corps du Passeur (forces, chutes, évanouissement).
 ## Jamais avec le vol libre (WorldRules.body_enabled). Un override faux (choix
@@ -822,11 +849,17 @@ const RULE_GREAT_BEASTS := "waystone:great_beasts"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
+<<<<<<< HEAD
 		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true,
 		RULE_GREAT_BEASTS: false},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
 		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true,
 		RULE_GREAT_BEASTS: false},
+=======
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
+	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -1227,6 +1260,26 @@ const WAYSTONE_ENGRAVING_PREFIX := "waystone:engraving."
 ## témoins (la pierre et son fragment entrent dans leur carnet).
 const WAYSTONE_FOUND_DISTANCE := 20.0
 const WAYSTONE_WITNESS_DISTANCE := 32.0
+
+## Énigme du chemin de lueur (core/stone_riddles.gd) : la mousse compte « au
+## pied » à RIDDLE_FOOT_REACH colonnes ou moins du socle (la zone protégée en
+## prend une ; trois : à l'œil, on y est), jusqu'à RIDDLE_FOOT_BELOW blocs plus bas ; le chemin ne s'éloigne
+## pas de plus de RIDDLE_REACH colonnes. La pierre choisie a son eau à une
+## distance comprise entre RIDDLE_WATER_MIN et RIDDLE_WATER_MAX colonnes.
+const RIDDLE_FOOT_REACH := 3
+const RIDDLE_FOOT_BELOW := 2
+const RIDDLE_REACH := 24
+const RIDDLE_WATER_MIN := 6
+const RIDDLE_WATER_MAX := 16
+## Le compagnon (forêt) : la pierre choisie a un troupeau de daguets à
+## RIDDLE_HERD_MAX blocs ou moins de son ancre (un daguet nourri va jusqu'à
+## deux fois sa laisse : 28 ; au-delà d'une trentaine de blocs, le relief
+## l'arrête souvent) ; il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
+const RIDDLE_HERD_MAX := 32.0
+const RIDDLE_BEAST_NEAR := 8.0
+## Relire une gravure n'en dit plus que si l'on s'est éloigné de plus de tant de blocs, ou si
+## la nuit est tombée, ou le jour levé, depuis.
+const RIDDLE_AWAY := 24.0
 ## Carte de texte d'un fragment, de la relecture d'une pierre et de l'écoute
 ## de la Pierre-Mère (comme la carte de l'aube) : apparition, tenue,
 ## effacement (s) ; effacée plus tôt dès que le joueur s'éloigne de
@@ -1245,6 +1298,9 @@ const FRAGMENT_CARD_STILL_RADIUS := 0.25
 const FRAGMENT_CARD_STILL_TIME := 0.3
 ## Un message qui suit une carte de texte attend au moins ce temps (s).
 const NOTE_AFTER_CARD_DELAY := 1.0
+## Une pierre s'allume sous les yeux du joueur : les cartes de texte attendent tant de
+## secondes, le temps que la lueur monte (IGNITE_SPIRAL_SECONDS) et qu'il la voie.
+const CARD_AFTER_LIGHT := 2.5
 const FRAGMENT_CARD_TITLE_SIZE := 28
 const FRAGMENT_CARD_TEXT_SIZE := 20
 const FRAGMENT_CARD_WIDTH := 620.0
@@ -1406,7 +1462,7 @@ const ANIMAL_WELCOME_SEEN := 56
 const ANIMAL_SIGHT_BODY := 0.8
 const ANIMAL_WELCOME_TALL := 0.9
 ## Au réveil (serveur, étape 3), aucune ancre à ANIMAL_CLEAR_RADIUS blocs ou
-## moins d'une modification du monde (une maison sans totem).
+## moins de ce qu'on a bâti ou creusé (une maison sans totem ; pas un arbre coupé).
 const ANIMAL_CLEAR_RADIUS := 4
 ## Laisse d'un troupeau autour de son ancre (blocs) : réglage « radius » de
 ## l'espèce, de ANIMAL_RADIUS_MIN à ANIMAL_RADIUS_MAX, ANIMAL_RADIUS_DEFAULT
@@ -2036,13 +2092,18 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   relief a la même portée dans les trois réglages : au-delà il n'y a que la
 ##   mer, on verrait un trou) ;
 ## - tree_lod_distance : au-delà (blocs), un arbre entier prend sa version
-##   lointaine, à moins de triangles.
+##   lointaine, à moins de triangles ;
+## - sound_voices : sons placés dans le pays entendus à la fois.
 const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_small_visibility",
 	"props_medium_visibility", "props_tree_visibility", "leaf_hide_distance", "leaf_lod_distance",
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
+<<<<<<< HEAD
 	"relief_jobs", "relief_per_frame", "tree_lod_distance", "great_distance", "great_lod_distance"]
+=======
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices"]
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2052,8 +2113,12 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
+<<<<<<< HEAD
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0,
 		"great_distance": 600.0, "great_lod_distance": 32.0,
+=======
+		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2064,8 +2129,12 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
+<<<<<<< HEAD
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0,
 		"great_distance": 1000.0, "great_lod_distance": 48.0,
+=======
+		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2076,8 +2145,12 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
+<<<<<<< HEAD
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
 		"great_distance": 1200.0, "great_lod_distance": 64.0,
+=======
+		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
+>>>>>>> origin/claude/wonderful-hopper-0hpd53
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
@@ -2351,6 +2424,10 @@ const MIDPOLY_LIGHT_NIGHT_ENERGY := 0.9
 ## courbe de décroissance, force en pleine nuit (suit la lumière du bloc).
 const HALO_SIZE := 3.0
 const HALO_FORWARD := 0.9
+## Celui d'une pierre de chemin rallumée : une avancée qui sort de sa roche (sinon un pan
+## resterait noir devant lui), et les distances où il est éteint, puis entier (blocs).
+const HALO_FORWARD_STONE := 1.8
+const HALO_NEAR_STONE := Vector2(3.0, 14.0)
 const HALO_FALLOFF := 2.2
 const HALO_STRENGTH := 0.7
 
@@ -3013,6 +3090,9 @@ const MOVE_REST := 1.0
 ## Écart (blocs) entre le sol montré et la grille là où un passage pose le joueur, s'il y a le
 ## choix : un demi-bloc, l'ordinaire d'un terrain plat.
 const PASSAGE_FLOOR_GAP := 0.5
+## On arrive à tant de colonnes du pied d'une pierre de chemin, s'il y a la place : contre
+## elle, on n'aurait que de la roche sous les yeux.
+const PASSAGE_STAND_BACK := 3
 ## Un lieu à moins de cela (blocs, à plat) est « tout près ».
 const PASSAGE_CLOSE_BY := 20.0
 ## Barques à flot dans une vasque, une par lieu où elle mène ; et durée (s) d'une barque qui
@@ -3024,6 +3104,7 @@ const PASSAGE_BOAT_SECONDS := 1.2
 const PASSAGE_JUMP_FROM := 8.0
 const PASSAGE_JUMP_TO := 4.0
 
+<<<<<<< HEAD
 # --- Grandes créatures (docs/plan_creatures.md) --------------------------------
 
 ## Sel de leurs tirages (WorldShape.derive_seed). Aucun bloc n'en dépend.
@@ -3104,3 +3185,42 @@ const GREAT_CLOCK_JUMP := 5.0
 ## Format de great_beasts.json (sauvegarde), et ce qu'un joueur peut leur demander.
 const GREAT_SAVE_FORMAT := 1
 const GREAT_REQUESTS: Array[String] = ["greet", "mount", "point", "leave"]
+=======
+# --- Son (jalon 12) : client seul, aucune règle de jeu n'en dépend ---------------------
+
+## Pas de celui qui marche, et de celui qui court (blocs entre deux pas à l'oreille), et
+## brasses : un pied sur deux, une brasse sur deux de ce qu'on lui voit faire. Tous, cela
+## ferait plus de quatre pas par seconde.
+const SOUND_STEP_WALK := AVATAR_STRIDE_WALK
+const SOUND_STEP_RUN := AVATAR_STRIDE_RUN
+const SOUND_STROKE := AVATAR_STRIDE_SWIM * 2.0
+## Pas entendus autour de soi (blocs) : autres joueurs.
+const SOUND_STEP_DISTANCE := 18.0
+## Vitesse de chute (blocs/s) à partir de laquelle se poser s'entend, et tomber à l'eau
+## éclabousse.
+const SOUND_LAND_SPEED := 4.0
+const SOUND_SPLASH_SPEED := 5.0
+## Le même son au même endroit ne se redit pas avant (ms) : un bouton gardé, un écho.
+const SOUND_SAME_MS := 45
+## Fondu des ambiances (secondes pour l'essentiel du chemin).
+const SOUND_BED_FADE := 2.5
+## Jusqu'où l'on cherche la mer autour de soi (blocs).
+const SOUND_SHORE_DISTANCE := 40.0
+## Feux de camp entendus à la fois, et leur portée.
+const SOUND_FIRES_MAX := 3
+const SOUND_FIRE_DISTANCE := 20
+## Pierres de chemin entendues à la fois ; une pierre rallumée s'entend jusque-là, une
+## endormie jusqu'où l'on peut la trouver (WAYSTONE_FOUND_DISTANCE).
+const SOUND_STONES_MAX := 3
+const SOUND_STONE_DISTANCE := 44.0
+## Ce que chaque pierre rallumée du monde ajoute à toutes (dB au plus, et combien il en
+## faut pour l'essentiel).
+const SOUND_STONE_GROWTH_DB := 4.0
+const SOUND_STONE_GROWTH_COUNT := 8.0
+## Bêtes : secondes entre deux appels d'une même bête (de, à), et entre deux appels de
+## tout le voisinage.
+const SOUND_VOICE_EVERY := Vector2(35.0, 90.0)
+const SOUND_VOICE_GAP := 9.0
+## Un arbre qui tombe touche le sol après (secondes, voir ArbreChute).
+const SOUND_TREE_LANDS := 1.8
+>>>>>>> origin/claude/wonderful-hopper-0hpd53

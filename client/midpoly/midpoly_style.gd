@@ -407,7 +407,6 @@ static func make_halo() -> MeshInstance3D:
 		_halo_material = ShaderMaterial.new()
 		_halo_material.shader = HALO_SHADER
 		_halo_material.set_shader_parameter("halo_size", WS.HALO_SIZE)
-		_halo_material.set_shader_parameter("halo_forward", WS.HALO_FORWARD)
 		_halo_material.set_shader_parameter("halo_falloff", WS.HALO_FALLOFF)
 	var quad := QuadMesh.new()
 	quad.material = _halo_material
@@ -416,9 +415,19 @@ static func make_halo() -> MeshInstance3D:
 	mi.mesh = quad
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Le disque est dessiné autour du centre, face à la caméra, plus grand que le quad.
-	mi.extra_cull_margin = WS.HALO_SIZE + WS.HALO_FORWARD
+	mi.extra_cull_margin = WS.HALO_SIZE + maxf(WS.HALO_FORWARD, WS.HALO_FORWARD_STONE)
+	fit_halo(mi, Blocks.LANTERN)
 	set_halo(mi, Color.WHITE, 0.0)
 	return mi
+
+
+## Le halo `halo` est celui du bloc `id`. Un bloc qui a sa lueur de loin (`beam` : les pierres de
+## chemin) est bien plus épais qu'une case, et l'on se tient à son pied : son halo passe devant
+## toute sa roche, et s'efface de près.
+static func fit_halo(halo: MeshInstance3D, id: int) -> void:
+	var stone := not Blocks.beam_of(id).is_empty()
+	halo.set_instance_shader_parameter("halo_forward", WS.HALO_FORWARD_STONE if stone else WS.HALO_FORWARD)
+	halo.set_instance_shader_parameter("halo_near", WS.HALO_NEAR_STONE if stone else Vector2.ZERO)
 
 
 ## Couleur et force (0 : éteint) d'un halo.

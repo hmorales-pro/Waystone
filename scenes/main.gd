@@ -76,6 +76,8 @@ var appearance_panel: AppearancePanel
 var keys_panel: KeysPanel
 ## La qualité, la définition et le nombre d'images, par-dessus le menu.
 var image_panel: ImagePanel
+var sound_panel: SoundPanel
+var _sounds: SoundField
 ## La fiche d'un monde et la corbeille : deux pages de la feuille, faites par le code.
 var world_card := WorldCard.new()
 var trash_page := TrashPage.new()
@@ -182,8 +184,13 @@ func _ready() -> void:
 	add_child(image_panel)
 	%ImageButton.pressed.connect(image_panel.open)
 	image_panel.closed.connect(func() -> void: MenuPage.focus(%ImageButton))
+	sound_panel = SoundPanel.new()
+	sound_panel.name = "SoundPanel"
+	add_child(sound_panel)
+	%SoundButton.pressed.connect(sound_panel.open)
+	sound_panel.closed.connect(func() -> void: MenuPage.focus(%SoundButton))
 	# Sous un panneau, le menu ne prend plus le clavier.
-	for panel: Control in [appearance_panel, keys_panel, image_panel]:
+	for panel: Control in [appearance_panel, keys_panel, image_panel, sound_panel]:
 		panel.visibility_changed.connect(_keep_keyboard)
 	var balade: Label = %BaladeCard.get_node("Box/Description")
 	balade.text = KeyLabels.fill(balade.text)
@@ -197,6 +204,13 @@ func _ready() -> void:
 	if not Session.last_error.is_empty():
 		_say_last_error()
 	await ImageTrial.before_playing(self) # au premier lancement ; sinon, revient tout de suite
+	# Les sons se calculent après l'essai de l'image, qu'ils fausseraient.
+	_sounds = SoundField.new()
+	add_child(_sounds)
+	var ui := UiSounds.new()
+	ui.field = _sounds
+	add_child(ui)
+	ui.watch(self)
 	if get_viewport().gui_get_focus_owner() == null:
 		MenuPage.focus(_first_choice()) # l'essai a caché le menu : le clavier revient
 	if VeinTrial.launch(Session) or PassageTrial.launch(Session) or DragonTrial.launch(Session):
@@ -325,7 +339,7 @@ func _shown_list() -> ScrollContainer:
 
 ## Vrai si un panneau est ouvert sur le menu.
 func _is_covered() -> bool:
-	return appearance_panel.visible or keys_panel.visible or image_panel.visible
+	return appearance_panel.visible or keys_panel.visible or image_panel.visible or sound_panel.visible
 
 
 func _keep_keyboard() -> void:

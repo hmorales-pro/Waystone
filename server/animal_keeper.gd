@@ -383,15 +383,15 @@ func beasts_near(pos: Vector3, radius: float) -> Array[Beast]:
 
 
 ## Le monde tel qu'il est permet-il un troupeau à l'ancre `anchor` ? Hors des
-## bases et des zones protégées, loin de toute construction, dans un chunk
-## qu'on sait lire, pas sous un radeau.
+## bases et des zones protégées, loin de toute construction (HerdSites.is_disturbed),
+## dans un chunk qu'on sait lire, pas sous un radeau.
 func accepts(anchor: Vector3i) -> bool:
 	var world := server.world
 	return server.bases.base_at(anchor.x, anchor.z) == null \
 		and server.waystone_keeper.build_refusal(anchor).is_empty() \
 		and not ground.under_raft(Vector2i(anchor.x, anchor.z)) \
 		and not world.edits.is_locked_at(anchor) and not world.edits.is_locked_at(anchor + Vector3i.DOWN) \
-		and not world.edits.has_edits_near(anchor, WS.ANIMAL_CLEAR_RADIUS)
+		and not HerdSites.is_disturbed(world.shape, world.edits, anchor)
 
 
 func _choose_welcome() -> void:
@@ -412,6 +412,17 @@ func _herd_of(cell: Vector2i) -> Variant:
 	if _replaced.has(cell):
 		return _replaced[cell]
 	return _proposals.get(cell)
+
+
+## Troupeau que la cellule `cell` a, ou aurait si un joueur s'en approchait, dans le
+## monde tel qu'il est ; {} sans (énigme du compagnon : WaystoneKeeper.deer_herd).
+func herd_in(cell: Vector2i) -> Dictionary:
+	var awake: Herd = herds.get(HerdSites.cell_key(cell))
+	if awake != null:
+		return awake.data
+	if not _welcome.is_empty() and _welcome["cell"] == cell:
+		return _welcome
+	return HerdSites.ordinary_herd(server.world.shape, server.spawn_point, cell, registry, accepts)
 
 
 func _propose(cell: Vector2i) -> void:
@@ -548,7 +559,7 @@ func _wake(data: Dictionary) -> void:
 		# construction (le toit, le mur d'une maison sans totem).
 		var c := h.anchor + HerdSites.scatter(server.world.shape.world_seed, h.key, rank, _day, int(data["leash"]))
 		var feet := _free_feet(b, c)
-		if feet < 0 or server.world.edits.has_edits_near(Vector3i(c.x, feet, c.y), WS.ANIMAL_CLEAR_RADIUS):
+		if feet < 0 or HerdSites.is_disturbed(server.world.shape, server.world.edits, Vector3i(c.x, feet, c.y)):
 			c = h.anchor
 			feet = a.y
 		_put(b, c, feet)

@@ -77,7 +77,8 @@ func _point_at(node: Node) -> void:
 	var button := node as BaseButton
 	if button != null:
 		_shape(button)
-		button.mouse_entered.connect(_shape.bind(button))
+		if not button.mouse_entered.is_connected(_shape.bind(button)): # un panneau ôté, puis remis
+			button.mouse_entered.connect(_shape.bind(button))
 
 
 static func _shape(button: BaseButton) -> void:

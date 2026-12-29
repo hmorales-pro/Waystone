@@ -80,6 +80,19 @@ static func depends_on(r: Dictionary, cell: Vector3i) -> bool:
 	return (d.y < 1 and absi(d.x) + absi(d.z) <= 1) or body_cells(r["rank"], r["heading"]).has(d)
 
 
+## Les colonnes où un changement peut montrer ou cacher l'un des rochers de `veins` (Waystones.veins) :
+## colonne -> vrai. Hors d'elles, `depends_on` est faux pour tous.
+static func columns_of(veins: Dictionary) -> Dictionary:
+	var out := {}
+	for key: String in veins:
+		for r: Dictionary in veins[key]:
+			var pos: Vector3i = r["pos"]
+			for z in range(-BODY_REACH, BODY_REACH + 1):
+				for x in range(-BODY_REACH, BODY_REACH + 1):
+					out[Vector2i(pos.x + x, pos.z + z)] = true
+	return out
+
+
 ## Vrai si un bloc posé en `cell` cacherait le rocher `r` (shows).
 static func fills(r: Dictionary, cell: Vector3i) -> bool:
 	var d: Vector3i = cell - r["pos"]

@@ -11,6 +11,7 @@ const Nuages := preload("res://client/allure/peint/nuages.gd")
 const Carte := preload("res://client/allure/peint/carte.gd")
 const Lointain := preload("res://client/allure/peint/lointain.gd")
 const Arbres := preload("res://client/allure/peint/arbres.gd")
+const Jeunes := preload("res://client/allure/peint/jeunes.gd")
 const Prairie := preload("res://client/allure/peint/prairie.gd")
 const Roches := preload("res://client/allure/peint/roches.gd")
 const Filon := preload("res://client/allure/peint/filon.gd")
@@ -282,6 +283,10 @@ func maillage_arbre_ombre(p_essence: int, variante: int) -> ArrayMesh:
 ## En pleine paroi, pas d'arbre droit : un arbuste tordu, accroché à la roche.
 func maillage_buisson(loin := false) -> ArrayMesh:
 	return garde("paroi_%s" % loin, Arbres.de_paroi.bind(loin))
+
+
+func jeune_arbre(cle: int, forme: int) -> ArbreMesh:
+	return Jeunes.fabriquer(cle, forme, reglage("touches"))
 
 
 ## Teintes voisines : du vert d'eau au vert doré, jamais deux arbres pareils.
@@ -828,7 +833,7 @@ static func soir(t: float) -> float:
 ## fortes tant que le soleil est là, plus rouges, posées un peu plus haut pour
 ## prendre l'herbe, le mur et les gens. Affichage seulement.
 func _feux() -> void:
-	if _jeu == null or not is_instance_valid(_jeu) or _jeu.block_lights == null:
+	if _parti() or _jeu.block_lights == null:
 		return
 	var b: BlockLights = _jeu.block_lights
 	var part := soir(_jeu.sky.time)
@@ -859,11 +864,16 @@ func _contact() -> Material:
 	return garde("contact", func() -> Material: return matiere(load(DOSSIER + "contact.gdshader")))
 
 
+## Vrai si la partie se ferme, ou n'est pas encore là : l'hôte parti, le joueur s'en va avant elle.
+func _parti() -> bool:
+	return _jeu == null or not is_instance_valid(_jeu) or not is_instance_valid(_jeu.local_player)
+
+
 ## Un vol d'oiseaux par grande région, toujours au même endroit d'un même monde ;
 ## le plus proche du joueur se montre, haut au-dessus de la terre.
 const VOL_CARRE := 192.0
 func _vol() -> void:
-	if _jeu == null or not is_instance_valid(_jeu) or oiseaux == null:
+	if _parti() or oiseaux == null:
 		return
 	var p: Vector3 = _jeu.local_player.global_position
 	var c := Vector2i(floori(p.x / VOL_CARRE), floori(p.z / VOL_CARRE))
@@ -879,7 +889,7 @@ func _vol() -> void:
 ## Radeaux et rames : l'eau s'ourle d'écume autour d'eux (eau.gdshader), le
 ## sable garde leur ombre (relief.gdshader).
 func _flotteurs() -> void:
-	if _jeu == null or not is_instance_valid(_jeu):
+	if _parti():
 		return
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
@@ -962,7 +972,7 @@ func _graines() -> MultiMeshInstance3D:
 
 
 ## Lueur douce dans l'œil des pierres rallumées, surtout la nuit : on la voit
-## de loin, sans rayon dans le ciel.
+## de loin, sans rayon dans le ciel ; à leur pied, elle s'efface.
 func _halos() -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -974,7 +984,7 @@ func _halos() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = "Halos"
 	mi.mesh = st.commit()
-	mi.material_override = matiere(load(DOSSIER + "halo.gdshader"))
+	mi.material_override = matiere(load(DOSSIER + "halo.gdshader"), {"avance": WS.HALO_FORWARD_STONE, "pres": WS.HALO_NEAR_STONE})
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3(-WS.WORLD_SIZE, -100, -WS.WORLD_SIZE), Vector3(WS.WORLD_SIZE * 3, 400, WS.WORLD_SIZE * 3))
 	return mi
@@ -982,7 +992,7 @@ func _halos() -> MeshInstance3D:
 
 ## Qui se tient dans l'herbe : elle s'écarte autour.
 func _presences() -> void:
-	if _jeu == null or not is_instance_valid(_jeu) or prairie == null:
+	if _parti() or prairie == null:
 		return
 	var l := PackedVector4Array()
 	for id: int in _jeu.remote_players:
@@ -1022,7 +1032,7 @@ func _tailleur() -> RefCounted:
 
 ## Le Passeur et les bêtes prennent la matière peinte et leurs formes rondes.
 func _figures() -> void:
-	if _jeu == null or not is_instance_valid(_jeu):
+	if _parti():
 		return
 	_tailleur()
 	for id: int in _jeu.remote_players:

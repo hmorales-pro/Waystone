@@ -143,6 +143,8 @@ var waystones := Waystones.from_network(null)
 ## Les pierres de passage, vues d'ici (world_info["passages"], puis les bases et les blocs).
 var passages := PassageBook.new()
 var passage_boats: PassageBoats
+## Ce qui s'entend (jalon 12) : affichage seul.
+var sounds: GameSounds
 ## Corps du Passeur reçu (jalon 10) : {health, appetite}, vide sans corps
 ## (Balade) ; affichage seulement.
 var body := {}
@@ -196,6 +198,8 @@ func _ready() -> void:
 	passage_boats = PassageBoats.new()
 	passage_boats.name = "PassageBoats"
 	add_child(passage_boats)
+	sounds = GameSounds.new(self)
+	add_child(sounds)
 	hud.veil.lifted.connect(_on_arrived)
 	_loading_text = hud.loading.text
 	animal_field = AnimalField.new()
@@ -363,6 +367,9 @@ func receive_world_info(info: Dictionary) -> void:
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
+	if forest != null:
+		_follow_day()
+		forest.repousses.souches(info.get("stumps"))
 	animal_field.setup(info.get("animals"), world)
 	if info.get("great") is Dictionary:
 		great_field = GreatField.new()
@@ -482,6 +489,7 @@ func receive_player_gesture(peer_id: int, gesture: int) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
 		rp.play_gesture(gesture)
+		sounds.gesture_of(rp, gesture)
 
 
 ## Émote d'un autre joueur (clé texte, WS.EMOTES), relayée par le serveur
@@ -491,6 +499,7 @@ func receive_player_emote(peer_id: int, key: String) -> void:
 	var rp: RemotePlayer = remote_players.get(peer_id)
 	if rp != null:
 		rp.play_emote(key)
+		sounds.emote(rp, key)
 
 
 ## Position, regard et bloc tenu de tous les joueurs (les siens ne changent
@@ -545,6 +554,7 @@ func receive_raft_block(raft_id: int, cell: Vector3i, block_id: int, revision: i
 			_rafts_asked[raft_id] = true
 			server.request_vehicle_structure.rpc_id(WS.SERVER_PEER_ID, raft_id)
 		return
+	sounds.raft_block(raft, cell, raft.structure.get_block(cell), block_id)
 	raft.structure.set_block(cell, block_id)
 	raft.set_structure(raft.structure, revision)
 	block_lights.rafts_changed()
@@ -677,13 +687,17 @@ func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 ## copiée, puis annoncée (« Carnet : Tronc ✎ ») ; la piste et le carnet
 ## affiché se mettent à jour.
 ## Un fragment gravé (jalon 9) se lit sur une carte de texte, tout de suite
-## ou après celle qui est affichée (jamais coupée).
+## ou après celle qui est affichée (jamais coupée) ; à un rallumage, une fois la
+## pierre allumée (Hud.let_it_light).
 func receive_journal_entry(category: String, key: String, entry: Dictionary) -> void:
 	if journal.note(category, key, entry) and local_player != null:
 		hud.journal_noted(category, key)
+		sounds.ui.say("pencil")
 		hud.journal_updated()
 		if category == Journal.CONTREES:
 			_check_souvenirs()
+		elif category == Journal.PIERRES:
+			passages.touch() # une pierre de plus où voyager
 		elif category == Journal.FRAGMENTS:
 			hud.queue_text_card(CarnetContent.name_of(category, key), CarnetContent.text_of(category, key))
 		elif category == Journal.ETAPES and key == Journal.MOTHER_LIT and entry.get(Journal.ENTRY_ABSENT) == true:
@@ -728,6 +742,7 @@ func receive_discovery(category: String, key: String, by: String, day: int) -> v
 func receive_journal(data: Dictionary) -> void:
 	journals_received += 1
 	journal.load_save(data)
+	passages.touch()
 	if local_player != null:
 		hud.journal_updated()
 
@@ -756,8 +771,12 @@ func receive_waystone(entry: Dictionary, event: String) -> void:
 	if event == "lit":
 		# Allumage (client seul) : spirale et lumière, puis la lueur ; ses rochers s'éveillent.
 		waystone_beams.ignite(stone.top())
+		sounds.stone_wakes(key, stone.top())
 		vein_field.wake(key)
-	if event == "lit" and local_player != null \
+		if local_player != null:
+			hud.let_it_light(stone.pos)
+	# Une énigme résolue ne pose rien : pas de geste d'offrande.
+	if event == "lit" and local_player != null and not StoneRiddles.is_known(stone.riddle) \
 			and Nickname.key_of(stone.lit_by) == Nickname.key_of(local_player.nickname):
 		local_player.play_offer_gesture()
 	if event == "revealed" and local_player != null:
@@ -783,6 +802,9 @@ func receive_mother(state: Dictionary, event: String) -> void:
 	if event == "lit" and not was_lit and waystones.mother.lit:
 		if waystones.mother.placed:
 			waystone_beams.ignite(waystones.mother.heart())
+			sounds.stone_wakes(StoneChant.MOTHER, waystones.mother.heart())
+			if local_player != null:
+				hud.let_it_light(waystones.mother.pos)
 		if local_player != null:
 			hud.queue_text_card(MOTHER_LIT_TITLE, MOTHER_LIT_TEXT)
 	if local_player != null:
@@ -804,9 +826,11 @@ func receive_body(state: Dictionary) -> void:
 	body = {"health": state.get("health"), "appetite": state.get("appetite")}
 	hud.body_gauges.set_state(state, hurt)
 	if fell:
+		sounds.hurt()
 		hud.notify(HURT_NOTICE)
 	if state.get("cause") == Body.CAUSE_EAT:
 		local_player.play_eat_gesture()
+		sounds.own_gesture(WS.GESTURE_EAT)
 	_follow_appetite()
 
 
@@ -835,6 +859,9 @@ func receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: 
 
 ## Message du serveur à afficher (refus d'une action, etc.).
 func receive_message(text: String) -> void:
+	if StoneRiddles.is_told(text):
+		hud.show_text_card(StoneRiddles.CARD_TITLE, text) # il vient de la demander (E)
+		return
 	hud.notify_message(text)
 
 
@@ -874,6 +901,8 @@ func _on_names_shown_changed(shown: bool) -> void:
 func receive_block_change(pos: Vector3i, block_id: int) -> void:
 	if world.is_ready_for_play() and Blocks.is_valid(block_id):
 		world.apply_block_change(pos, block_id)
+		if forest != null:
+			forest.repousses.bloc_change(pos, true)
 
 
 ## Quelqu'un vient de frapper un arbre : l'encoche est de ce côté-là, et le coup se voit là
@@ -898,14 +927,37 @@ func receive_tree_fell(tree: Array) -> void:
 	if not Session.is_server():
 		for cell in before.leaves:
 			world.apply_block_change(cell, Blocks.AIR)
+	var falls := not before.leaves.is_empty() or before.log_count() > 1 # sinon, rien ne tombe : pris bloc par bloc
 	if forest != null:
-		forest.tomber(before, int(tree[2]))
+		if falls:
+			forest.tomber(before, int(tree[2]))
+		forest.repousses.souche(Entames.cellule_de(before.tree), before.day)
+	if falls:
+		sounds.tree_falls(before, int(tree[2]))
 	if local_player != null:
 		local_player.interaction.tree_fell(before.tree)
 
 
+## Un arbre a repoussé : ses blocs rentrent dans la grille (chez l'hôte, c'est déjà fait), et
+## l'image le montre grandir.
+func receive_tree_back(tree: Array) -> void:
+	if not world.is_ready_for_play() or tree.size() < 2:
+		return
+	var cell := Vector2i(int(tree[0]), int(tree[1]))
+	var t := WorldFeatures.tree_cell(world.shape, cell.x, cell.y)
+	if t.w == 0:
+		return
+	if not Session.is_server():
+		var back := Regrowth.missing(Felling.read(world.shape, world.edits, t))
+		for p: Vector3i in back:
+			world.apply_block_change(p, back[p])
+	if forest != null:
+		forest.repousses.revenir(cell)
+
+
 func receive_inventory(data: Dictionary) -> void:
 	inventory.load_dict(data)
+	sounds.inventory_received()
 
 
 ## Heure du monde, envoyée régulièrement par le serveur (voir SkyController).
@@ -922,11 +974,20 @@ func receive_night_passed(morning: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_follow_day()
 	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
 	_update_faint_mark()
 	_update_base_signs()
+
+
+## Un jour de plus (Regrowth.day_at ; la nuit qui file en passe un d'un coup) : ce qui repousse n'en
+## est plus au même point. Ce qui revient attend, pour grandir, que l'on ait les yeux ouverts.
+func _follow_day() -> void:
+	if forest != null and local_player != null:
+		forest.repousses.nouveau_jour(Regrowth.day_at(sky.time))
+		forest.repousses.rien_a_voir = sky.is_night_passing() or local_player.is_resting() or local_player.veiled
 
 
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
@@ -997,8 +1058,12 @@ func _on_arrived() -> void:
 	local_player.landing = null
 
 
-## Où va celui que le serveur vient de replacer : la base où il sera.
+## Où va celui que le serveur vient de replacer : la pierre de chemin, ou la base où il sera.
 func _going_text() -> String:
+	if local_player.landing is Vector3i:
+		var key := waystones.stone_at_column(local_player.landing)
+		if key != "" or waystones.is_mother_block(local_player.landing):
+			return GOING_TEXT % (Waystones.stone_name(waystones.stones[key]) if key != "" else CarnetContent.name_of(Journal.PIERRES, WS.MOTHER_KEY))
 	var at := local_player.global_position
 	var base := local_player.base_at(floori(at.x), floori(at.z))
 	return GOING_TEXT % base["name"] if not base.is_empty() else _loading_text
@@ -1061,6 +1126,7 @@ func _setup_allure() -> void:
 	forest.name = "ForetView"
 	forest.world = world
 	forest.allure = allure
+	forest.fait_foi = Session.is_server()
 	add_child(forest)
 	relief_view.forest = forest
 	if allure.matiere_large() != null:
@@ -1162,6 +1228,7 @@ func _spawn_local_player(at: Vector3, appearance: Dictionary) -> void:
 	under.world = world
 	under.player = local_player
 	add_child(under)
+	sounds.begin(local_player)
 	local_player_spawned.emit(local_player)
 
 

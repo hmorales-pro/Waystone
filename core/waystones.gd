@@ -26,7 +26,7 @@ const JOURNAL_CATEGORY := Journal.PIERRES
 const KNOWN_KEYS: Array[String] = ["version", "layout_version", "placed_day", "stones", "skipped", "mother",
 	"next_fragment"]
 const STONE_KNOWN_KEYS: Array[String] = ["pos", "biome", "region", "offering", "amount", "revealed", "found",
-	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment", "lead", "known", "help", "searched", "seen"]
+	"found_by", "found_day", "lit", "lit_by", "lit_day", "fragment", "lead", "known", "help", "searched", "seen", "riddle"]
 const MOTHER_KNOWN_KEYS: Array[String] = ["pos", "ground", "lit", "lit_day", "lit_time", "participants",
 	"absent_keys"]
 
@@ -60,6 +60,11 @@ class Stone:
 	var lit_day := 0
 	## Fragment du carnet gravé à son rallumage (étape 4).
 	var fragment := ""
+	## Énigme qui remplace l'offrande (core/stone_riddles.gd), "" sinon.
+	var riddle := ""
+	## Vrai si cette partie ne permet pas son énigme (pas de bêtes) : elle prend son
+	## offrande. Posé par le serveur (WaystoneKeeper._review_riddle), jamais sauvegardé.
+	var riddle_off := false
 	## Rocher par où commence son filon (Vector3i), que le cercle entoure à la
 	## révélation ; null : cercle autour de la pierre (mondes d'avant les
 	## filons, filon sans rocher visible).
@@ -107,6 +112,8 @@ class Stone:
 			"found": found, "found_by": found_by, "found_day": found_day,
 			"lit": lit, "lit_by": lit_by, "lit_day": lit_day, "fragment": fragment,
 		}, true)
+		if not riddle.is_empty():
+			d["riddle"] = riddle
 		# Champs du filon : facultatifs, écrits seulement s'ils disent quelque
 		# chose (un monde sans filon garde le fichier d'avant).
 		d.merge(unread.duplicate(true), true)
@@ -154,7 +161,8 @@ class Stone:
 			"offering": offering_id if offering_id >= 0 else Blocks.UNKNOWN, "amount": amount,
 			"zone": zone, "revealed": revealed, "found": found, "found_by": found_by,
 			"found_day": found_day, "lit": lit, "lit_by": lit_by, "lit_day": lit_day,
-			"fragment": fragment, "hint": Waystones.hint_of(self), "radius": radius, "seen": _seen_to_network(),
+			"fragment": fragment, "riddle": "" if riddle_off else riddle, "hint": Waystones.hint_of(self), "radius": radius,
+			"seen": _seen_to_network(),
 		}
 
 	## Quatre nombres par rocher noté : x, z, cap, aspect.
@@ -225,7 +233,12 @@ var mother: Mother = Mother.new()
 ## Rochers des filons : clé de la pierre -> [{"pos", "heading", "rank"}, …]
 ## (VeinRocks). Calculés par le serveur à l'ouverture et envoyés aux joueurs,
 ## qui ne les calculent jamais ; jamais sauvegardés.
-var veins := {}
+## Toujours remplacé en entier, jamais complété : is_by_vein s'y fie.
+var veins := {}:
+	set(value):
+		veins = value
+		_vein_columns = VeinRocks.columns_of(value)
+var _vein_columns := {} # VeinRocks.columns_of
 ## Numéro du prochain fragment (le k-ième rallumage du monde reçoit le k-ième).
 var next_fragment_index := 1
 ## Champs inconnus du fichier : réécrits tels quels.
@@ -297,6 +310,10 @@ static func _stone_from(key: Variant, v: Variant) -> Stone:
 	s.lit_by = str(d.get("lit_by", ""))
 	s.lit_day = _int(d.get("lit_day"), 0)
 	s.fragment = str(d.get("fragment", ""))
+	if d.get("riddle", "") is String:
+		s.riddle = d.get("riddle", "")
+	else: # d'une forme inconnue : l'offrande, et le champ reste tel quel
+		s.unread["riddle"] = SaveData.as_read(d["riddle"])
 	_read_vein(s, d)
 	s.extra = SaveData.unknown_fields(d, STONE_KNOWN_KEYS)
 	return s
@@ -429,10 +446,12 @@ static func from_network(v: Variant) -> Waystones:
 		w.mother = _mother_from_network(md)
 	var vd: Variant = (v as Dictionary).get("veins")
 	if vd is Dictionary:
+		var veins_read := {}
 		for key: Variant in vd:
 			var rocks := VeinRocks.unpack(vd[key])
 			if w.stones.has(key) and not rocks.is_empty():
-				w.veins[key] = rocks
+				veins_read[key] = rocks
+		w.veins = veins_read
 	return w
 
 
@@ -503,6 +522,7 @@ static func _stone_from_network(e: Variant) -> Stone:
 	s.lit_by = str(d.get("lit_by", ""))
 	s.lit_day = _int(d.get("lit_day"), 0)
 	s.fragment = str(d.get("fragment", ""))
+	s.riddle = str(d.get("riddle", ""))
 	var h: Variant = d.get("hint")
 	s.hint = h if h is int and Hint.values().has(h) else -1
 	var r: Variant = d.get("radius")
@@ -619,6 +639,19 @@ func guards() -> Array:
 	if mother != null and mother.placed:
 		out.append(mother_guard(mother.pos, mother.ground))
 	return out
+
+
+## Faux si le bloc `cell` ne peut montrer ni cacher aucun rocher (VeinRocks.depends_on) : à
+## demander avant de les parcourir, à chaque bloc qui change.
+func is_by_vein(cell: Vector3i) -> bool:
+	return _vein_columns.has(Vector2i(cell.x, cell.z))
+
+
+## De combien de quarts de tour (0 à 3) est tournée la pierre dont le bloc du haut est en `top` :
+## ses veines sont gravées sur ses deux grandes faces, qui regardent le long de z pour 0 et 2, de
+## x pour 1 et 3. `props_seed` : la graine du décor (WorldFeatures.props_seed).
+static func quarter_turn(props_seed: int, top: Vector3i) -> int:
+	return WorldFeatures.hash2(props_seed + WS.DRESS_SALT, top.x * 31 + top.y, top.z) & 3
 
 
 ## Colonnes des zones protégées (x, z), pour le refus d'un totem.
@@ -867,7 +900,7 @@ const OFFERING_UNKNOWN_TEXT := "Cette pierre attend une offrande d'une autre ver
 
 ## Champs des gabarits des textes d'une pierre (content/waystone/carnet.json,
 ## « pierres ») : remplis à l'affichage par fill(), jamais des touches.
-const TEMPLATE_FIELDS: Array[String] = ["de_contree", "offrande", "amount", "lieu_offrande", "lit_by", "lit_day"]
+const TEMPLATE_FIELDS: Array[String] = ["de_contree", "offrande", "amount", "lieu_offrande", "lit_by", "lit_day", "gravure"]
 
 
 ## Blocs d'une pierre de chemin ou de la Pierre-Mère (socle, haut, cœur).
@@ -921,6 +954,12 @@ static func ready_piste(s: Stone) -> String:
 		Blocks.get_display_name(offering_id(s))]
 
 
+## Vrai si la pierre se rallume par une énigme que ce jeu connaît, pas par une
+## offrande.
+static func has_riddle(s: Stone) -> bool:
+	return not s.riddle_off and StoneRiddles.is_known(s.riddle)
+
+
 ## Id du bloc demandé par la pierre (-1 : offrande inconnue de ce jeu).
 static func offering_id(s: Stone) -> int:
 	var id := Blocks.id_of(s.offering)
@@ -930,7 +969,7 @@ static func offering_id(s: Stone) -> int:
 ## Un gabarit rempli pour une pierre que ce jeu ne connaît pas (absente de
 ## la liste reçue : pack, autre version).
 const UNKNOWN_STONE_FIELDS := {"de_contree": "lointaine", "offrande": "une offrande", "amount": "",
-	"lieu_offrande": "ailleurs", "lit_by": "quelqu'un", "lit_day": "?"}
+	"lieu_offrande": "ailleurs", "lit_by": "quelqu'un", "lit_day": "?", "gravure": "…"}
 
 
 ## Un gabarit du carnet rempli pour la pierre `s` (TEMPLATE_FIELDS ; `s`
@@ -946,6 +985,7 @@ static func fill(text: String, s: Stone) -> String:
 		"lieu_offrande": where_found(id) if id >= 0 else "ailleurs",
 		"lit_by": s.lit_by,
 		"lit_day": s.lit_day,
+		"gravure": StoneRiddles.GRAVURES.get(s.riddle, ""),
 	})
 
 

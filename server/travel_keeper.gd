@@ -16,6 +16,13 @@ const NO_LONGER_INVITED := "Tu n'es plus invité dans cette base."
 const NO_STONE_THERE := "« %s » n'a pas encore de pierre de passage."
 const NEVER_SEEN := "Va une première fois à « %s » : ensuite, la pierre t'y mènera."
 const NO_ROOM_THERE := "Il n'y a plus de place à côté de la pierre de « %s »."
+## Refus d'un voyage entre pierres de chemin, dans l'ordre aussi (stone_refusal).
+const STAYS_PUT := "Dans ce monde, on ne voyage pas de pierre en pierre."
+const STONE_TOO_FAR := "Approche-toi de la pierre."
+const STONE_ASLEEP := "Cette pierre dort encore."
+const NO_ANSWER := "Rien ne te répondrait : cette pierre dort encore."
+const NOT_FOUND_YET := "Cette pierre n'est pas dans ton carnet : trouve-la d'abord."
+const NO_ROOM_AT_FOOT := "Il n'y a pas de place au pied de cette pierre."
 ## Ceux qui ne se disent pas : à la barre, E la lâche ; et l'on y est déjà.
 const AT_HELM := "à la barre d'un radeau"
 const SAME_BASE := "c'est cette base"
@@ -118,14 +125,20 @@ func placement_refusal(p: ServerPlayer, cell: Vector3i) -> String:
 	return Passages.placement_refusal(cell, _entry(p, base) if base != null else {}, _cells, _world().get_block, server._is_clear_of_rafts)
 
 
-## Pourquoi `p` ne peut pas passer de la pierre `from` à la base `base_id` ; "" : il ne reste
-## qu'à trouver où le poser. Le premier refus parle, sauf ceux de SILENT.
-func passage_refusal(p: ServerPlayer, from: Vector3i, base_id: int) -> String:
+## Ce qui retient `p` avant même de regarder d'où il part ; "" : rien.
+func _held(p: ServerPlayer) -> String:
 	var held := server._leave_refusal(p)
 	if held != "":
 		return GameServer.refusal_text(held)
-	if server.vehicles.raft_driven_by(p.peer_id) != null:
-		return AT_HELM
+	return AT_HELM if server.vehicles.raft_driven_by(p.peer_id) != null else ""
+
+
+## Pourquoi `p` ne peut pas passer de la pierre `from` à la base `base_id` ; "" : il ne reste
+## qu'à trouver où le poser. Le premier refus parle, sauf ceux de SILENT.
+func passage_refusal(p: ServerPlayer, from: Vector3i, base_id: int) -> String:
+	var held := _held(p)
+	if held != "":
+		return held
 	if server._bases_unreadable:
 		return GameServer.refusal_text(Passages.ASLEEP)
 	if not server._is_within_reach(p, from):
@@ -166,6 +179,59 @@ func pass_to_base(p: ServerPlayer, from: Vector3i, base_id: int) -> String:
 	server.game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
 	server.journal_keeper.gesture(p, Journal.PASS_STONE)
 	return ""
+
+
+# --- Entre pierres de chemin (option du monde) ----------------------------------------------
+
+## Pourquoi `p` ne peut pas voyager de la pierre `from` à la pierre `to` (clés) ; "" : il ne
+## reste qu'à trouver où le poser.
+func stone_refusal(p: ServerPlayer, from: String, to: String) -> String:
+	var held := _held(p)
+	if held != "":
+		return held
+	var rules := server.rules()
+	if rules.waystones_enabled() and not rules.waystone_travel():
+		return STAYS_PUT
+	if not rules.waystones_enabled() or not server.waystone_keeper.is_active():
+		return WaystoneKeeper.OFFER_ASLEEP
+	var ws := server.waystone_keeper.state
+	if not Passages.stone_cells(ws, from).any(func(cell: Vector3i) -> bool: return server._is_within_reach(p, cell)):
+		return STONE_TOO_FAR
+	if not Passages.burns(ws, from):
+		return STONE_ASLEEP
+	if to == from or not Passages.burns(ws, to):
+		return NO_ANSWER
+	return "" if p.journal.has(Journal.PIERRES, to) else NOT_FOUND_YET
+
+
+## Fait voyager `p` de la pierre `from` au pied de la pierre `to`, comme pass_to_base.
+func pass_to_stone(p: ServerPlayer, from: String, to: String) -> String:
+	var refusal := stone_refusal(p, from, to)
+	if refusal != "":
+		return refusal
+	var place: Variant = stone_foot(to)
+	if place == null:
+		return NO_ROOM_AT_FOOT
+	server._move_player_to(p, Vector3(place) + Vector3(0.5, 0.0, 0.5))
+	server.game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
+	return ""
+
+
+## La case où l'on arrive au pied de la pierre `key` (Passages.stone_foot), null s'il n'y en a pas.
+func stone_foot(key: String) -> Variant:
+	var at: Variant = Passages.stone_place(server.waystone_keeper.state, key)
+	if at == null:
+		return null
+	var cells := Passages.stone_cells(server.waystone_keeper.state, key)
+	var turn := Waystones.quarter_turn(WorldFeatures.props_seed(_world().shape), cells[-1])
+	return Passages.stone_foot(server.waystone_keeper.state, key, _world().get_block, _is_free_by_stone, _floor_gap, turn)
+
+
+## Ni dans un radeau, ni, hors du volume que garde une pierre, chez quelqu'un ou dans un rocher.
+func _is_free_by_stone(c: Vector3i) -> bool:
+	var ws := server.waystone_keeper.state
+	return server._is_clear_of_rafts(c) and (ws.guard_contains(c)
+		or not server._bases_unreadable and server.bases.base_at(c.x, c.z) == null and not ws.is_by_vein(c))
 
 
 ## La base `base` comme lieu où `p` irait (Passages.base_places).

@@ -56,7 +56,8 @@ const TAMPONS := ["ReliefMesh", "ShownGround", "OuvrageMesh", "ArbreMesh"]
 const RESERVES := {"listes.World._shown": WS.SHOWN_WINDOWS_MAX, "tenus.ShownGround": WS.SHOWN_WINDOWS_MAX,
 	"listes.vein_rocks.gd(static)._body_cells": WS.VEIN_CAPS * (VeinSites.Form.THIN + 1),
 	# L'eau lue pour les radeaux, chez le serveur et chez le joueur (et les arbres de ces colonnes).
-	"listes.RaftWaters._known": 2 * WS.RAFT_WATERS_CACHE_MAX, "listes.RaftWaters._trees": 2 * WS.RAFT_WATERS_CACHE_MAX}
+	"listes.RaftWaters._known": 2 * WS.RAFT_WATERS_CACHE_MAX, "listes.RaftWaters._trees": 2 * WS.RAFT_WATERS_CACHE_MAX,
+	"listes.SoundField.heard": SoundField.JOURNAL_MOST}
 const DANS_RESERVE := "listes.ShownGround." # ce que chacune de ces fenêtres contient
 
 var out := "/tmp/derive"
