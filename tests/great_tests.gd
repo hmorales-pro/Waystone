@@ -35,6 +35,7 @@ func run() -> void:
 	t._test("grandes créatures : quand il se réveille, et une seule fois", _test_waking)
 	t._test("grandes créatures : réveils sans pierre, sans témoin", _test_waking_alone)
 	t._test("grandes créatures : le dragon à l'écran", _test_actor)
+	t._test("grandes créatures : des dessins faits dans un fil, sans attendre une image", _test_no_readback)
 	t._test("grandes créatures : l'essai du dragon, joué", _test_trial)
 
 
@@ -689,6 +690,28 @@ func _test_waking_alone() -> void:
 	server.players.erase(ana.peer_id)
 	_stop(server)
 	t._cleanup_test_world()
+
+
+## Un maillage relu dans un fil attend le dessin d'une image : la partie qui se ferme, qui
+## attend ce fil, n'en donne plus, et tout s'arrête.
+func _test_no_readback() -> void:
+	var def: Dictionary = {}
+	var sculpted: GDScript = load("res://client/allure/peint/betes.gd")
+	for key: String in Animals.registry():
+		if sculpted.sculptee(Animals.registry()[key]):
+			def = Animals.registry()[key]
+	t.check(not def.is_empty(), "une bête sculptée")
+	var made := []
+	var jobs := {"la bête": func() -> void: made.append([sculpted.pieces(def), sculpted.silhouette(def)]), "le dragon": func() -> void: made.append(DragonMesh.build(1))}
+	for what: String in jobs:
+		var task := WorkerThreadPool.add_task(jobs[what])
+		var t0 := Time.get_ticks_msec()
+		while not WorkerThreadPool.is_task_completed(task) and Time.get_ticks_msec() - t0 < 8000:
+			OS.delay_msec(5) # aucune image entre-temps
+		t.check(WorkerThreadPool.is_task_completed(task), "%s : faite en %d ms, sans une image" % [what, Time.get_ticks_msec() - t0])
+		while not WorkerThreadPool.is_task_completed(task):
+			await t.process_frame
+		WorkerThreadPool.wait_for_task_completion(task)
 
 
 ## Ce qu'un joueur en voit : les yeux fermés, puis ouverts, sans une pose folle.
