@@ -863,6 +863,22 @@ func _test_built_home() -> void:
 	_stop(server)
 	server = await _ready_server()
 	t.check(server.great_keeper._home() == home and absf(angle_difference(server.great_keeper.nest.place.basis.get_euler().y, facing)) < 0.001, "une lanterne à côté de lui : rouvert, il est là")
+	# Quelques trous ne le gênent pas ; une carrière, si : il dormirait en l'air.
+	var pit: Array[Vector3i] = []
+	for x in range(-4, 5):
+		for z in range(-4, 5):
+			var c := Vector3i(home.x + x, server.world.shape.surface_height(home.x + x, home.z + z) - 1, home.z + z)
+			if server.great_keeper.nest.keeps(c):
+				pit.append(c)
+	var lies := []
+	for i in pit.size():
+		if i == WS.GREAT_NEST_DUG:
+			lies.append(server.great_keeper._can_lie(home))
+		server.world.edits.set_block(pit[i], Blocks.AIR, Blocks.STONE)
+	lies.append(server.great_keeper._can_lie(home))
+	for c in pit:
+		server.world.edits.set_block(c, Blocks.STONE, Blocks.STONE)
+	t.check(lies == [true, false] and server.great_keeper._can_lie(home), "%d trous sous lui : il y dort ; %d : non" % [WS.GREAT_NEST_DUG, pit.size()])
 	_stop(server)
 	server = _start(false)
 	var hut := _build(server, home, 2, 3)
