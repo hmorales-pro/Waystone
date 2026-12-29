@@ -193,9 +193,9 @@ var _rules_label: Label
 var journal: Journal
 ## Pistes affichées (préférence du profil local, bouton du menu pause).
 var pistes_shown := true
-## Les radeaux se balancent sur la houle (préférence du profil local, [options] swell) : qui
-## a le mal de mer les remet à plat. Affichage seul, chez soi seulement.
-var swell_on := true
+## Combien les radeaux se balancent sur la houle (WS.SWELL_CHOICES ; préférence du profil
+## local, [options] swell) : qui a le mal de mer les remet à plat. Affichage seul, chez soi.
+var swell_choice := WS.SWELL_SOFT
 ## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
 ## données) ; vrai pendant le trait d'encre et l'effacement.
 var _piste_line: PisteLine
@@ -371,17 +371,25 @@ func _ready() -> void:
 	var settings := _pause_group(pause_box)
 	_pause_button(settings, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
 	var image_button := _pause_button(settings, "ImageButton", ImagePanel.TITLE_TEXT, func() -> void: image_panel.open())
-	var sound_button := _pause_button(settings, "SoundButton", SoundPanel.TITLE_TEXT, func() -> void: sound_panel.open())
 	_pistes_button = _pause_button(settings, "PistesButton", "", func() -> void: set_pistes_shown(not pistes_shown, true))
 	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
 		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
 		_refresh_arms_button())
-	swell_on = session == null or session.get_option("swell", true) != false
-	_swell_button = _pause_button(settings, "SwellButton", "", func() -> void:
-		swell_on = not swell_on
+	# Un long bouton avec un court : une rangée à eux, les colonnes d'au-dessus restent égales.
+	var last := HBoxContainer.new()
+	last.add_theme_constant_override("separation", UiStyle.GAP)
+	settings.get_parent().add_child(last)
+	var sound_button := _pause_button(last, "SoundButton", SoundPanel.TITLE_TEXT, func() -> void: sound_panel.open())
+	swell_choice = Swell.choice_of(session.get_option("swell", WS.SWELL_SOFT) if session != null else WS.SWELL_SOFT)
+	_swell_button = _pause_button(last, "SwellButton", "", func() -> void:
+		swell_choice = Swell.choice_after(swell_choice)
 		if session != null:
-			session.set_option("swell", swell_on)
+			session.set_option("swell", swell_choice)
 		_refresh_swell_button())
+	# Large comme son mot le plus long : d'un clic à l'autre, rien ne bouge sous la souris.
+	for choice: String in WS.SWELL_CHOICES:
+		_swell_button.text = swell_text(choice)
+		_swell_button.custom_minimum_size.x = maxf(_swell_button.custom_minimum_size.x, _swell_button.get_minimum_size().x)
 	_refresh_swell_button()
 	_refresh_pistes_button()
 	var leaving := HSeparator.new()
@@ -1444,7 +1452,11 @@ func _show_leave(text: String) -> void:
 
 
 func _refresh_swell_button() -> void:
-	_swell_button.text = "Radeau qui balance : %s" % ("oui" if swell_on else "non")
+	_swell_button.text = swell_text(swell_choice)
+
+
+static func swell_text(choice: String) -> String:
+	return "Balancement du radeau : %s" % WS.SWELL_CHOICES[choice]["word"]
 
 
 func _refresh_arms_button() -> void:

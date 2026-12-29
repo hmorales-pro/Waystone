@@ -592,6 +592,19 @@ const SWELL_CATCHUP := 0.2
 const SWELL_HULL_MAX := 0.20
 const SWELL_SHALLOW := 0.35
 const SWELL_FOLLOW := 9.0
+## « Balancement du radeau », dans la pause : l'affichage de chacun, chez soi. Une clé du profil
+## ([options] swell), dans l'ordre du bouton -> le mot qu'il montre, la hauteur des vagues
+## (blocs), la part qu'en prend ce qui flotte. Sans choix : le premier. Et le temps (s) que la
+## mer met à passer d'un choix à l'autre.
+const SWELL_SOFT := "doux"
+const SWELL_STRONG := "fort"
+const SWELL_NONE := "aucun"
+const SWELL_CHOICES := {
+	SWELL_SOFT: {"word": "doux", "height": SWELL_HEIGHT, "part": 1.0},
+	SWELL_STRONG: {"word": "plus fort", "height": 0.16, "part": 1.0},
+	SWELL_NONE: {"word": "aucun", "height": SWELL_HEIGHT, "part": 0.0},
+}
+const SWELL_CHANGE_SECONDS := 1.5
 ## Part de cette houle que prend ce qui flotte sans être un radeau, vu d'ici : un nageur,
 ## un nénuphar (affichage seul).
 const SWIMMER_BOB := 0.5

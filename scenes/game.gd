@@ -979,22 +979,28 @@ var swell_time := -1.0
 var swell_sea := PackedVector4Array()
 var swell_strength := 0.0 if DisplayServer.get_name() == "headless" else 1.0
 var swell_frozen := false # l'horloge est à qui prend les images
+## Ce que le joueur a choisi (Swell.given), rejoint en douceur, derrière la pause aussi.
+var _swell_now := Vector2.ONE
 
 ## Les radeaux qu'on voit suivent la houle, et l'eau montre les mêmes vagues.
 func _ride_swell(delta: float) -> void:
 	if swell_strength <= 0.0 or world == null or world.shape == null:
 		return
+	var chosen := Swell.given(hud.swell_choice)
 	if swell_time < 0.0:
 		swell_time = fposmod(sky.time * WS.DAY_LENGTH, WS.SWELL_CYCLE)
+		_swell_now = chosen
 	elif not swell_frozen:
 		swell_time = Swell.clock(swell_time, sky.time, delta)
-	swell_sea = Swell.waves(swell_time, wind(), swell_strength)
+	_swell_now = _swell_now.move_toward(chosen, delta / WS.SWELL_CHANGE_SECONDS)
+	swell_sea = Swell.waves(swell_time, wind(), swell_strength * _swell_now.x)
+	var bobs := swell_sea if _swell_now.y == 1.0 else Swell.waves(swell_time, wind(), swell_strength * _swell_now.x * _swell_now.y)
 	for id: int in remote_players:
-		(remote_players[id] as RemotePlayer).sea = swell_sea if hud.swell_on else PackedVector4Array()
+		(remote_players[id] as RemotePlayer).sea = bobs
 	for id: int in rafts:
 		var raft: Raft = rafts[id]
 		if local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE:
-			raft.ride(swell_sea, world.shape, 1.0 if hud.swell_on else 0.0, swell_time, delta)
+			raft.ride(swell_sea, world.shape, _swell_now.y, swell_time, delta)
 
 
 ## Les voiles que l'on peut voir prennent le vent ; plus loin, elles gardent leur dernier pli.

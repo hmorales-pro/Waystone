@@ -51,6 +51,8 @@ func run() -> void:
 	await t._test_async("radeau en partie : lâcher la barre en avançant, la touche encore tenue, sans tomber à l'eau", _test_key_still_held)
 	await t._test_async("ancre en partie, en cubes : elle se voit aussi", _test_anchor_cubes)
 	await t._test_async("houle en partie : l'horizon droit, l'option, se hisser au creux et à la crête", _test_swell_play)
+	t._test("houle au choix : douce, plus forte ou aucune ; jamais l'eau sur le pont, quelle que soit la forme", _test_swell_choices)
+	await t._test_async("houle au choix, en partie : le bouton de la pause, le profil, sans à-coup, l'ancre", _test_swell_button)
 
 
 func _test_swell() -> void:
@@ -800,8 +802,8 @@ func _test_swell_play() -> void:
 	t._teleport(player, raft.global_transform * Vector3(1.0, 1.05, -0.9))
 	game.swell_strength = 1.0
 	await t._frames(120)
-	var was_on := hud.swell_on
-	hud.swell_on = true
+	var was := hud.swell_choice
+	hud.swell_choice = WS.SWELL_SOFT
 	var flat := raft.global_transform
 	var body := player.global_position
 	var leans := 0.0
@@ -832,15 +834,15 @@ func _test_swell_play() -> void:
 		await t.physics_frame
 		bob = maxf(bob, absf(lina._lift.y))
 	t.check(bob > 0.005 and bob <= WS.SWELL_HEIGHT * 2.0 * WS.SWIMMER_BOB, "une nageuse monte et descend un peu (%.3f)" % bob)
-	# « Radeau qui balance : non ».
-	hud.swell_on = false
+	# « Balancement du radeau : aucun ».
+	hud.swell_choice = WS.SWELL_NONE
 	await t._frames(120)
 	var still := 0.0
 	for i in 200:
 		game.swell_time += 0.05
 		await t.physics_frame
 		still = maxf(still, maxf(raft.lift_at(Vector3(1.0, 1.0, -0.9)).length(), maxf(absf(player.camera.position.y), absf(lina._lift.y))))
-	t.check(still < 0.001, "« Radeau qui balance : non » : plus rien ne bouge (%.4f)" % still)
+	t.check(still < 0.001, "« Balancement du radeau : aucun » : plus rien ne bouge (%.4f)" % still)
 	# Son bouton : la pause tient en entier, même dans une petite fenêtre.
 	hud.open_pause()
 	var sheet: Control = hud.get_node("%ResumeButton").get_parent().get_parent()
@@ -850,7 +852,6 @@ func _test_swell_play() -> void:
 		t.check(sheet.get_combined_minimum_size().y <= size.y - 20.0, "la pause tient dans %s (%d de haut)" % [size, sheet.get_combined_minimum_size().y])
 	hud.pause_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.close_pause()
-	hud.swell_on = true
 	game.receive_player_left(43)
 	# Se hisser arrive sur le bois tel qu'il se voit, au creux comme à la crête.
 	var where := Vector3(raft.shape.deck.end.x - 0.5, 1.0, 0.0)
@@ -863,7 +864,9 @@ func _test_swell_play() -> void:
 			low = [y, at]
 		if y > high[0]:
 			high = [y, at]
-	for case: Array in [["au creux", low[1]], ["à la crête", high[1]]]:
+	for case: Array in [["au creux", low[1], WS.SWELL_SOFT], ["à la crête", high[1], WS.SWELL_SOFT],
+			["plus fort, au creux", low[1], WS.SWELL_STRONG], ["plus fort, à la crête", high[1], WS.SWELL_STRONG]]:
+		hud.swell_choice = case[2]
 		game.swell_time = case[1]
 		t._teleport(player, raft.global_transform * Vector3(raft.shape.deck.end.x + 0.6, WS.SEA_LEVEL - WS.SWIM_FLOAT - Raft.float_height(), 0.0))
 		player.rotation.y = raft.global_rotation.y + PI / 2.0
@@ -889,11 +892,165 @@ func _test_swell_play() -> void:
 			gap = maxf(gap, (player.global_position + player._lift).distance_to(raft.shown_at(local)))
 			await t.physics_frame
 		var lifted := raft.lift_at(where).y
-		t.check(steps > 0 and player.raft_under() == raft and absf(lifted) > 0.02 and signf(lifted) == (1.0 if case[0] == "à la crête" else -1.0),
+		t.check(steps > 0 and player.raft_under() == raft and absf(lifted) > 0.02 and signf(lifted) == (1.0 if case[1] == high[1] else -1.0),
 			"%s (%.3f) : il se hisse (%d pas)" % [case[0], lifted, steps])
 		t.check(gap < 0.03 and hands < 0.001, "%s : ses pieds se posent sur le bois montré (%.3f), ses mains aussi" % [case[0], gap])
-	hud.swell_on = was_on
+	hud.swell_choice = was
 	game.swell_strength = 0.0
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
+
+
+## Les coins du pont, dans le repère du radeau.
+static func _corners(shape: RaftShape) -> Array[Vector3]:
+	var d := shape.deck
+	return [Vector3(d.position.x, 0.0, d.position.y), Vector3(d.end.x, 0.0, d.position.y), Vector3(d.position.x, 0.0, d.end.y), Vector3(d.end.x, 0.0, d.end.y)]
+
+
+func _test_swell_choices() -> void:
+	# Le bouton fait le tour ; ce qui est gardé au profil se relit, ce qu'on ne sait pas lire ne gêne pas.
+	var tour: Array[String] = [Swell.choice_of("rien de tel")]
+	for i in 3:
+		tour.append(Swell.choice_after(tour[i]))
+	t.check(tour == ([WS.SWELL_SOFT, WS.SWELL_STRONG, WS.SWELL_NONE, WS.SWELL_SOFT] as Array[String]) and WS.SWELL_CHOICES.size() == 3, "doux, plus fort, aucun, doux (%s)" % [tour])
+	for kept: Array in [["doux", "doux"], ["fort", "fort"], ["aucun", "aucun"], [true, "doux"], [false, "aucun"],
+			["tempête", "doux"], ["", "doux"], [2, "doux"], [0.16, "doux"], [null, "doux"], [[], "doux"]]:
+		t.check(Swell.choice_of(kept[0]) == kept[1], "au profil, %s : « %s »" % [var_to_str(kept[0]), Swell.choice_of(kept[0])])
+	t.check(Swell.given(WS.SWELL_SOFT) == Vector2.ONE and WS.SWELL_HEIGHT == 0.11, "sans rien choisir, la houle d'avant")
+	t.check(is_equal_approx(Swell.given(WS.SWELL_STRONG).x * WS.SWELL_HEIGHT, 0.16) and Swell.given(WS.SWELL_STRONG).y == 1.0, "plus fort : 0,16")
+	t.check(Swell.given(WS.SWELL_NONE) == Vector2(1.0, 0.0), "aucun : à plat, et l'eau garde sa houle douce")
+	# Toutes les formes, tous les vents, de biais : l'eau ne passe ni sur le pont, ni sous la coque.
+	var shapes := {"origine": RaftShape.original(), "maison": RaftShape.of(v.house()), "peigne": RaftShape.of(v.comb()),
+		"pont plein": RaftShape.of(v.deck(Vector2i(-3, -4), Vector2i(9, 12))), "long": RaftShape.of(v.deck(Vector2i(0, -4), Vector2i(3, 12))),
+		"large": RaftShape.of(v.deck(Vector2i(-3, -1), Vector2i(9, 4)))}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for blocks: int in [4, 12, 30, 80]:
+		shapes["au hasard, %d" % blocks] = v.random_shape(rng, blocks)
+	for what: String in shapes:
+		var shape: RaftShape = shapes[what]
+		var corners := _corners(shape)
+		var most := {}
+		var jerk := 0.0
+		for choice: String in [WS.SWELL_SOFT, WS.SWELL_STRONG]:
+			var up := 0.0
+			for turn in 8:
+				var wind := Vector2.from_angle(turn * TAU / 8.0 + 0.1)
+				var at := Transform3D(Basis(Vector3.UP, turn * 0.7), Vector3(300.0 + turn * 9.0, 63.65, 400))
+				var was: Array[Vector2] = []
+				for i in 300:
+					var s := Swell.under(shape, at, Swell.waves(i * 0.05, wind, Swell.given(choice).x))
+					for k in 4:
+						var y := (s * corners[k]).y
+						up = maxf(up, absf(y))
+						if was.size() < 4:
+							was.append(Vector2(y, 0.0))
+							continue
+						var speed := (y - was[k].x) / 0.05
+						if i > 1:
+							jerk = maxf(jerk, absf(speed - was[k].y))
+						was[k] = Vector2(y, speed)
+			most[choice] = up
+		t.check(most[WS.SWELL_STRONG] <= WS.SWELL_HULL_MAX + 0.0001 and most[WS.SWELL_STRONG] > most[WS.SWELL_SOFT] * 1.2,
+			"%s : un coin s'écarte de %.3f au plus, de %.3f en plus fort" % [what, most[WS.SWELL_SOFT], most[WS.SWELL_STRONG]])
+		t.check(jerk < 0.08, "%s : jamais retenu d'un coup sec (%.3f bloc/s d'un vingtième de seconde à l'autre)" % [what, jerk])
+	t.check(WS.SWELL_HULL_MAX < WS.RAFT_DRAFT and WS.SWELL_HULL_MAX < 1.0 - WS.RAFT_DRAFT, "la coque reste dans l'eau, le pont au-dessus")
+	t.check(Swell.under(RaftShape.original(), Transform3D.IDENTITY, Swell.waves(3.0, Vector2.ONE, Swell.given(WS.SWELL_STRONG).x), Swell.calm_at(0.0)).is_equal_approx(Transform3D.IDENTITY),
+		"échoué, même en plus fort, il ne bouge pas")
+
+
+## Le bouton de la pause, comme on l'emploie, l'eau arrêtée à une crête : seul le choix change.
+func _test_swell_button() -> void:
+	var session: Node = t.root.get_node("Session")
+	var profile: String = session.profile
+	session.profile = "__test_houle"
+	t._remove_profile(session.profile)
+	session.set_option("swell", false) # le « non » d'avant
+	if not await t._start_game():
+		session.profile = profile
+		return
+	var game: Node = t._game
+	var hud: Hud = game.hud
+	var player: Player = game.local_player
+	var server: GameServer = game.server
+	t.check(hud.swell_choice == WS.SWELL_NONE, "le « non » d'avant ouvre sur « aucun »")
+	var center: Vector3 = v.open_sea(server.vehicles, 60.0)
+	player.flying = true
+	t._teleport(player, center + Vector3(0, 1, 0))
+	server.handle_summon_raft(WS.SERVER_PEER_ID, center, 0.0)
+	var raft: Raft = game.rafts.values()[0]
+	player.flying = false
+	var where := Vector3(1.0, 1.05, -0.9)
+	t._teleport(player, raft.global_transform * where)
+	game.receive_player_joined({"id": 43, "nickname": "Lina", "state": [43, center + Vector3(12, WS.SEA_LEVEL - WS.SWIM_FLOAT - center.y, 0), 0.0, 0.0, Blocks.AIR, 0, Vector3.ZERO]})
+	var lina: RemotePlayer = game.remote_players[43]
+	game.swell_strength = 1.0
+	await t._frames(60)
+	t.check(raft.sway.is_equal_approx(Transform3D.IDENTITY) and lina._lift == Vector3.ZERO, "à plat dès la première image")
+	game.swell_frozen = true
+	var crest := [-INF, 0.0]
+	for i in 400:
+		var y: float = (Swell.under(raft.shape, raft.global_transform, Swell.waves(i * 0.25, game.wind())) * where).y - where.y
+		if y > crest[0]:
+			crest = [y, i * 0.25]
+	game.swell_time = crest[1]
+	player.head.rotation.x = 0.0
+	hud.open_pause()
+	var sheet: Control = hud.get_node("%ResumeButton").get_parent().get_parent()
+	var button: Button = hud.pause_panel.find_child("SwellButton", true, false)
+	await t._frames(10)
+	var place := button.get_global_rect()
+	var lifts := {}
+	for step: Array in [["doux", "doux"], ["fort", "plus fort"], ["aucun", "aucun"], ["doux", "doux"], ["fort", "plus fort"]]:
+		button.pressed.emit()
+		t.check(hud.swell_choice == step[0] and button.text == "Balancement du radeau : %s" % step[1], "« %s »" % button.text)
+		t.check(session.get_option("swell", null) is String and Swell.choice_of(session.get_option("swell", null)) == step[0], "gardé au profil : %s" % session.get_option("swell", null))
+		var fast := 0.0
+		var eye := 0.0
+		var last := [raft.lift_at(where).y, player.camera.position.y]
+		var until: float = 2.0 * WS.SWELL_CHANGE_SECONDS
+		var first := 0.0
+		while until > 0.0:
+			await t.process_frame
+			var dt := game.get_process_delta_time()
+			until -= dt
+			var now := [raft.lift_at(where).y, player.camera.position.y]
+			fast = maxf(fast, absf(now[0] - last[0]) / maxf(dt, 0.0001))
+			eye = maxf(eye, absf(now[1] - last[1]))
+			first = maxf(first, absf(now[0] - last[0])) if first == 0.0 else first
+			last = now
+		t.check(first > 0.0 and fast < 2.0 * WS.SWELL_HULL_MAX / WS.SWELL_CHANGE_SECONDS, "derrière la pause, tout de suite et en douceur (%.2f bloc/s au plus)" % fast)
+		var high := 0.0
+		for w: Vector4 in game.swell_sea:
+			high += w.w / lerpf(0.6, 1.0, game.wind().length())
+		lifts[step[0]] = [raft.lift_at(where).y, absf(lina._lift.y), high]
+		t.check(absf(player.camera.position.y - raft.lift_at(where).y) < 0.005 and player.camera.global_basis.get_euler().z == 0.0, "l'œil est au même point du pont, et droit")
+		t.check(button.get_global_rect() == place and button.size.x >= button.get_minimum_size().x and sheet.size.x == sheet.custom_minimum_size.x,
+			"son texte y tient, et rien ne bouge sous la souris (%d de large sur %d)" % [button.get_minimum_size().x, button.size.x])
+	hud.close_pause()
+	t.check(lifts["fort"][0] > lifts["doux"][0] * 1.3 and lifts["doux"][0] > 0.02 and absf(lifts["aucun"][0]) < 0.0001,
+		"à la même crête : %.3f en doux, %.3f en plus fort, %.3f en aucun" % [lifts["doux"][0], lifts["fort"][0], lifts["aucun"][0]])
+	t.check(lifts["fort"][1] > lifts["doux"][1] * 1.3 and lifts["aucun"][1] < 0.0001, "une nageuse aussi (%.3f, %.3f, %.3f)" % [lifts["doux"][1], lifts["fort"][1], lifts["aucun"][1]])
+	t.check(absf(lifts["aucun"][2] - WS.SWELL_HEIGHT) < 0.001 and absf(lifts["doux"][2] - WS.SWELL_HEIGHT) < 0.001 and absf(lifts["fort"][2] - 0.16) < 0.001,
+		"l'eau : la même en aucun qu'en doux, plus haute en plus fort (%.3f, %.3f, %.3f)" % [lifts["aucun"][2], lifts["doux"][2], lifts["fort"][2]])
+	# En plus fort, la mer qui bouge : l'œil ne penche pas, l'ancre tient au fond.
+	var leans := 0.0
+	var tilts := 0.0
+	var worst := 0.0
+	for i in 300:
+		game.swell_time += 0.05
+		await t.physics_frame
+		leans = maxf(leans, absf(player.camera.global_basis.get_euler().z))
+		tilts = maxf(tilts, rad_to_deg(raft.sway.basis.y.angle_to(Vector3.UP)))
+		for c in _corners(raft.shape):
+			worst = maxf(worst, absf(raft.lift_at(c).y))
+		if i % 60 == 0:
+			_check_rope(raft, game.world)
+	t.check(leans == 0.0 and tilts > 1.0 and worst > 0.05 and worst <= WS.SWELL_HULL_MAX + 0.01, "le pont penche de %.2f°, un coin s'écarte de %.3f, l'œil reste droit" % [tilts, worst])
+	game.swell_strength = 0.0
+	t._stop_game()
+	await t.process_frame
+	t._cleanup_test_world()
+	t._remove_profile("__test_houle")
+	session.profile = profile

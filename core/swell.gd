@@ -28,7 +28,7 @@ static func clock(now: float, world_time: float, delta: float) -> float:
 
 
 ## Les vagues de l'instant `t` : quatre Vector4 (kx, kz, phase, hauteur en blocs), les
-## dernières nulles s'il y en a moins. `strength` : autant de fois WS.SWELL_HEIGHT (essais).
+## dernières nulles s'il y en a moins. `strength` : autant de fois WS.SWELL_HEIGHT.
 static func waves(t: float, wind: Vector2, strength := 1.0) -> PackedVector4Array:
 	var out := PackedVector4Array()
 	var force := wind.length()
@@ -46,6 +46,27 @@ static func waves(t: float, wind: Vector2, strength := 1.0) -> PackedVector4Arra
 		out[i].w *= WS.SWELL_HEIGHT * strength * lerpf(0.6, 1.0, force) / total
 	out.resize(SHOWN)
 	return out
+
+
+## Le choix gardé au profil (WS.SWELL_CHOICES). Avant lui, c'était oui ou non : non, c'est
+## « aucun ». Ce qu'on ne sait pas lire compte comme rien de choisi.
+static func choice_of(kept: Variant) -> String:
+	if kept is String and WS.SWELL_CHOICES.has(kept):
+		return kept
+	return WS.SWELL_NONE if kept is bool and not kept else WS.SWELL_CHOICES.keys()[0]
+
+
+## Celui d'après, quand on appuie sur le bouton.
+static func choice_after(choice: String) -> String:
+	var all := WS.SWELL_CHOICES.keys()
+	return all[(all.find(choice) + 1) % all.size()]
+
+
+## Ce que ce choix donne : (la hauteur des vagues, en fois WS.SWELL_HEIGHT ; la part qu'en prend ce
+## qui flotte).
+static func given(choice: String) -> Vector2:
+	var c: Dictionary = WS.SWELL_CHOICES[choice_of(choice)]
+	return Vector2(c["height"] / WS.SWELL_HEIGHT, c["part"])
 
 
 static func height(at: Vector2, sea: PackedVector4Array) -> float:
@@ -75,8 +96,9 @@ static func under(shape: RaftShape, at: Transform3D, sea: PackedVector4Array, ca
 	var roll := (right - left) / (half.x * 1.2)
 	var pitch := (front - back) / (half.y * 1.2)
 	var worst := absf(rise) + absf(roll) * half.x + absf(pitch) * half.y
-	# Une grande maison pèse : elle suit moins qu'un simple pont.
-	var part := calm * sqrt(minf(1.0, WS.RAFT_TURN_RADIUS / shape.radius)) * minf(1.0, WS.SWELL_HULL_MAX / maxf(worst, 0.0001))
+	# Une grande maison pèse : elle suit moins qu'un simple pont. La borne compte après : avant,
+	# elle la retiendrait d'un coup sec, un instant sur trois dans une houle plus forte.
+	var part := calm * minf(sqrt(minf(1.0, WS.RAFT_TURN_RADIUS / shape.radius)), WS.SWELL_HULL_MAX / maxf(worst, 0.0001))
 	var turn := Basis(Vector3.RIGHT, atan(pitch * part)) * Basis(Vector3.BACK, atan(roll * part))
 	var pivot := Vector3(middle.x, 0.0, middle.y)
 	return Transform3D(turn, pivot + Vector3.UP * rise * part - turn * pivot)

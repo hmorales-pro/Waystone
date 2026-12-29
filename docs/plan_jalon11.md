@@ -1357,8 +1357,22 @@ dépend que de la seed et de l'heure du monde : tous voient le même banc au mê
 **La houle** (`core/swell.gd`). L'eau et le radeau lisent la même fonction ; affichage seul, tout ce qui se
 joue reste plat. Le pont d'origine monte et descend de 8 cm et penche de 1,4° au plus, une maison de 4 cm et
 0,8° ; aucun coin ne s'écarte de plus de 20 cm. L'œil suit le pont sans pencher. Près d'une rive, un tiers ;
-échoué, rien. Sa force est un seul nombre, `WS.SWELL_HEIGHT` (0,11) ; `tools/houle.gd --hauteur=0.11,0.16` en
-montre une autre sans rien changer au jeu.
+échoué, rien.
+
+Combien elle balance, chacun le choisit chez soi. Deux films côte à côte, une houle de 0,11 bloc et une de
+0,16, devaient servir à n'en garder qu'une ; la personne qui fait le jeu a répondu : « Je ne sais pas, on peut
+avoir les deux types ? » Oui : dans la pause, « Balancement du radeau : doux », puis « plus fort », puis
+« aucun » (`WS.SWELL_CHOICES`, gardé au profil).
+
+| Le choix | Les vagues | Radeaux et nageurs |
+|---|---|---|
+| doux, sans rien choisir | 0,11 bloc | suivent |
+| plus fort | 0,16 | suivent, moitié plus |
+| aucun | 0,11 | à plat |
+
+La mer met une seconde environ à passer de l'un à l'autre, derrière la pause aussi. La borne de 20 cm se
+compte après le poids du radeau : comptée avant, elle retenait une grande maison d'un coup sec, un instant
+sur trois en plus fort. `tools/houle.gd --hauteur=0.11,0.16` montre d'autres forces sans rien changer au jeu.
 
 **L'ancre et le courant** (`core/current.gd`, `server/vehicle_manager.gd`). En avançant, lâcher la barre, c'est
 se laisser porter ; sinon, c'est jeter l'ancre. L'aide dit lequel des deux, et c'est ce qui est demandé.
