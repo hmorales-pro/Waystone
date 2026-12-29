@@ -12,7 +12,7 @@ const OPTION := "--essai-dragon"
 const WORLD_NAME := "Essai du dragon %d"
 const WORLD_PREFIX := "Essai du dragon "
 const TITLE := "Essai du dragon"
-const NOTICE := "La pierre devant toi dort encore, et tu as l'offrande qu'elle demande : approche-toi et donne-la ({interact}). Puis reste dans les parages, et regarde le ciel."
+const NOTICE := "La pierre devant toi dort encore, et tu as l'offrande qu'elle demande : approche-toi et donne-la ({interact}). Puis reste dans les parages, et regarde le ciel. L'après-midi, dehors, guette son ombre."
 const NOTICE_NONE := "Dans ce monde, le dragon n'a pas trouvé de place près d'une pierre. Relance l'essai : ce sera un autre pays."
 ## Une graine sûre quand on n'en demande pas : la scène y a été regardée.
 const SEED := 2024

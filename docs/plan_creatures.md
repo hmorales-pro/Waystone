@@ -539,6 +539,15 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - outils : `tools/creatures/dragon_banc.gd` (ses poses), `tools/creatures/reveil.gd` (la scène vue par un joueur, à pas fixe ; `--nid` : à son nid, et l'on y grimpe) ;
 - non vérifié : la fluidité sur un vrai ordinateur, le moteur Compatibility, deux vrais joueurs reliés par le réseau.
 
+**G4 fait au 29 décembre 2026** (règle toujours fausse partout ; `--essai-dragon` le montre) :
+- un vol, `core/dragon_flight.gd` (pur, envoyé dans `receive_great`, champ `flight`) ; où passer, dans quel ordre, à quelle hauteur, `core/dragon_round.gd` (pur, dans un fil : 0,2 s au plus) ; quand, `server/great_keeper.gd` (« Ses vols ») ; à regarder par `tools/creatures/ronde.gd` ; tests `tests/great_flight_tests.gd` ;
+- **l'ombre à 4 blocs au plus** de chaque joueur immobile (24 mondes, huit joueurs dispersés servis en 4 rondes au plus). Qui marche : il infléchit son chemin en vol, au plus une fois par seconde, jusqu'à 2,5 s avant de passer. Un demi-tour juste à cet instant la fait manquer : il revient le lendemain, trois essais en tout ;
+- **écart avec le §3.1** : 150 s et 15 h 30 valent pour le dernier passage d'ombre, pas pour son retour. Un joueur à plus de 800 blocs du nid n'aurait sinon jamais eu son ombre ; il rentre alors en 245 s au plus. Sa promenade à lui, elle, tient en 150 s ;
+- la première ombre est gardée dans le champ `great` du joueur (`shadow`, ou `shadow_tries`) et se dit une fois : « Une grande ombre passe sur toi. Lève les yeux. » **Pas de fait dans le carnet** : la page du dragon parle de son réveil, que ce joueur n'a peut-être pas vu ; à revoir avec les rencontres (G7) ;
+- le soir, entre 17 h 30 et 20 h, il va se coucher à 14-40 blocs de la pierre rallumée la plus proche d'un joueur, la tête vers elle, et rentre au matin. La place n'est pas sauvegardée : un monde rouvert la nuit le montre à son nid ;
+- une base à 48 blocs ou moins du nid : à la ronde suivante, il finit dans un autre nid ; rien n'est écrit avant qu'il y soit couché. Aucun autre nid : il reste, et l'on cherche de nouveau le lendemain ;
+- pas vérifié : à deux vrais ordinateurs, la fluidité sur un vrai Mac, le style blocs à l'écran (la direction du soleil y est testée).
+
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord. G2 attend l'option du monde (étapes b2.1 et b2.2 du jalon 11) : d'ici là, la règle « grandes créatures » reste **fausse partout**, rien ne se voit et rien ne se sauvegarde ; seuls les tests l'allument. G5 suit. G6 et G7 attendent la fin des transports.
 
 Un commit par étape, en français. Après chacune : `tools/run_tests.sh` ; après chaque changement de protocole : `tools/run_net_test.sh`.

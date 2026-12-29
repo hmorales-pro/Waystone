@@ -12,6 +12,7 @@ func run() -> void:
 	t._test("grandes créatures, vol : le soleil que l'on voit est celui de l'ombre", _test_sun)
 	t._test("grandes créatures, vol : ce qui ne se lit pas", _test_flight_bad)
 	t._test("grandes créatures, vol : la première ombre, même en marchant", _test_first_shadow)
+	t._test("grandes créatures, vol : du réveil le matin à la première ronde", _test_first_day)
 	t._test("grandes créatures, vol : à l'abri, puis un jour sur deux", _test_sheltered)
 	t._test("grandes créatures, vol : le soir près d'une pierre, le matin au nid", _test_perch)
 	t._test("grandes créatures, vol : une base trop près, il change de nid", _test_moves)
@@ -160,7 +161,7 @@ func _live(server: GameServer, until: Callable, most: float, each := Callable())
 	var keeper := server.great_keeper
 	var end := keeper.clock + most
 	while keeper.clock < end and not until.call():
-		if keeper._planning < 0: # un vol se prépare en temps réel
+		if keeper._planning < 0 and keeper._composing < 0: # un vol se prépare en temps réel
 			keeper.clock += 0.25
 			server.world_time += 0.25 / WS.DAY_LENGTH
 			if each.is_valid():
@@ -234,6 +235,28 @@ func _test_first_shadow() -> void:
 	server.set_world_time(floorf(server.world_time) + 0.55)
 	await _live(server, func() -> bool: return keeper.flight != null, 5.0)
 	t.check(keeper.flight == null, "une seule par jour")
+	_end(server)
+
+
+## La journée de --essai-dragon : on rallume sa pierre le matin, et l'on ne bouge plus.
+func _test_first_day() -> void:
+	var server := await _ready_server(0.4)
+	var keeper := server.great_keeper
+	var nest := keeper.nest.place.origin
+	var p := ServerPlayer.new(20, "Joueur", "")
+	p.arrived = true
+	p.position = Vector3(keeper._stone().pos) + Vector3(3.5, 0, 0.5)
+	server.players[20] = p
+	keeper._stone().lit = true
+	t.check(await _live(server, func() -> bool: return keeper.is_awake(), 120.0), "le matin, il ouvre les yeux")
+	t.check(await _live(server, func() -> bool: return keeper.flight != null, 260.0), "l'après-midi, il part en ronde")
+	t.check(DayCycle.phase(server.world_time) >= WS.GREAT_ROUND_FROM and DayCycle.phase(server.world_time) < 0.54, "à 12 h 30 (%s)" % DayCycle.clock_text(server.world_time))
+	t.check(keeper._passes.size() == 1 and keeper._passes[0]["key"] == p.key, "vers qui n'a pas eu son ombre")
+	await _live(server, func() -> bool: return keeper.flight == null, 330.0)
+	t.check(p.great.has("shadow") or p.great.get("shadow_tries") == 1, "ce qu'il en a eu est noté : %s" % p.great)
+	t.check(keeper.nest.place.origin.distance_to(nest) < 0.01, "rentré à son nid")
+	t.check(await _live(server, func() -> bool: return keeper.flight != null, 400.0) and DayCycle.phase(server.world_time) >= WS.GREAT_PERCH_FROM - 0.001 \
+		or GreatSites.perch(server.world.shape, keeper._stone().pos).x < 0, "le soir, il vient dormir près de la pierre")
 	_end(server)
 
 
