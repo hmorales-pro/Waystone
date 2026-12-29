@@ -5,6 +5,8 @@ extends Node3D
 ## n'est envoyé ; à la même seconde, chacun voit la même chose, aux regards près.
 
 const BREATH := 9.0
+## Tout juste couché, il regarde encore un peu autour de lui, même la nuit.
+const WATCHES := 25.0
 ## Où il regarde : la tête va à ce rythme, jamais d'un coup.
 const LOOK_SPEED := 1.7
 
@@ -34,6 +36,7 @@ var _far := false
 var _time := 0.0
 var _phase := 0.0 # du battement d'ailes, en tours
 var _was_asleep := true
+var _watches := 0.0 # secondes où il garde encore les yeux ouverts, une fois posé
 
 
 func _ready() -> void:
@@ -142,6 +145,7 @@ func play(now: float, delta: float) -> void:
 		open = flown[1]
 		garden.y -= 26.0
 		_was_asleep = false
+		_watches = WATCHES
 	elif scene != null:
 		transform = scene.transform_at(now)
 		var played := _play_scene(scene, now - scene.start, delta)
@@ -174,7 +178,8 @@ func _lying(awake: bool, delta: float) -> DragonPose:
 	var want := 0.0
 	if awake:
 		var night := field.sky != null and DayCycle.night_factor(field.sky.time) > 0.6
-		want = 0.0 if night else 0.8 * (1.0 - _blink(_time, 5.3, 0.35))
+		_watches = maxf(_watches - delta, 0.0)
+		want = 0.0 if night and _watches <= 0.0 else 0.8 * (1.0 - _blink(_time, 5.3, 0.35))
 		pose.v[DragonPose.EARS] += 0.35
 		pose.v[DragonPose.EARS + 1] += 0.35
 	eyes = move_toward(eyes, want, delta * 3.0)

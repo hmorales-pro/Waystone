@@ -208,9 +208,12 @@ func _test_first_shadow() -> void:
 	var walker: ServerPlayer = server.players[20]
 	var pacer: ServerPlayer = server.players[21]
 	var step := [0]
+	var near := [INF, INF] # au plus près de l'ombre
 	var each := func() -> void:
 		step[0] += 1
-		if not walker.great.has("shadow"):
+		for i in 2 if keeper.flight != null else 0:
+			near[i] = minf(near[i], DragonRound.miss(keeper.flight.position_at(keeper.clock - keeper.flight.start), [walker, pacer][i].position, server.world_time))
+		if near[0] > 8.0:
 			walker.position += Vector3(1.0, 0, 0.4)
 			walker.position.y = maxi(server.world.shape.surface_height(floori(walker.position.x), floori(walker.position.z)), WS.SEA_LEVEL)
 		if (step[0] / 24) % 2 == 0:
@@ -223,7 +226,10 @@ func _test_first_shadow() -> void:
 		var p: ServerPlayer = server.players[id]
 		t.check(p.great.has("shadow") or p != server.players[22] and SaveData.int_of(p.great.get("shadow_tries")) == 1, "%s : %s" % [p.nickname, p.great])
 	t.check(server.players[22].great.has("shadow"), "qui ne bouge pas a eu son ombre")
-	t.check(walker.great.has("shadow") or pacer.great.has("shadow"), "qui marche aussi")
+	t.check(near[0] <= WS.GREAT_SHADOW_NEAR, "qui marche tout droit l'a sur lui, à %.1f blocs près" % near[0])
+	# Son dernier regard est 2,5 s avant : un demi-tour à cet instant fait 20 blocs, et il
+	# reviendra demain.
+	t.check(near[1] <= 20.0, "qui va et vient la voit passer, à %.1f blocs" % near[1])
 	t.check(SaveData.int_of(keeper._dragon().get("round_day")) == DayCycle.day_number(server.world_time), "sa ronde du jour est faite")
 	server.set_world_time(floorf(server.world_time) + 0.55)
 	await _live(server, func() -> bool: return keeper.flight != null, 5.0)
@@ -283,7 +289,12 @@ func _test_perch() -> void:
 			found = true
 			break
 	t.check(found, "près d'une pierre rallumée, il y a un replat")
+	var ends := keeper.flight.transform_at(keeper.flight.start + 999.0)
 	await _live(server, func() -> bool: return keeper.flight == null, 250.0)
+	t.check(keeper.nest.place.is_equal_approx(ends), "couché là où son vol finit, tourné pareil")
+	var to_stone := Vector3(stone.pos) + Vector3(0.5, 0, 0.5) - ends.origin
+	var head := ends.basis * keeper.nest.body.head.origin
+	t.check(Vector2(head.x, head.z).dot(Vector2(to_stone.x, to_stone.z)) > 0.0, "la tête du côté de la pierre")
 	var lies := keeper.nest.place.origin
 	var far := Vector2(lies.x - stone.pos.x, lies.z - stone.pos.z).length()
 	t.check(far >= WS.GREAT_PERCH_NEAR - 1 and far <= WS.GREAT_PERCH_FAR + 1, "il s'est couché à %.0f blocs d'elle" % far)

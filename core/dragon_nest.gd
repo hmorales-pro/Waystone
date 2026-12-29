@@ -6,6 +6,8 @@ extends RefCounted
 ## (DragonBody.top) au pas de STEP, fait une fois : `lay` peut tourner dans un fil.
 
 const HALF := 7.0
+## Roulé, sa tête est de ce côté (cap, radians, dans son repère).
+const HEAD_YAW := 0.5
 const STEP := 0.25
 const SIDE := 57 # points par côté : 2 x HALF / STEP + 1
 ## Ce qui dépasse de moins du sol ne porte ni n'arrête rien.

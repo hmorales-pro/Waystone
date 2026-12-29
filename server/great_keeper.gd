@@ -208,10 +208,11 @@ func _begin() -> void:
 		_rest(GreatBeasts.TURTLE, Vector3(mooring[0], WS.SEA_LEVEL, mooring[1]))
 
 
-func _rest(key: String, at: Vector3) -> void:
+## `yaw` : comme il s'est couché ; sans rien, celui que la seed donne à cet endroit.
+func _rest(key: String, at: Vector3, yaw := INF) -> void:
 	var awake := key == GreatBeasts.DRAGON and is_awake()
 	doing[key] = {"activity": GreatRoute.Activity.REST if awake else GreatRoute.Activity.ASLEEP, "passengers": [],
-		"route": GreatRoute.standing(at, GreatSites.facing(server.world.shape, Vector2i(floori(at.x), floori(at.z))))}
+		"route": GreatRoute.standing(at, yaw if is_finite(yaw) else GreatSites.facing(server.world.shape, Vector2i(floori(at.x), floori(at.z))))}
 	if key == GreatBeasts.DRAGON:
 		_lie_down()
 
@@ -619,7 +620,9 @@ func _prepare_perch() -> void:
 		var spot := GreatSites.perch(shape, foot, free)
 		if spot.x < 0:
 			return
-		var place := Transform3D(Basis(Vector3.UP, GreatSites.facing(shape, Vector2i(spot.x, spot.z))), Vector3(spot) + Vector3(0.5, 0, 0.5))
+		# La tête du côté de la pierre : c'est de là qu'on vient le voir.
+		var yaw := atan2(spot.x - foot.x, spot.z - foot.z) - DragonNest.HEAD_YAW
+		var place := Transform3D(Basis(Vector3.UP, yaw), Vector3(spot) + Vector3(0.5, 0, 0.5))
 		into.merge(DragonRound.plan(shape, from, place, start, time, [], INF, built, def["speed"], def["turn"]))
 		into["to"] = place, false, "Le dragon, le soir")
 
@@ -738,7 +741,7 @@ func _aim(t: float) -> void:
 		if speed.length() > 12.0: # rentré chez lui d'un coup, pas en courant
 			speed = Vector3.ZERO
 		var left := float(_passes[i]["t"]) - t
-		var there := p.position + speed * clampf(left, 0.0, 6.0)
+		var there := p.position + speed * clampf(left, 0.0, 3.0)
 		fresh[p.key] = there
 		if i == 0:
 			if left < 2.5:
@@ -777,7 +780,8 @@ func _land() -> void:
 		_dragon()["nest"] = [_new_nest.x, _new_nest.y, _new_nest.z]
 		_new_nest = null
 		store_file()
-	_rest(GreatBeasts.DRAGON, (doing[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0])
+	var route: GreatRoute = doing[GreatBeasts.DRAGON]["route"]
+	_rest(GreatBeasts.DRAGON, route.points[0], route.yaw)
 	_put_down_riders(ROOM_TEXT, true)
 	_tell(GreatBeasts.DRAGON)
 
