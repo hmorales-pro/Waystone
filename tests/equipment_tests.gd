@@ -465,6 +465,13 @@ func _test_worn_play() -> void:
 	lights.carriers = carriers
 	for k in range(1, friends.size()):
 		friends[k].free()
+	# Un ami de la partie : ce qu'il porte arrive avec lui, puis change quand le serveur le dit.
+	game.receive_player_joined({"id": 77, "nickname": "Ami", "state": [77, player.global_position + Vector3(2, 0, 0), 0.0, 0.0], "equipment": {WS.EQUIP_FEET: BOOTS}})
+	var friend: Passeur = (game.remote_players[77] as RemotePlayer).avatar
+	t.check(friend.worn == {WS.EQUIP_FEET: BOOTS} and lights._lit_carriers() == [player.avatar], "un ami arrive en bottes, sans lampe (%s)" % friend.worn)
+	game.receive_player_equipment(77, {WS.EQUIP_BELT: LAMP})
+	t.check(friend.worn == {WS.EQUIP_BELT: LAMP} and friend in game._passeurs(), "il met sa lanterne, ôte ses bottes : cela se voit (%s)" % friend.worn)
+	game.receive_player_left(77)
 	await t._stop_game()
 	player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
 	t.check(player != null and player.worn() == {WS.EQUIP_BELT: LAMP, WS.EQUIP_FEET: BOOTS}, "au retour, il les porte toujours")
