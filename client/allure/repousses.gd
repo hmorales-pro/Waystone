@@ -372,6 +372,8 @@ func _process(delta: float) -> void:
 ## Un arbre remis debout bloc par bloc ne repousse plus. Lu une fois par image, et non à chaque
 ## bloc : un arbre rendu en change cinquante d'un trait.
 func _oublier() -> void:
+	if _remis.is_empty():
+		return # rien à lire du monde, qui peut déjà être parti quand la partie se ferme d'un coup
 	var shape := foret.world.shape
 	for c: Vector2i in _remis:
 		var t := WorldFeatures.tree_cell(shape, c.x, c.y)
