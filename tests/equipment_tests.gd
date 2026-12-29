@@ -31,6 +31,7 @@ func run() -> void:
 	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
 	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
 	await t._test_async("sur soi : avec les bottes, on ne grimpe pas sur les meubles, même de biais", _test_furniture)
+	await t._test_async("sur soi : avec les bottes, une pente se monte au pas, sans sautiller", _test_slope)
 	await t._test_async("sur soi : ce qu'on n'a plus ne se porte plus, et un flot de demandes ne coûte rien", _test_worn_told)
 	await t._test_async("sur soi, à bord : une marche du pont, jamais le bastingage", _test_raft_edge)
 	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
@@ -211,6 +212,22 @@ func _test_tool_in_bag() -> void:
 	t.check(ToolEffects.tool_for(inv, Blocks.LOG) == AXE and ToolEffects.tool_for(inv, Blocks.DIRT) == "", "la hache pour le tronc, la main pour la terre")
 
 
+## Un vrai clic au milieu de `on`, la souris venue de sa gauche (la case qui le porte).
+func _click(on: Control) -> void:
+	var at := on.get_global_rect().get_center()
+	t.root.notify_mouse_entered()
+	for from_left: float in [on.size.x, 0.0]:
+		var move := InputEventMouseMotion.new()
+		move.position = at + Vector2.LEFT * from_left
+		t.root.push_input(move, true)
+	for down: bool in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		press.position = at
+		t.root.push_input(press, true)
+
+
 func _test_play() -> void:
 	for preset: String in [WS.RULES_DEFAULT, WS.RULES_VOYAGE]:
 		var world: String = t.TEST_WORLD if preset == WS.RULES_DEFAULT else t.TEST_WORLD_VOYAGE
@@ -237,6 +254,21 @@ func _test_play() -> void:
 		await t._frames(1)
 		t.check("touche 5" in t._label_texts(bag) and "2\ntouche 6" in t._label_texts(bag) and bag._clear_button.text == "Ôter « Baies » de la barre",
 			"le sac dit leur touche (%s)" % [t._label_texts(bag)])
+		if preset == WS.RULES_VOYAGE: # le ventre plein, une bouchée refusée ne range rien
+			var headless_size: Vector2i = t.root.size
+			t.root.size = Vector2i(1280, 720) # sans affichage, 64 pixels : aucun clic n'atteindrait le bouton
+			hand.select_slot(4)
+			await t._frames(3)
+			var bar := hand.hotbar.slots.duplicate()
+			var eaten := []
+			var on_eat := func(_peer: int, key: String, refusal: String) -> void: eaten.append([key, refusal])
+			game.server.eat_action.connect(on_eat)
+			_click(bag.get_eat_button(BERRIES))
+			t.check(eaten == [[BERRIES, GameServer.EAT_REFUSAL_FULL]] and hand.hotbar.slots == bar, "« Manger » ne touche pas à la barre (%s, %s)" % [eaten, hand.hotbar.slots])
+			t.check(Items.same_entry(bag._hovered, BERRIES), "la case reste survolée sous le bouton (%s)" % [bag._hovered])
+			game.server.eat_action.disconnect(on_eat)
+			hand.hotbar.slots = bar
+			t.root.size = headless_size
 		bag.close_bag()
 		await t._frames(2)
 		hand.flush_hotbar_sync()
@@ -259,8 +291,11 @@ func _test_play() -> void:
 		t.check((Hud.EAT_HELP % "Baies" in str(hud.aim_gestures())) == (preset == WS.RULES_VOYAGE), "des baies en main : l'aide dit de les manger, en Voyage (%s)" % [hud.aim_gestures()])
 		said.clear()
 		if preset == WS.RULES_VOYAGE:
+			for i in WS.LESSON_SUCCESSES:
+				hand.press_place()
+			t.check(me.inventory.get_item(BERRIES) == 2 and not hud.lessons.knows(GestureLessons.EAT), "le ventre plein : refusé, et l'aide n'en tient pas compte")
 			me.body.appetite = 2.0
-			t.check(hand.press_place() and me.inventory.get_item(BERRIES) == 1 and said.is_empty(), "Voyage : clic droit, une bouchée")
+			t.check(hand.press_place() and me.inventory.get_item(BERRIES) == 1 and said.is_empty() and hud.lessons._done[GestureLessons.EAT] == 1, "Voyage : clic droit, une bouchée")
 			t.check(not hand.try_place() and me.inventory.get_item(BERRIES) == 1, "bouton gardé : une seule")
 			me.inventory.add_item(TART) # bien plus nourrissante : c'est pourtant ce qu'il tient qu'il mange
 			game.server._send_inventory(me)
@@ -271,8 +306,16 @@ func _test_play() -> void:
 			await t._frames(1)
 			t.check(me.inventory.get_item(BERRIES) == 0 and hand.is_hand_empty() and hand.hotbar.find(BERRIES) == 5, "la dernière mangée : main vide, la case la garde")
 		else:
-			t.check(not hand.press_place() and me.inventory.get_item(BERRIES) == 2 and said.size() == 1 and "pas besoin de manger" in said[0],
-				"Balade : rien ne se mange, et on le dit (%s)" % [said])
+			t.check(not hand.press_place() and me.inventory.get_item(BERRIES) == 2 and said.size() == 1 and "pas besoin de manger" in said[0] and not "bêtes" in said[0],
+				"Balade : rien ne se mange, et on le dit ; sans bêtes ici, on n'en parle pas (%s)" % [said])
+			var beasts := {}
+			player.rules = WorldRules.new() # celles d'un monde qui a des bêtes
+			for key: String in [BERRIES, "waystone:mushroom", "waystone:egg", "waystone:baked_egg", TART, "waystone:seed_cake"]:
+				said.clear()
+				hand._new_press()
+				hand.use_item(key)
+				beasts[key] = "bêtes" in str(said)
+			t.check(beasts.keys().filter(func(k: String) -> bool: return beasts[k]) == [BERRIES, "waystone:mushroom"], "les bêtes : seulement pour ce qu'elles aiment (%s)" % beasts)
 		# Un bloc pris va dans la main vide, pas à la place de la hache.
 		hand.select_slot(4)
 		hand.step_slot(1)
@@ -312,10 +355,18 @@ func _test_play() -> void:
 		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
 		t.check(rig.look_far == 0.0 and is_equal_approx(player.camera.fov, own) and rig.mode == CameraRig.Mode.THIRD and rig.look_scale() == 1.0, "relâché : comme avant")
 		rig.set_preferred(CameraRig.Mode.FIRST)
+		hud.lessons.reset()
 		for i in WS.LESSON_SUCCESSES:
+			hand.press_place() # à peine appuyé : il n'a rien vu
+			await t._frames(2)
+		t.check(Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "trois appuis trop brefs : l'aide dit encore de garder le bouton")
+		for i in WS.LESSON_SUCCESSES:
+			Input.action_press("place_block")
 			hand.press_place()
-		await t._frames(2)
-		t.check(not Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "le geste su, l'aide n'en dit plus rien")
+			await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+			Input.action_release("place_block")
+			await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
+		t.check(not Hud.LOOK_FAR_HELP in str(hud.aim_gestures()), "vu loin trois fois : l'aide n'en dit plus rien")
 		hand.refused.disconnect(note)
 		await t._stop_game()
 		t._remove_world(world)
@@ -394,6 +445,8 @@ func _test_auto_step() -> void:
 		t.check(said[what]["bad"] == 0, "%s : jamais passé (%s)" % [what, said[what]])
 	var stairs := await corps.stairs(flat, false)
 	t.check(stairs["bad"] == 0, "un escalier : monté (%s)" % stairs)
+	var slopes := await corps.slopes(Corps.places(world.shape, 12, 2, 4) + Corps.places(world.shape, 12, 4, 7))
+	t.check(slopes["n"] >= 8 and slopes["bad"] == 0, "un versant : monté au pas, sans sautiller (%s)" % slopes)
 	corps.boots.on = false
 	var off := await corps.walls(flat, 1, 1, false)
 	t.check(off["bad"] <= 1, "case décochée : on s'arrête (%s)" % off)
@@ -605,6 +658,44 @@ func _test_furniture() -> void:
 			up += int(top > 0.6)
 		t.check(up == (4 if id == Blocks.PLANKS else 0), "%s : monté %d fois sur 4" % [Blocks.get_display_name(id), up])
 		world.apply_block_change(c, Blocks.AIR)
+	await t._stop_game()
+	t._remove_world(t.TEST_WORLD)
+
+
+## La plus forte pente naturelle où l'on tient, près du départ, montée d'un trait : les
+## bottes n'y font rien, ce n'est pas une marche.
+func _test_slope() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	const LENGTH := 14
+	var world: World = t._game.world
+	var path: Array = t._shown_descent(world, LENGTH)
+	t.check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	var me: ServerPlayer = t._game.server.get_player(WS.SERVER_PEER_ID)
+	me.inventory.load_dict({BOOTS: 1})
+	t._game.server._send_inventory(me)
+	player.toggle_worn(BOOTS)
+	player.set_mouse_captured(true)
+	var foot := Vector2(path[0].x + LENGTH + 0.5, path[0].y + 0.5)
+	var up := [0.0]
+	var watch := func() -> void: up[0] = maxf(up[0], player.velocity.y)
+	t.physics_frame.connect(watch)
+	for sprint: bool in [false, true]:
+		var air := {}
+		for on: bool in [false, true]:
+			player.boots.on = on
+			await t._settle_at(player, Vector3(foot.x, world.shown_floor(foot.x, foot.y, INF) + 0.05, foot.y))
+			up[0] = 0.0
+			var walked: Array = await t._walk_slope(player, path[0].x + 0.5, sprint, 600)
+			air[on] = walked[0]
+			t.check(player.global_position.x <= path[0].x + 0.6 and up[0] < 0.1, "%d blocs montés %s %s bottes : l'élan vers le haut est de %.1f" % [path[1],
+				"en courant" if sprint else "en marchant", "avec" if on else "sans", up[0]])
+		t.check(air[true] <= air[false] + 2, "pas plus en l'air avec elles (%s)" % air)
+	t.physics_frame.disconnect(watch)
+	player.boots.on = true
 	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)
 

@@ -836,11 +836,13 @@ func _make_provision(key: String, columns: int) -> Control:
 		button.name = "Eat"
 		button.text = EAT_TEXT
 		button.focus_mode = Control.FOCUS_NONE
-		button.mouse_filter = Control.MOUSE_FILTER_PASS # la case reste survolée
 		button.theme_type_variation = UiStyle.SMALL_BUTTON
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		button.tooltip_text = EAT_TOOLTIP_ONE if food == 1 else EAT_TOOLTIP % food
 		button.pressed.connect(func() -> void: eat(key))
+		# Le clic s'arrête à lui, la case dessous est aussi un bouton ; elle, reste survolée.
+		button.mouse_entered.connect(func() -> void: hover(key))
+		button.mouse_exited.connect(func() -> void: _unhover(key))
 		line.add_child(button)
 	cell.mouse_entered.connect(func() -> void: hover(key))
 	cell.mouse_exited.connect(func() -> void: _unhover(key))

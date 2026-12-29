@@ -78,6 +78,7 @@ func _run() -> void:
 	_say("bottes : mur de deux blocs, passé", await corps.walls(level, 2, 1, false), 0)
 	_say("bottes : fosse de deux blocs, quittée", await corps.pits(level, 3, false), 0)
 	_say("bottes : muret au bord du vide, passé", await corps.parapets(level), 0)
+	_say("bottes : versant naturel, monté en sautillant", await corps.slopes(spots + Corps.places(world.shape, many, 4, 7)), 0)
 	_say("bottes : galerie d'un bloc sur deux, arrêté", await corps.galleries(spots), 0)
 	_say("bottes : la même, qui tourne, arrêté", await corps.bends(spots), 0)
 	corps.boots = null

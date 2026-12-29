@@ -235,6 +235,11 @@ static func treat_in(def: Dictionary, inventory: Inventory) -> Variant:
 	return null
 
 
+## Vrai si une espèce au moins mange l'objet `key`.
+static func is_liked(key: String, reg: Variant = null) -> bool:
+	return resolve(reg).values().any(func(def: Dictionary) -> bool: return key in def["likes"])
+
+
 # --- Normalisation d'une espèce -----------------------------------------------------
 
 ## Définition normalisée de l'espèce `key` à partir de son dictionnaire brut

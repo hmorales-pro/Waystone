@@ -224,7 +224,10 @@ func _look_far(delta: float) -> void:
 		return
 	if look_far <= 0.0:
 		_own_fov = player.camera.fov
+	var was := look_far
 	look_far = move_toward(look_far, 1.0 if on else 0.0, delta / WS.SPYGLASS_RAISE_TIME) if not _photo else 0.0
+	if look_far >= 1.0 and was < 1.0:
+		player.interaction.item_used.emit(GestureLessons.LOOK_FAR)
 	player.camera.fov = far_fov(_own_fov, look_far) if look_far > 0.0 else _own_fov
 	if _lens_veil == null:
 		_lens_veil = SpyglassView.new()
