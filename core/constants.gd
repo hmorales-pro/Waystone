@@ -2919,7 +2919,7 @@ const ARRIVAL_PER_FRAME := 24
 const IMAGE_REPORT_ARG := "--mesure"
 ## Version de l'essai : à augmenter quand sa scène, ses réglages ou son choix
 ## changent ; chacun le refait alors une fois.
-const IMAGE_TRIAL_VERSION := 2
+const IMAGE_TRIAL_VERSION := 3
 ## Essais gardés dans le profil, un par couple carte graphique et écran.
 const IMAGE_TRIALS_KEPT := 4
 ## Fois où un essai se fait de lui-même, chacune à un lancement différent, quand
