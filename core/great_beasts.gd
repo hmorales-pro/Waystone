@@ -9,6 +9,9 @@ extends RefCounted
 const DRAGON := "waystone:peak_dragon"
 const TURTLE := "waystone:island_turtle"
 const GIANT := "waystone:moss_giant"
+## Celles que l'on peut rencontrer dans cette version : le carnet ne laisse deviner qu'elles.
+## La tortue et le géant s'y ajoutent le jour où ils se montrent (étapes G5 et G6).
+const MET_HERE: Array[String] = [DRAGON]
 
 static var _registry := {}
 static var _loaded := false
