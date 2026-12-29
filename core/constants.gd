@@ -3217,6 +3217,8 @@ const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}
 const GREAT_ROUTE_POINTS_MAX := 512
 ## On ne creuse pas à moins de tant de blocs sous un corps posé.
 const GREAT_KEEP_BELOW := 3
+## Les pieds à plus de tant de blocs sous son dos, on est dans son corps, pas dessus.
+const GREAT_INSIDE := 0.3
 ## Réveil du dragon : de combien il s'élève au moins au-dessus de son nid, distance au
 ## sol en vol, rayon de son tour autour de la pierre.
 const GREAT_WAKE_RISE := 16.0

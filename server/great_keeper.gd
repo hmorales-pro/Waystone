@@ -231,6 +231,10 @@ func _settle() -> void:
 		saved[GreatBeasts.GIANT] = {}
 	_begin(true)
 	store_file()
+	for id: int in server.players: # la règle vient d'être allumée, quelqu'un était là
+		var to: Variant = _out_of_him(server.players[id])
+		if to != null:
+			server.put_player_at(server.players[id], to)
 	for key: String in doing:
 		_tell(key)
 
@@ -290,10 +294,14 @@ func _watch_lying() -> void:
 		if survey(nest, server.world):
 			_laying = WorkerThreadPool.add_task(nest.lay, false, "Dos du dragon")
 	elif WorkerThreadPool.is_task_completed(_laying):
-		WorkerThreadPool.wait_for_task_completion(_laying)
-		_laying = -1
-		if _home() == Vector3i(nest.place.origin.floor()):
-			_home_back = nest
+		_know_back()
+
+
+func _know_back() -> void:
+	WorkerThreadPool.wait_for_task_completion(_laying)
+	_laying = -1
+	if _home() == Vector3i(nest.place.origin.floor()):
+		_home_back = nest
 
 
 ## Le même relevé chez le serveur et chez les joueurs, un rang par image : d'un trait, il se
@@ -554,17 +562,43 @@ func _put_down_riders(text := "", all := false) -> void:
 				continue
 		elif absf(p.position.y - top) > 3.0:
 			continue
-		var out := p.position - nest.place.origin
-		out.y = 0.0
-		out = (out if out.length() > 0.5 else Vector3.RIGHT).normalized() * (DragonNest.HALF + 2.5)
-		var to := nest.place.origin + out
-		var cell := Vector3i(floori(to.x), server.world.shape.surface_height(floori(to.x), floori(to.z)), floori(to.z))
-		var stand: Variant = Standing.nearest(cell, server.world.get_block,
-			func(c: Vector3i) -> bool: return not nest.columns().has_point(Vector2i(c.x, c.z)))
-		if stand == null:
+		var to: Variant = _beside(p.position)
+		if to == null:
 			continue
-		server.put_player_at(p, Vector3(stand) + Vector3(0.5, 0, 0.5))
+		server.put_player_at(p, to)
 		_say(p, text, false)
+
+
+## Où se tenir debout à côté de lui, en s'écartant depuis `from` ; null : nulle part.
+func _beside(from: Vector3) -> Variant:
+	var out := from - nest.place.origin
+	out.y = 0.0
+	out = (out if out.length() > 0.5 else Vector3.RIGHT).normalized() * (DragonNest.HALF + 2.5)
+	var to := nest.place.origin + out
+	var cell := Vector3i(floori(to.x), server.world.shape.surface_height(floori(to.x), floori(to.z)), floori(to.z))
+	var stand: Variant = Standing.nearest(cell, server.world.get_block,
+		func(c: Vector3i) -> bool: return not nest.columns().has_point(Vector2i(c.x, c.z)))
+	return Vector3(stand) + Vector3(0.5, 0, 0.5) if stand != null else null
+
+
+## Le joueur `p` revient là où il avait quitté la partie, et le dragon y est couché depuis :
+## debout à côté de lui. Il n'en sortirait pas seul. Sur son dos, il y reste.
+func unstick(p: ServerPlayer) -> void:
+	var to: Variant = _out_of_him(p)
+	if to != null:
+		p.position = to
+
+
+## Où mettre `p` s'il est dans son corps ; null : il n'y est pas.
+func _out_of_him(p: ServerPlayer) -> Variant:
+	if nest == null or flight != null or not nest.columns().has_point(Vector2i(floori(p.position.x), floori(p.position.z))):
+		return null
+	while _laying >= 0 or not nest.is_laid(): # le voile de l'arrivée cache ce temps-là
+		if _laying >= 0:
+			_know_back()
+		elif survey(nest, server.world):
+			_laying = WorkerThreadPool.add_task(nest.lay, true, "Dos du dragon")
+	return _beside(p.position) if _is_lying() and nest.fills(p.position + Vector3.UP * WS.GREAT_INSIDE) else null
 
 
 # --- Ses vols ------------------------------------------------------------------------------

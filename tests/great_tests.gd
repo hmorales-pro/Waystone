@@ -37,6 +37,7 @@ func run() -> void:
 	t._test("grandes créatures : réveils sans pierre, sans témoin", _test_waking_alone)
 	t._test("grandes créatures : partis avant ses yeux ouverts, tout est à refaire", _test_missed)
 	t._test("grandes créatures : on a bâti à son nid", _test_built_home)
+	t._test("grandes créatures : revenu là où il s'est recouché", _test_return)
 	t._test("grandes créatures : le dragon à l'écran", _test_actor)
 	t._test("grandes créatures : des dessins faits dans un fil, sans attendre une image", _test_no_readback)
 	t._test("grandes créatures : l'essai du dragon, joué", _test_trial)
@@ -637,13 +638,17 @@ func _ready_server(hour := 0.4) -> GameServer:
 	server.set_world_time(hour)
 	await _found(server.great_keeper)
 	await _laid(server.great_keeper)
-	# Une fausse partie : ce qui part vers les joueurs ne va nulle part.
+	_stub(server)
+	return server
+
+
+## Une fausse partie : ce qui part vers les joueurs ne va nulle part.
+func _stub(server: GameServer) -> void:
 	var stub := GameLink.new()
 	stub.name = "FaussePartie"
 	t.root.add_child(stub)
 	t.set_multiplayer(t.RpcLog.new(), stub.get_path())
 	server.game = stub
-	return server
 
 
 func _stop(server: GameServer) -> void:
@@ -870,6 +875,48 @@ func _test_built_home() -> void:
 	t.check(keeper._home() == Vector3i(keeper.nest.place.origin.floor()) and keeper._stone() != null and not keeper.is_awake(), "ce nid est le sien, avec sa pierre")
 	_stop(server)
 	t._cleanup_test_world()
+
+
+## Le soir et pendant ses vols, son nid est vide : on y quitte la partie, et rouverte, il y dort.
+## Pris dans son corps, on n'en sortirait pas en marchant.
+func _test_return() -> void:
+	var server := await _ready_server()
+	var keeper := server.great_keeper
+	var belly: Vector3 = keeper.nest.place * (keeper.nest.body.rings[6][0] as Vector3)
+	var ground := server.world.shown_floor(belly.x, belly.z, keeper.nest.place.origin.y + WS.GREAT_NEST_TOP)
+	var top := keeper.nest.top_at(belly.x, belly.z)
+	var inside := Vector3(belly.x, ground + 0.05, belly.z)
+	for case: Array in [["au sol de son nid", inside.y, true], ["sur son dos", top + 0.02, false], ["dans une galerie, dessous", ground - 8.0, false]]:
+		var p := _player()
+		p.position = Vector3(belly.x, case[1], belly.z)
+		server.save.store_player(p.key, p.to_dict())
+		keeper._lie_down() # tout juste rouvert, son dos n'est pas encore relevé
+		var back := server.new_player(p.peer_id, "", p.nickname, null)
+		_check_out(server, back, p.position, case[2], "partie quittée %s" % case[0])
+	_stop(server)
+	# La règle vient d'être allumée : il prend sa place, et quelqu'un y est.
+	DirAccess.remove_absolute(_file())
+	server = _start()
+	_stub(server)
+	var here := _player()
+	here.position = inside
+	server.players[here.peer_id] = here
+	await _found(server.great_keeper)
+	await _laid(server.great_keeper)
+	_check_out(server, here, inside, true, "là où il prend sa place")
+	_stop(server)
+	t._cleanup_test_world()
+
+
+func _check_out(server: GameServer, p: ServerPlayer, was: Vector3, leaves: bool, where: String) -> void:
+	if not leaves:
+		t.check(p.position == was, "%s : on y reste" % where)
+		return
+	var feet := Vector3i(p.position.floor())
+	var world := server.world
+	t.check(not server.great_keeper.nest.fills(p.position + Vector3.UP * 0.9) and p.position.distance_to(was) < 2.5 * DragonNest.HALF
+		and not Blocks.is_solid(world.get_block(feet)) and not Blocks.is_solid(world.get_block(feet + Vector3i.UP)) and Blocks.is_solid(world.get_block(feet + Vector3i.DOWN)),
+		"%s : debout à côté de lui (%.1f blocs plus loin)" % [where, p.position.distance_to(was)])
 
 
 ## Un maillage relu dans un fil attend le dessin d'une image : la partie qui se ferme, qui

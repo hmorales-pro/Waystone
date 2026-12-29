@@ -163,6 +163,7 @@ La caméra reste libre : c'est un moment qu'on regarde, pas une scène imposée.
 | Tout le monde s'en va avant qu'il ait ouvert les yeux | il rentre et se rendort ; la scène entière recommence à la prochaine visite de jour. Rien n'est noté |
 | On a bâti à son nid (règle éteinte un temps, ou lui couché ailleurs) | il ne se couche jamais dans ce qu'on a posé, et n'y touche pas : il s'en trouve un autre. Ce qu'on a bâti tout contre lui ne le gêne pas |
 | On bâtit là où il va se coucher | refusé tant qu'il est en l'air : « le dragon va se coucher là » |
+| On quitte la partie dans son nid vide, et on la rouvre : il y dort | on se retrouve debout à côté de lui. Quittée sur son dos, on y est encore |
 | Quelqu'un est debout sur lui quand il doit bouger | il s'étire 5 s, puis le pose doucement au sol, sans chute comptée |
 | Un totem dont la zone toucherait le nid | refusé, comme près d'une pierre : « trop près d'un rocher qui respire ». Seulement là. |
 | Une base à moins de 48 blocs du nid | permise. S'il dort encore, il reste. Éveillé, il **déménage en volant**, pendant une ronde : c'est beau à voir, rien à cacher |
