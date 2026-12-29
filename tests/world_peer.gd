@@ -412,10 +412,21 @@ func _body(dir: String) -> String:
 	return _body_of(WorldBackups.read_all(dir))
 
 
+## Ce que le monde contient une fois rangé : l'ouverture met à sa place un « .tmp » entier
+## dont le fichier manque, et garde à part un « .tmp » coupé (WorldMend). Ce rangement n'est ni
+## une perte ni une réparation : tué à cet instant-là, le monde a gardé l'un ou l'autre.
 static func _body_of(files: Dictionary) -> String:
 	var rest := files.duplicate()
+	for tmp: String in files:
+		var rel := tmp.trim_suffix(SafeFile.TMP)
+		if rel == tmp or not WorldMend.is_known(rel):
+			continue
+		rest.erase(tmp)
+		if WorldMend.is_good(rel, files[tmp]) and not (files.has(rel) and WorldMend.is_good(rel, files[rel])):
+			rest[rel] = files[tmp]
+		elif not files.has(rel):
+			rest[rel + WorldSave.HURT] = files[tmp]
 	rest.erase(WorldSave.WORLD_FILE)
-	rest.erase(WorldSave.WORLD_FILE + SafeFile.TMP)
 	return WorldBackups.print_of(rest)
 
 
@@ -436,7 +447,9 @@ func _reopen_all() -> String:
 
 func _reopen(when: String) -> void:
 	var files: Variant = WorldBackups.read_all(WorldSave.world_dir(HERE))
-	_check(files != null and WorldMend.hurt(files).is_empty() and _reopen_all() == "", "%s : aucun fichier abîmé, il se rouvre" % when)
+	var hurt := WorldMend.hurt(files) if files != null else (["illisible"] as Array[String])
+	var said := _reopen_all()
+	_check(hurt.is_empty() and said == "", "%s : aucun fichier abîmé, il se rouvre %s %s" % [when, hurt, said])
 
 
 func _geste() -> void:
