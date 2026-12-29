@@ -442,6 +442,7 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	var p := new_player(peer_id, proof, nickname, appearance)
 	var roster := roster_for(peer_id)
 	players[peer_id] = p
+	p.worn_told = p.worn() # chacun va l'apprendre avec son arrivée
 	# Carnet : reprise d'un joueur d'avant le carnet, jour de voyage (avant
 	# world_info, qui envoie le carnet).
 	journal_keeper.player_joined(p)
@@ -515,6 +516,8 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Son apparence vérifiée (protocole 16) : son ombre, ses bras et sa
 		# troisième personne montrent la même que les autres voient.
 		"appearance": p.appearance,
+		# Ce qu'il porte sur lui (protocole 47).
+		"equipment": p.worn(),
 		# Pierres de chemin et Pierre-Mère (protocole 17) : la carte, le
 		# carnet et les refus prévus (zones protégées) ; vides sans état.
 		# La Mère complète (protocole 19) : embrasée, quel jour, à quelle
@@ -789,6 +792,7 @@ func _physics_process(delta: float) -> void:
 		vehicles.aboard.clear()
 		for id: int in players:
 			vehicles.aboard[players[id].raft_id] = true
+			tell_worn(players[id], Time.get_ticks_msec())
 		vehicles.step(delta, Time.get_ticks_msec())
 		_tell_moored()
 		_carry_waiting()
@@ -1442,21 +1446,63 @@ func handle_home_aboard(peer_id: int, raft_id: int, cell: Vector3i) -> String:
 	return ""
 
 
-## Bloc que le joueur tient en main (case choisie de sa barre), montré aux
+## Bloc (id) ou objet (clé) que le joueur tient en main (case choisie de sa barre), montré aux
 ## autres avec sa position (ServerPlayer.network_state) s'il l'a vraiment.
 @rpc("any_peer", "call_local", "reliable")
-func request_hold(block_id: int) -> void:
+func request_hold(entry: Variant) -> void:
 	if not _admit(&"request_hold"):
 		return
-	handle_hold(_sender(), block_id)
+	handle_hold(_sender(), entry)
 
 
-func handle_hold(peer_id: int, block_id: Variant) -> String:
+func handle_hold(peer_id: int, entry: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	p.set_held_choice(block_id)
+	p.set_held_choice(entry)
 	return ""
+
+
+## Ce que le joueur porte sur lui (protocole 47) : l'objet `item` à la place `slot`
+## (WS.EQUIP_SLOTS), "" pour ôter ce qui y est.
+@rpc("any_peer", "call_local", "reliable")
+func request_equip(slot: String, item: String) -> void:
+	if not _admit(&"request_equip"):
+		return
+	handle_equip(_sender(), slot, item)
+
+
+## Renvoie "" si c'est fait, sinon la raison (muette : son sac ne propose que ce qui se peut).
+## Tous l'apprennent, lui compris.
+func handle_equip(peer_id: int, slot: String, item: String) -> String:
+	var p := get_player(peer_id)
+	if p == null:
+		return "joueur inconnu"
+	var refusal := Equipment.refusal(slot, item, p.inventory)
+	if not refusal.is_empty():
+		return refusal
+	if p.equipment.get(slot, "") == item:
+		return ""
+	if item.is_empty():
+		p.equipment.erase(slot)
+	else:
+		p.equipment[slot] = item
+		p.equipment_unknown.erase(slot)
+	tell_worn(p, Time.get_ticks_msec())
+	return ""
+
+
+## Dit à tous, lui compris, ce que `p` porte, si cela a changé : il l'a choisi, ou la pièce a
+## quitté son sac. Trop souvent (WS.EQUIP_TOLD_…), cela attend le prochain pas.
+func tell_worn(p: ServerPlayer, now_ms: int) -> void:
+	var on_him := p.worn()
+	if on_him.size() < p.equipment.size():
+		p.equipment = on_him.duplicate() # retrouvée plus tard, elle ne se remet pas d'elle-même
+	if on_him == p.worn_told or not p.takes_worn_turn(now_ms):
+		return
+	p.worn_told = on_him
+	for id: int in players:
+		game.receive_player_equipment.rpc_id(id, p.peer_id, on_him)
 
 
 ## Joueurs qui voient le geste `peer_id` : tous les autres (celui qui agit
@@ -1529,11 +1575,11 @@ func _end_emote(p: ServerPlayer) -> void:
 	emote_ended.emit(p.peer_id)
 
 
-## Barre de blocs arrangée par le joueur (sac, touches 1 à 9). Simple
+## Barre arrangée par le joueur (sac, touches 1 à 9), blocs et objets. Simple
 ## préférence d'affichage : on la rend valide et on la garde pour la
 ## sauvegarde ; poser un bloc vérifie toujours l'inventaire.
 @rpc("any_peer", "call_local", "reliable")
-func request_set_hotbar(slots: PackedInt32Array) -> void:
+func request_set_hotbar(slots: Array) -> void:
 	if not _admit(&"request_set_hotbar"):
 		return
 	handle_set_hotbar(_sender(), slots)
@@ -1543,7 +1589,7 @@ func handle_set_hotbar(peer_id: int, slots: Variant) -> String:
 	var p := get_player(peer_id)
 	if p == null:
 		return "joueur inconnu"
-	p.hotbar = Hotbar.sanitize(slots)
+	p.hotbar = Hotbar.sanitize(slots, p.inventory.items_registry)
 	return ""
 
 

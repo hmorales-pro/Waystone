@@ -22,6 +22,7 @@ func run() -> void:
 	t._test("grandes créatures, vol : personne n'est encore là", _test_nobody_yet)
 	t._test("grandes créatures, vol : son ombre sur l'eau", _test_water_shade)
 	t._test("grandes créatures, vol : le dragon en vol à l'écran", _test_actor_flight)
+	t._test("grandes créatures, vol : à la longue-vue, tous ses détails", _test_spyglass)
 
 
 func _place_on(shape: WorldShape, x: int, z: int) -> Vector3:
@@ -604,3 +605,11 @@ func _test_actor_flight() -> void:
 	field.player.free()
 	field.free()
 	world.free()
+
+
+## La longue-vue le grossit cinq fois : sa finesse suit ce que l'on voit, pas la distance.
+func _test_spyglass() -> void:
+	var near: float = VisualSettings.get_value("great_lod_distance")
+	t.check(not DragonActor.is_far(near - 1.0, WS.FP_VIEW_FOV) and DragonActor.is_far(near + 1.0, WS.FP_VIEW_FOV), "à l'œil, sa finesse de loin commence à %.0f blocs" % near)
+	t.check(not DragonActor.is_far(near * 4.0, WS.SPYGLASS_FOV) and DragonActor.is_far(near * 8.0, WS.SPYGLASS_FOV), "à la longue-vue, cinq fois plus loin")
+	t.check(DragonActor.is_far(near * 0.95, WS.FP_VIEW_FOV, true) and DragonActor.is_far(near + 1.0, WS.PHOTO_FOV_MAX), "ni clignotement au bord, ni détails de moins au grand angle")

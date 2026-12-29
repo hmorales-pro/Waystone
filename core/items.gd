@@ -7,18 +7,20 @@ extends RefCounted
 ##
 ## Un objet est désigné par sa clé texte (« waystone:berries ») partout, dans
 ## les sauvegardes comme sur le réseau, jamais par un numéro. Il va dans le
-## sac, jamais dans la barre ni dans le monde.
+## sac, jamais dans le monde ; ce qui se tient (goes_in_bar) va aussi dans la barre,
+## si le joueur l'y met.
 ##
 ## Définition normalisée d'un objet (parse) :
 ## - "key", "known" (vrai) ;
 ## - "name", "one" (« une hache », dans une phrase), "single" et "several" (le
 ##   nom après un nombre : « 1 Baie », « 2 Œufs ») ;
-## - "kind" : une des WS.ITEM_KINDS (nourriture, matière, outil) ;
+## - "kind" : une des WS.ITEM_KINDS (nourriture, matière, outil, équipement) ;
 ## - "food" : crans d'appétit (0 si ce n'est pas de la nourriture) ;
 ## - "max" : nombre maximum qu'on porte (WS.STACK_MAX par défaut) ;
 ## - "tool" : {family, effect, extra}, {} sans effet (effet inconnu compris) ;
 ## - "use" : ce qu'on dit en le recevant (à quoi il sert, touches entre accolades),
 ##   "" si rien n'est à dire ;
+## - "act" : ce que fait le clic droit avec lui en main (WS.ITEM_ACTS), "" si rien ;
 ## - "icon" : {shape, color} (couleur transparente : celle de la forme).
 ##
 ## Une « entrée » d'inventaire ou de recette est un id de bloc (int) ou une
@@ -125,6 +127,13 @@ static func food_value(key: String, reg: Variant = null) -> int:
 	return def(key, reg)["food"]
 
 
+## Vrai si l'objet se tient en main, et va donc dans la barre : une provision, un outil,
+## ou ce qui sert dans la main (longue-vue). Ni une matière, ni ce qui se porte sur soi, ni un
+## objet inconnu.
+static func goes_in_bar(key: String, reg: Variant = null) -> bool:
+	return is_known(key, reg) and kind(key, reg) in WS.ITEM_KINDS_IN_HAND and wear_of(key, reg).is_empty()
+
+
 ## Outil : {family, effect, extra} ; {} si ce n'en est pas un, ou si son effet
 ## est inconnu de ce jeu.
 static func tool_of(key: String, reg: Variant = null) -> Dictionary:
@@ -134,6 +143,16 @@ static func tool_of(key: String, reg: Variant = null) -> Dictionary:
 ## Ce qu'on dit à qui vient d'en avoir un (KeyLabels.fill) ; "" : rien à dire.
 static func use_of(key: String, reg: Variant = null) -> String:
 	return def(key, reg)["use"]
+
+
+## Ce que fait le clic droit avec cet objet en main (une des WS.ITEM_ACTS) ; "" : rien.
+static func act_of(key: String, reg: Variant = null) -> String:
+	return def(key, reg)["act"]
+
+
+## Place où l'objet se porte (une des WS.EQUIP_SLOTS) ; "" : il ne se porte pas.
+static func wear_of(key: String, reg: Variant = null) -> String:
+	return def(key, reg)["wear"]
 
 
 ## Nombre maximum qu'on porte de cet objet (au plus WS.STACK_MAX).
@@ -218,6 +237,10 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	for field: String in ["single", "several"]:
 		d[field] = _text(src, field, d["name"], at, warnings)
 	d["use"] = _text(src, "use", "", at, warnings)
+	d["act"] = _text(src, "act", "", at, warnings)
+	if not d["act"].is_empty() and not WS.ITEM_ACTS.has(d["act"]):
+		_warn(warnings, "%s : usage « %s » inconnu, aucun à la place" % [at, d["act"]])
+		d["act"] = ""
 	d["kind"] = WS.ITEM_KIND_DEFAULT
 	var raw_kind: Variant = src.get("kind")
 	if raw_kind is String and WS.ITEM_KINDS.has(raw_kind):
@@ -225,7 +248,13 @@ static func item_def(key: String, src: Dictionary, warnings: Variant = null) -> 
 	elif raw_kind != null:
 		_warn(warnings, "%s : sorte « %s » inconnue, « %s » à la place" % [at, str(raw_kind), d["kind"]])
 	d["food"] = _int(src, "food", 1, 1, WS.ITEM_FOOD_MAX, at, warnings) if d["kind"] == WS.ITEM_KIND_FOOD else 0
+	if d["food"] > 0 and d["act"].is_empty():
+		d["act"] = WS.ITEM_ACT_EAT
 	d["max"] = _int(src, "max", WS.STACK_MAX, 1, WS.STACK_MAX, at, warnings)
+	d["wear"] = _one_of(src, "wear", WS.EQUIP_SLOTS, at, warnings)
+	d["effect"] = _one_of(src, "effect", WS.WEAR_EFFECTS, at, warnings)
+	var light: Variant = src.get("light", 0.0)
+	d["light"] = clampf(light, 0.0, 1.0) if light is float or light is int else 0.0
 	d["tool"] = _tool(src, at, warnings) if d["kind"] == WS.ITEM_KIND_TOOL else {}
 	d["icon"] = _icon(src, at, warnings)
 	return d
@@ -246,6 +275,15 @@ static func _text(src: Dictionary, field: String, fallback: String, at: String, 
 		_warn(warnings, "%s : « %s » illisible" % [at, field])
 		return fallback
 	return v
+
+
+## Texte de `field` s'il est dans `known`, sinon "" (avec un avertissement s'il y en avait un).
+static func _one_of(src: Dictionary, field: String, known: Array[String], at: String, warnings: Variant) -> String:
+	var v := _text(src, field, "", at, warnings)
+	if v.is_empty() or known.has(v):
+		return v
+	_warn(warnings, "%s : « %s » vaut « %s », inconnu ici" % [at, field, v])
+	return ""
 
 
 ## Entier de `field` ramené dans [lo, hi] (avec un avertissement s'il en sort).

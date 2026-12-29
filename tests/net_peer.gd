@@ -125,6 +125,9 @@ const GLEAN_SEARCH := 96
 const GLEAN_TREE_HEIGHT := 20
 ## Hache donnée au client, et hauteur du tronc qu'il coupe avec.
 const AXE := "waystone:axe"
+const BOOTS := "waystone:walking_boots"
+const LAMP := "waystone:pocket_lantern"
+const TART := "waystone:berry_tart"
 const CLIENT_TRUNK := WS.TREE_TRUNK_MIN
 ## Ce qu'il en a : la souche reste (Felling).
 const CLIENT_FELLED := CLIENT_TRUNK - 1
@@ -175,6 +178,7 @@ const DRAGON_FILE := "user://__test_reseau_dragon.json"
 const DRAGON_MORNING := 2.4
 const DRAGON_EVERY := 0.2
 const DRAGON_GAP := 1.0
+const SPYGLASS := "waystone:spyglass"
 const DRAGON_PATIENCE := 4
 ## Le géant de mousse, à deux (--role=giant_host / giant_client) : la graine de son essai, dans
 ## un monde neuf ; ce que le client en a vu, [horloge, x, y, z, penché, assis, heure de
@@ -562,6 +566,10 @@ func _run_host() -> void:
 		return _fail("l'hôte ne peut pas voler en Balade")
 	player.toggle_fly()
 	_log("règles du monde : Balade, l'hôte vole (F)")
+	# Il met ses bottes avant que personne n'arrive ; la lanterne, plus tard, sous leurs yeux.
+	_game.server.get_player(WS.SERVER_PEER_ID).inventory.add_item(BOOTS)
+	_game.server.get_player(WS.SERVER_PEER_ID).inventory.add_item(LAMP)
+	player.toggle_worn(BOOTS)
 	var mine := host_target(world.shape)
 	if _game.server.handle_break(WS.SERVER_PEER_ID, mine) != "":
 		return _fail("l'hôte ne peut pas casser %s" % mine)
@@ -656,10 +664,10 @@ func _run_host() -> void:
 		return _fail("l'hôte n'a pas vu le client creuser (geste)")
 	var client_drop := Blocks.drop_of(world.shape.block_at(theirs.x, theirs.y, theirs.z))
 	t0 = Time.get_ticks_msec()
-	while avatar.held_block != client_drop and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while not Items.same_entry(avatar.held, client_drop) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if avatar.held_block != client_drop:
-		return _fail("le client devrait tenir %d, l'hôte voit %d" % [client_drop, avatar.held_block])
+	if not Items.same_entry(avatar.held, client_drop):
+		return _fail("le client devrait tenir %d, l'hôte voit %s" % [client_drop, avatar.held])
 	_log("l'hôte voit le client creuser puis tenir le bloc %d" % client_drop)
 	# À son tour, l'hôte prend des planches en main (par sa barre, comme un
 	# joueur) et creuse : le client doit le voir.
@@ -668,9 +676,9 @@ func _run_host() -> void:
 	_game.server._send_inventory(host_sp)
 	player.interaction.assign_to_selected(Blocks.PLANKS)
 	t0 = Time.get_ticks_msec()
-	while host_sp.held_block() != Blocks.PLANKS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+	while host_sp.held_entry() != Blocks.PLANKS and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if host_sp.held_block() != Blocks.PLANKS:
+	if host_sp.held_entry() != Blocks.PLANKS:
 		return _fail("le serveur ne voit pas les planches dans la main de l'hôte")
 	var dig := host_target(world.shape) + Vector3i.DOWN
 	_teleport_host(player, Vector3(dig) + HOST_DIG_FROM)
@@ -678,6 +686,22 @@ func _run_host() -> void:
 	if refusal != "":
 		return _fail("l'hôte ne peut pas creuser %s : %s" % [dig, refusal])
 	_log("l'hôte tient des planches et creuse %s" % dig)
+	# Puis des objets : la hache, la tourte ; le client répond par ce qu'il tient.
+	host_sp.inventory.add_item(AXE)
+	host_sp.inventory.add_item(TART)
+	_game.server._send_inventory(host_sp)
+	var host_slot := player.interaction.selected_slot
+	for step: Array in [[Blocks.AIR, AXE], [client_drop, TART], [Blocks.AIR, Blocks.PLANKS]]:
+		if not await _sees_held(avatar, step[0]):
+			return _fail("le client devrait tenir %s, l'hôte voit %s" % [step[0], avatar.held])
+		player.interaction.assign_to_selected(step[1])
+	player.interaction.select_slot(host_slot)
+	if not await _sees_held(avatar, client_drop):
+		return _fail("le client devrait reprendre son bloc")
+	player.toggle_worn(LAMP)
+	if player.worn() != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP}:
+		return _fail("l'hôte devrait porter bottes et lanterne (%s)" % player.worn())
+	_log("l'hôte a montré sa hache, puis sa tourte, et porte sa lanterne")
 	# Carnet : « had_guests », et la découverte des planches par le client,
 	# annoncée à tous (receive_discovery).
 	if not _game.server.save.had_guests:
@@ -1021,16 +1045,32 @@ func _run_client() -> void:
 		return _fail("le bloc ramassé n'est pas dans la barre du client")
 	player.interaction.select_slot(drop_slot)
 	t0 = Time.get_ticks_msec()
-	while (host_avatar.held_block != Blocks.PLANKS or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
+	while (not Items.same_entry(host_avatar.held, Blocks.PLANKS) or int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1) \
 			and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
-	if host_avatar.held_block != Blocks.PLANKS:
-		return _fail("le client ne voit pas les planches dans la main de l'hôte (%d)" % host_avatar.held_block)
+	if not Items.same_entry(host_avatar.held, Blocks.PLANKS):
+		return _fail("le client ne voit pas les planches dans la main de l'hôte (%s)" % host_avatar.held)
 	if int(host_avatar.gesture_counts.get(WS.GESTURE_DIG, 0)) < 1:
 		return _fail("le client n'a pas vu l'hôte creuser (geste)")
 	if host_avatar.gesture_counts.size() != 1:
 		return _fail("gestes inattendus de l'hôte : %s" % host_avatar.gesture_counts)
 	_log("le client voit l'hôte tenir des planches et creuser")
+	if host_avatar.avatar.worn.get(WS.EQUIP_FEET) != BOOTS:
+		return _fail("le client, en arrivant, devrait voir les bottes de l'hôte (%s)" % host_avatar.avatar.worn)
+	for step: Array in [[-1, AXE], [drop_slot, TART], [-1, Blocks.PLANKS]]:
+		player.interaction.select_slot(step[0] if step[0] >= 0 else player.interaction.hotbar.slots.find(Blocks.AIR))
+		if not await _sees_held(host_avatar, step[1]):
+			return _fail("le client devrait voir l'hôte tenir %s (%s)" % [step[1], host_avatar.held])
+		if host_avatar.avatar._held.mesh != ItemMesh.of(step[1]):
+			return _fail("%s : pas la même forme que chez l'hôte" % [step[1]])
+	player.interaction.select_slot(drop_slot)
+	_log("le client voit la hache, puis la tourte, dans la main de l'hôte")
+	t0 = Time.get_ticks_msec()
+	while host_avatar.avatar.worn.size() < 2 and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	if host_avatar.avatar.worn != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP}:
+		return _fail("le client devrait voir la lanterne que l'hôte vient de prendre (%s)" % host_avatar.avatar.worn)
+	_log("le client voit la lanterne de l'hôte")
 
 	# Artisanat : l'hôte nous donne des troncs ; on en fait des planches.
 	t0 = Time.get_ticks_msec()
@@ -1252,7 +1292,7 @@ func _run_client() -> void:
 	if not interaction.hotbar.slots.has(Blocks.drop_of(before)):
 		return _fail("le bloc ramassé n'est pas dans la barre du client")
 	interaction.flush_hotbar_sync()
-	_game.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, PackedInt32Array(SENT_HOTBAR))
+	_game.server.request_set_hotbar.rpc_id(WS.SERVER_PEER_ID, Array(SENT_HOTBAR))
 	if interaction.is_hotbar_sync_pending():
 		return _fail("un envoi de la barre est encore en attente")
 	_log("barre envoyée au serveur")
@@ -2457,6 +2497,10 @@ func _run_dragon_host() -> void:
 	server.set_world_time(DRAGON_MORNING)
 	var me := server.get_player(WS.SERVER_PEER_ID)
 	await _bring(me, _before_stone(server, stone, 1.0), player)
+	_equip(me)
+	player.toggle_worn(BOOTS)
+	player.toggle_worn(LAMP)
+	player.interaction.assign_to_selected(SPYGLASS)
 	_log("le dragon dort, sa pierre aussi")
 	_log(CLIENT_AWAITED)
 	if not await _until_alone(func() -> bool: return server.players.size() == 2):
@@ -2468,6 +2512,7 @@ func _run_dragon_host() -> void:
 	if not await _until(player, func() -> bool: return guest.arrived):
 		return _fail("le client n'est pas arrivé")
 	await _bring(guest, _before_stone(server, stone, -1.0), player)
+	_equip(guest)
 	# Où il est chez l'hôte, à chaque image.
 	var clocks := PackedFloat64Array()
 	var places := PackedVector3Array()
@@ -2507,6 +2552,8 @@ func _run_dragon_host() -> void:
 		worst = maxf(worst, here.distance_to(Vector3(r[1], r[2], r[3])))
 		moved = maxf(moved, here.distance_to(great.nest.place.origin))
 		count += 1
+	if guest.equipment != {WS.EQUIP_FEET: BOOTS, WS.EQUIP_BELT: LAMP} or not Items.same_entry(guest.held_entry(), SPYGLASS):
+		return _fail("le client devrait porter bottes et lanterne, longue-vue en main (%s, %s)" % [guest.equipment, guest.held_entry()])
 	_log("%d relevés comparés, %d chemins refaits en vol, écart %.2f bloc au plus" % [count, seen["bends"], worst])
 	if count < 100 or moved < 60.0 or seen["bends"] < 1 or worst > DRAGON_GAP:
 		return _fail("le client ne voit pas le dragon là où il est")
@@ -2542,6 +2589,15 @@ func _run_dragon_client() -> void:
 	if not await _until_later(player, func() -> bool: return field.beasts[GreatBeasts.DRAGON]["scene"] != null):
 		return _fail("son réveil n'arrive pas au client")
 	physics_frame.connect(note)
+	# Équipés tous les deux, sous ses yeux.
+	if not await _until(player, func() -> bool: return _game.inventory.has_item(SPYGLASS)):
+		return _fail("le client n'a pas reçu son équipement")
+	player.toggle_worn(BOOTS)
+	player.toggle_worn(LAMP)
+	player.interaction.assign_to_selected(SPYGLASS)
+	var host_avatar: RemotePlayer = _game.remote_players.get(WS.SERVER_PEER_ID)
+	if not await _until(player, func() -> bool: return host_avatar.avatar.worn.size() == 2 and Items.same_entry(host_avatar.held, SPYGLASS)):
+		return _fail("le client devrait voir l'hôte équipé (%s, %s)" % [host_avatar.avatar.worn, host_avatar.held])
 	if not await _until_later(player, func() -> bool: return field.is_awake() and field.beasts[GreatBeasts.DRAGON]["scene"] == null):
 		return _fail("il ne finit pas de se réveiller chez le client")
 	if not _game.journal.has(Journal.GRANDES, GreatBeasts.DRAGON):
@@ -2567,6 +2623,13 @@ func _run_dragon_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## De quoi s'équiper, dans son sac.
+func _equip(p: ServerPlayer) -> void:
+	for key: String in [BOOTS, LAMP, SPYGLASS]:
+		p.inventory.add_item(key)
+	_game.server._send_inventory(p)
 
 
 ## Le géant de mousse, à deux, une nuit : il marche, s'arrête devant le client qui ne bouge
@@ -4191,6 +4254,14 @@ func _connect() -> bool:
 	while not _is_connected() and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
 		await process_frame
 	return _is_connected()
+
+
+## Attend de voir `entry` dans la main de l'autre joueur.
+func _sees_held(who: RemotePlayer, entry: Variant) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not Items.same_entry(who.held, entry) and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		await process_frame
+	return Items.same_entry(who.held, entry)
 
 
 func _remove_world() -> void:

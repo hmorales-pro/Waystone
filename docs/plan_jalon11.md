@@ -4,8 +4,8 @@ Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage au
 b1.1 à b1.7, protocole 38), et trois livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
 qui touche un arbre, 41 pour la terre remuée, 44 pour l'arbre qui repousse ; §4.9, protocole 45, la mer
 vivante). Le voyage entre pierres de
-chemin l'est aussi (b2.1 et b2.2, protocole 43). Restent les lots 11c à
-11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
+chemin l'est aussi (b2.1 et b2.2, protocole 43), et le lot 11c (§4.3, protocole 47, version 0.18.0).
+Restent les lots 11d et 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
 - Aucun jeu, test ni capture n'a été lancé pour écrire ce plan : les chiffres de coût sont des
@@ -985,6 +985,21 @@ départ.
   et champs gardés à part.
 
 ### 4.3 Lot 11c : en main et sur soi
+
+**État : construit** (c1 à c4). Ce qui diffère de ce qui suit, et pourquoi :
+
+- **Pas de champ `hold`** : la forme tenue est celle de l'icône (`icon.shape`), comme pour les
+  blocs. Une seule forme par objet, partout.
+- L'usage s'appelle `act` (`waystone:eat`, d'office pour la nourriture ; `waystone:look_far`) :
+  `use` dit déjà en mots à quoi sert un objet.
+- Ce qui se porte (`wear`) ne va pas dans la barre. « Sur moi » ne montre que les pièces que l'on a ;
+  on clique pour mettre ou ôter. Rien ne se met tout seul.
+- **Les bottes sautent juste ce qu'il faut**, jamais plus haut que le saut ordinaire, au lieu d'un
+  saut entier : on monte, on ne bondit pas. Elles ne montent ni sur un meuble, ni là où le sol ne
+  continue pas : le bastingage d'un radeau retient toujours.
+- Lanternes des autres : aucune en « basse », 3 en « moyenne », 6 en « haute » (`carried_lights`).
+- Formats : `equipment` s'ajoute au fichier du joueur, absent s'il est vide ; la barre garde ses clés
+  texte. Une version d'avant met de côté ce qu'elle ne connaît pas et le rend.
 
 #### a) La barre mixte
 

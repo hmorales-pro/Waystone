@@ -170,13 +170,20 @@ func play(now: float, delta: float) -> void:
 		var away := eye.global_position.distance_to(global_position)
 		view.visible = away < field._view() and not field.clock.jumped
 		# Pendant son réveil, il garde tous ses détails, d'où qu'on le voie.
-		var far := scene == null and away > float(VisualSettings.get_value("great_lod_distance")) * (0.92 if _far else 1.0)
+		var far := scene == null and is_far(away, eye.fov, _far)
 		if far != _far:
 			_far = far
 			view.set_fineness(VisualSettings.quality(), far)
 	_head = pose.bones(1.0)[DragonPose.BONE_HEAD].origin
 	view.show_pose(pose, eyes, vein, shed, _garden, open, grown)
 	_shade_water(pose, open)
+
+
+## Est-il assez petit à l'image, à `away` blocs, pour sa finesse de loin ? La longue-vue
+## (`fov`, degrés) le rapproche d'autant. `was` : il l'avait déjà.
+static func is_far(away: float, fov: float, was := false) -> bool:
+	var closer := minf(tan(deg_to_rad(fov) * 0.5) / tan(deg_to_rad(WS.FP_VIEW_FOV) * 0.5), 1.0)
+	return away * closer > float(VisualSettings.get_value("great_lod_distance")) * (0.92 if was else 1.0)
 
 
 func _exit_tree() -> void:

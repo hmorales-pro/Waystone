@@ -95,9 +95,11 @@ const WORLDGEN_VERSION := 2
 ## receive_tree_fell, et world_info["stumps"] ;
 ## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
 ## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift) ;
-## 46 : provisoire, les grandes créatures : receive_great, request_great et
-## world_info["great"]).
-const PROTOCOL_VERSION := 46
+## 46 : les grandes créatures : receive_great, request_great et world_info["great"] ;
+## 47 : en main et sur soi. Un objet dans la barre et dans la main, par sa clé : request_set_hotbar,
+## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
+## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur).
+const PROTOCOL_VERSION := 47
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -1010,6 +1012,10 @@ const LIGHT_REFRESH_DISTANCE := 4.0
 ## niveau de jour au-dessus duquel elles sont cachées.
 const DAY_LIGHT_FACTOR := 0.0
 const LIGHT_HIDE_DAYLIGHT := 0.95
+## Lanternes portées : la sienne toujours, et celles des « carried_lights » joueurs les plus
+## proches (QUALITY_PRESETS). Où elle éclaire, dans le repère du bassin du Passeur : devant
+## lui, jamais au-delà de son corps (un mur la cacherait).
+const CARRIED_LAMP_AT := Vector3(-0.1, 0.05, -0.24)
 
 # --- Pierres de chemin (jalon 9) ---------------------------------------------------
 # Blocs 22 à 26 (core/blocks.gd) : socle gravé, pierre de chemin endormie et
@@ -1412,7 +1418,7 @@ const AURORA_REPLAY_FADE := 3.0
 # Provisions, matières et outils : décrits en données
 # (content/waystone/items.json, core/items.gd, lues une fois puis figées),
 # désignés partout par leur clé texte (sauvegardes et réseau). Ils vont dans
-# le sac, jamais dans la barre.
+# le sac ; ceux qui se tiennent en main, aussi dans la barre.
 
 ## Objets du jeu (lus une fois, puis figés).
 const ITEMS_CONTENT_PATH := "res://content/waystone/items.json"
@@ -1421,10 +1427,18 @@ const ITEMS_CONTENT_PATH := "res://content/waystone/items.json"
 const ITEM_KIND_FOOD := "food"
 const ITEM_KIND_MATERIAL := "material"
 const ITEM_KIND_TOOL := "tool"
-const ITEM_KINDS: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_MATERIAL, ITEM_KIND_TOOL]
+const ITEM_KIND_GEAR := "gear"
+const ITEM_KINDS: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_MATERIAL, ITEM_KIND_TOOL, ITEM_KIND_GEAR]
+## Celles qui se tiennent en main et vont dans la barre (Items.goes_in_bar).
+const ITEM_KINDS_IN_HAND: Array[String] = [ITEM_KIND_FOOD, ITEM_KIND_TOOL, ITEM_KIND_GEAR]
 const ITEM_KIND_DEFAULT := ITEM_KIND_MATERIAL
 ## Crans d'appétit d'une nourriture : de 1 à toute la jauge (BODY_APPETITE_MAX).
 const ITEM_FOOD_MAX := 10
+## Ce que fait le clic droit avec l'objet en main (« act » ; BlockInteraction.USES) : une
+## provision se mange, sans avoir à le dire. Usage inconnu : il ne fait rien de plus.
+const ITEM_ACT_EAT := "waystone:eat"
+const ITEM_ACT_LOOK_FAR := "waystone:look_far"
+const ITEM_ACTS: Array[String] = [ITEM_ACT_EAT, ITEM_ACT_LOOK_FAR]
 ## Effets d'outils connus : la colonne de blocs au-dessus de celui qu'on casse
 ## (hache), le bloc derrière (pioche), et leur nombre de blocs en plus. Un
 ## effet inconnu (pack) : l'outil ne fait rien de plus que la main.
@@ -1437,7 +1451,21 @@ const TOOL_EXTRA_MAX := 16
 const ITEM_ICON_DEFAULT := "waystone:pouch"
 const ITEM_ICON_SHAPES: Array[String] = ["waystone:berries", "waystone:mushroom", "waystone:seeds", "waystone:egg",
 	"waystone:baked_egg", "waystone:tart", "waystone:cake", "waystone:antler", "waystone:feather", "waystone:fleece",
-	"waystone:shell", "waystone:axe", "waystone:pickaxe", ITEM_ICON_DEFAULT]
+	"waystone:shell", "waystone:axe", "waystone:pickaxe", "waystone:spyglass", "waystone:lantern",
+	"waystone:boots", ITEM_ICON_DEFAULT]
+## Places de ce que l'on porte sur soi (core/equipment.gd), dans l'ordre de « Sur moi » ; et
+## ce que peut faire une pièce portée (« effect » d'items.json).
+const EQUIP_BELT := "waystone:belt"
+const EQUIP_FEET := "waystone:feet"
+const EQUIP_SLOTS: Array[String] = [EQUIP_BELT, EQUIP_FEET]
+const WEAR_EFFECT_STEP := "waystone:step"
+const WEAR_EFFECTS: Array[String] = [WEAR_EFFECT_STEP]
+## Triangles qu'une pièce portée ajoute au Passeur, au plus (comme un souvenir).
+const EQUIP_TRIANGLES_MAX := 60
+## Ce qu'un joueur porte se redit à tous, qui refont son dessin : tant de fois d'un coup, puis
+## tant par seconde. Au-delà, rien n'est refusé : seul le dernier état part, un peu plus tard.
+const EQUIP_TOLD_BURST := 6.0
+const EQUIP_TOLD_RATE := 4.0
 ## Glanage (core/glean.gd) : objets glanés au plus par joueur et par jour de
 ## jeu. Atteint : plus rien jusqu'au lendemain, sans message (le glanage reste
 ## une surprise, jamais un compteur). GLEAN_SALT : sel de
@@ -2170,7 +2198,7 @@ const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_sma
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "great_distance", "great_lod_distance"]
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "carried_lights", "great_distance", "great_lod_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2181,6 +2209,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
+		"carried_lights": 0,
 		"great_distance": 600.0, "great_lod_distance": 32.0,
 	},
 	QUALITY_MEDIUM: {
@@ -2193,6 +2222,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
+		"carried_lights": 3,
 		"great_distance": 1000.0, "great_lod_distance": 48.0,
 	},
 	QUALITY_HIGH: {
@@ -2205,6 +2235,7 @@ const QUALITY_PRESETS := {
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
+		"carried_lights": 6,
 		"great_distance": 1200.0, "great_lod_distance": 64.0,
 	},
 }
@@ -2619,6 +2650,14 @@ const AVATAR_TEND_TIME := 0.9
 const AVATAR_EAT_TIME := 0.8
 ## Côté (blocs) de ce qu'il tient en main.
 const AVATAR_HELD_SIZE := 0.17
+## Un objet dans la paume, un peu plus grand ; un outil dans le poing (ToolMesh, fait à la
+## taille du bras en vue subjective), agrandi d'autant : ils se reconnaissent à dix blocs.
+const AVATAR_ITEM_SIZE := 0.27
+const AVATAR_FLAT_LEAN := 0.75
+const AVATAR_TOOL_SCALE := 2.1
+## Longue-vue : focale (degrés), et temps pour la porter à l'œil (s).
+const SPYGLASS_FOV := 18.0
+const SPYGLASS_RAISE_TIME := 0.22
 ## Écharpe : raideur et amortissement du ressort de ses pans (par seconde),
 ## vitesse (blocs/s) qui les soulève à l'horizontale.
 const AVATAR_SCARF_STIFFNESS := 60.0

@@ -4,9 +4,13 @@ extends Node3D
 ## 1 à 9 ou molette = choisir la case de la barre, la 9 étant le totem).
 ## Attaché à la caméra de tête (l'œil) ; en troisième personne, le réticule
 ## vise le long du rayon de la caméra courante, la portée comptée depuis
-## l'œil (aim_ray). Rien n'est visé en mode photo. Porte aussi la barre de
-## blocs (Hotbar), que le joueur arrange depuis le sac et que le serveur
+## l'œil (aim_ray). Rien n'est visé en mode photo. Porte aussi la barre
+## (Hotbar), que le joueur arrange depuis le sac et que le serveur
 ## sauvegarde.
+##
+## Ce qu'on tient est un bloc ou un objet (held_entry) ; tout ce qui parle de poser ne
+## regarde que le bloc (held_block : AIR avec un objet en main). Clic droit avec un
+## objet : il sert (use_item), ou l'on dit pourquoi non ; rien ne se pose.
 ##
 ## Le client ne modifie jamais le monde de lui-même : il demande au serveur
 ## (RPC). Un client distant applique quand même le changement tout de suite
@@ -29,6 +33,8 @@ extends Node3D
 ## réticule. Clic gauche la frappe (un clic, un coup), E en approche la main
 ## (Player.interact) ; rien n'est prédit, le serveur décide.
 
+## Le joueur s'est servi de l'objet qu'il tient (GestureLessons.EAT, LOOK_FAR).
+signal item_used(gesture: String)
 signal selection_changed(slot: int)
 ## La barre a changé (bloc ajouté, case réglée depuis le sac, barre reçue).
 signal hotbar_changed
@@ -58,6 +64,11 @@ enum InHand { READY, OTHER_SLOT, BAG_ONLY, NOTHING }
 const NOTHING_TEXT := "Rien à poser : prends d'abord un bloc ({break_block})."
 const OTHER_SLOT_TEXT := "Tu n'as rien en main : choisis un bloc de ta barre ({slot_1} à {slot_9})."
 const BAG_ONLY_TEXT := "Rien à poser dans ta barre : ouvre ton sac ({toggle_bag}) et choisis un bloc."
+## Clic droit avec un objet en main qui n'a rien à faire là.
+## Ce que fait le clic droit avec un objet en main, par usage (Items.act_of).
+const USES := {WS.ITEM_ACT_EAT: &"_use_eat", WS.ITEM_ACT_LOOK_FAR: &"_use_look_far"}
+const NOT_PLACED_TEXT := "« %s » ne se pose pas : pour bâtir, choisis un bloc ({slot_1} à {slot_9})."
+const NO_APPETITE_TEXT := "« %s » : ici, on n'a pas besoin de manger. Les bêtes, elles, aiment bien ({interact})."
 const OWN_PLACE_TEXT := "Tu te tiens là où le bloc irait : recule un peu."
 const FULL_TEXT := "Tu portes déjà %d × %s : ton sac n'en prend pas plus."
 const BOTTOM_TEXT := "Le fond du monde ne se prend pas."
@@ -122,13 +133,14 @@ var _hotbar_dirty := false
 ## refus pendant ce clic (remis à zéro à chaque nouvel appui).
 var _explained_block: Variant = null
 var _hotbar_sync_timer := 0.0
-## Bloc tenu (case choisie) déjà envoyé au serveur (-1 : rien encore), délai
+## Contenu de la case choisie déjà envoyé au serveur (null : rien encore), délai
 ## avant le prochain envoi permis.
-var _held_sent := -1
+var _held_sent: Variant = null
 var _held_timer := 0.0
 ## Outil du sac qui sert dans le geste qu'on vient d'envoyer ("" : la main) :
 ## seulement pour le montrer (FirstPersonArms), le serveur décide de son effet.
 var gesture_tool := ""
+var _looking := false
 var _target_beast: AnimalView
 var _waters: RaftWaters # l'eau autour des radeaux, pour y bâtir
 ## Prises et poses demandées au serveur dont l'effet n'est pas encore venu dans
@@ -169,8 +181,15 @@ func setup_hotbar(slots: Variant, inventory: Inventory) -> void:
 	hotbar_changed.emit()
 
 
-func get_selected_block() -> int:
+## Ce que contient la case choisie : AIR, un id de bloc ou une clé d'objet.
+func get_selected() -> Variant:
 	return hotbar.slots[selected_slot]
+
+
+## Le bloc de la case choisie, AIR si elle est vide ou contient un objet.
+func get_selected_block() -> int:
+	var entry: Variant = get_selected()
+	return entry if entry is int else Blocks.AIR
 
 
 func select_slot(slot: int) -> void:
@@ -180,19 +199,19 @@ func select_slot(slot: int) -> void:
 
 ## Molette : la place suivante (`way` 1) ou d'avant (-1) où il y a de quoi poser ; les
 ## autres ne se montrent pas dans la barre. Il y a toujours le totem.
+## Un objet que l'on a s'y prend comme un bloc.
 func step_slot(way: int) -> void:
 	for i in WS.HOTBAR_SIZE:
 		var slot := posmod(selected_slot + way * (i + 1), WS.HOTBAR_SIZE)
-		var id := hotbar.slots[slot]
-		if id != Blocks.AIR and (Blocks.is_unlimited(id) or _inventory.has(id)):
+		if not Hotbar.is_empty_entry(Hotbar.shown_in_hand(hotbar.slots[slot], _inventory)):
 			select_slot(slot)
 			return
 
 
-## Met le bloc `id` (ou AIR pour vider) dans la case choisie (depuis le sac).
-## Renvoie false si rien n'a changé (case du totem, bloc non posable…).
-func assign_to_selected(id: int) -> bool:
-	if not hotbar.assign(selected_slot, id):
+## Met le bloc ou l'objet `entry` (ou AIR pour vider) dans la case choisie (depuis le
+## sac). Renvoie false si rien n'a changé (case du totem, bloc non posable, matière…).
+func assign_to_selected(entry: Variant) -> bool:
+	if not hotbar.assign(selected_slot, entry):
 		return false
 	_mark_hotbar_dirty()
 	hotbar_changed.emit()
@@ -248,8 +267,8 @@ func _is_done(a: Dictionary) -> bool:
 
 
 ## L'inventaire vient de changer : si c'est l'effet d'une prise ou d'une pose
-## demandée, elle est faite. Un bloc pris la main vide (case choisie sans rien à
-## poser, donc jamais celle du totem) amène sa case dans la main, comme la
+## demandée, elle est faite. Un bloc pris la main vide (case choisie sans bloc ni objet
+## que l'on ait, donc jamais celle du totem) amène sa case dans la main, comme la
 ## molette le ferait : le clic droit le pose aussitôt.
 ## Une demande refusée n'attend plus rien : le monde n'est pas dans l'état
 ## qu'elle devait laisser (en solo, il n'a pas changé ; chez un client distant,
@@ -280,8 +299,8 @@ func _settle_asked() -> void:
 	if settled["way"] < 0:
 		block_placed.emit(id, first)
 		return
-	if held_block() == Blocks.AIR and hotbar.slots.has(id):
-		select_slot(hotbar.slots.find(id))
+	if is_hand_empty() and hotbar.find(id) >= 0:
+		select_slot(hotbar.find(id))
 	block_taken.emit(id, first)
 
 
@@ -289,8 +308,8 @@ func _settle_asked() -> void:
 func in_hand() -> InHand:
 	if held_block() != Blocks.AIR:
 		return InHand.READY
-	for id in hotbar.slots:
-		if _can_place_from(id):
+	for entry: Variant in hotbar.slots:
+		if entry is int and _can_place_from(entry):
 			return InHand.OTHER_SLOT
 	for id: int in Blocks.PLACEABLE:
 		if _can_place_from(id):
@@ -473,7 +492,7 @@ func aims_deck_edge() -> bool:
 ## Case de la barre d'où prolonger un pont, -1 s'il n'y en a pas.
 func deck_slot() -> int:
 	for i in hotbar.slots.size():
-		if Blocks.is_deck(hotbar.slots[i]) and _can_place_from(hotbar.slots[i]):
+		if hotbar.slots[i] is int and Blocks.is_deck(hotbar.slots[i]) and _can_place_from(hotbar.slots[i]):
 			return i
 	return -1
 
@@ -527,28 +546,41 @@ func _process(delta: float) -> void:
 		if _hotbar_sync_timer <= 0.0:
 			flush_hotbar_sync()
 	_held_timer -= delta
-	if _held_timer <= 0.0 and get_selected_block() != _held_sent:
+	if _held_timer <= 0.0 and not Items.same_entry(get_selected(), _held_sent):
 		_send_held()
 
 
-## Bloc vu dans la main de son Passeur : la case choisie si on en a (ou s'il
-## est illimité), sinon rien ; même règle que le serveur (ServerPlayer.held_block).
+## Ce qu'on voit dans la main de son Passeur : le bloc (id) ou l'objet (clé) de la case
+## choisie si on en a, sinon AIR ; même règle que le serveur (ServerPlayer.held_entry).
+func held_entry() -> Variant:
+	return Hotbar.shown_in_hand(get_selected(), _inventory)
+
+
+## Le bloc en main ; AIR si elle est vide, ou si elle tient un objet.
 func held_block() -> int:
-	var id := get_selected_block()
-	if id == Blocks.AIR or _inventory == null:
-		return Blocks.AIR
-	return id if Blocks.is_unlimited(id) or _inventory.has(id) else Blocks.AIR
+	var entry: Variant = held_entry()
+	return entry if entry is int else Blocks.AIR
+
+
+## L'objet en main (clé), "" si elle est vide, ou si elle tient un bloc.
+func held_item() -> String:
+	var entry: Variant = held_entry()
+	return entry if entry is String else ""
+
+
+func is_hand_empty() -> bool:
+	return Hotbar.is_empty_entry(held_entry())
 
 
 ## Envoie au serveur la case choisie (au plus une fois par WS.HELD_SYNC_DELAY) :
-## les autres verront ce bloc en main, si on l'a.
+## les autres verront ce bloc ou cet objet en main, si on l'a.
 func _send_held() -> void:
 	if player == null or player.server == null or _inventory == null:
 		return
 	var peer := multiplayer.multiplayer_peer
 	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return
-	_held_sent = get_selected_block()
+	_held_sent = get_selected()
 	_held_timer = WS.HELD_SYNC_DELAY
 	player.server.request_hold.rpc_id(WS.SERVER_PEER_ID, _held_sent)
 
@@ -579,8 +611,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		press_break()
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
+		# Pris par un objet (manger, regarder au loin), l'appui ne pose rien ensuite, même
+		# si l'on passe à un bloc sans relâcher. Lu avant : la dernière bouchée vide la main.
+		var with_item := held_entry() is String
 		press_place()
-		_held_action = HELD_NONE if aims_rock else HELD_PLACE
+		_held_action = HELD_NONE if aims_rock or with_item else HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
 
@@ -918,6 +953,40 @@ func let_go() -> void:
 	_held_action = HELD_NONE
 
 
+## Clic droit avec l'objet `key` en main. Il ne se pose pas : une provision se mange
+## (le serveur décide, et dit pourquoi non) ; le reste dit ce qu'il fait. Toujours une
+## réponse, une fois par appui. Vrai si une demande est partie.
+func use_item(key: String) -> bool:
+	var act := Items.act_of(key)
+	if not USES.has(act):
+		_refuse(NOT_PLACED_TEXT % Items.display_name(key))
+		return false
+	return call(USES[act], key)
+
+
+func _use_eat(key: String) -> bool:
+	if not player.rules.appetite_enabled():
+		_refuse(NO_APPETITE_TEXT % Items.display_name(key))
+		return false
+	player.eat(key)
+	item_used.emit(GestureLessons.EAT)
+	return true
+
+
+## La longue-vue : tant que le bouton est gardé (looks_far), chez soi seulement.
+func _use_look_far(_key: String) -> bool:
+	_looking = true
+	item_used.emit(GestureLessons.LOOK_FAR)
+	return false
+
+
+## Vrai tant que l'on regarde au loin : bouton gardé, longue-vue toujours en main.
+func looks_far() -> bool:
+	_looking = _looking and Input.is_action_pressed("place_block") and player != null and player.takes_game_input() \
+		and Items.act_of(held_item()) == WS.ITEM_ACT_LOOK_FAR
+	return _looking
+
+
 ## Demande au serveur de poser le bloc choisi devant le bloc visé. Rien à poser
 ## (case vide, ou son bloc à 0 : la case le garde, grisé) : on le dit, même sans
 ## rien viser. Bouton gardé, plus rien n'est dit : on vient de poser son dernier
@@ -926,6 +995,8 @@ func try_place() -> bool:
 	var again := _press_tried
 	_press_tried = true
 	var block := held_block()
+	if not held_item().is_empty():
+		return not again and use_item(held_item()) # bouton gardé : une bouchée par appui
 	if block == Blocks.AIR:
 		if not again:
 			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))

@@ -43,6 +43,7 @@ const MONDES := preload("res://tools/ecrans_mondes.gd")
 const SAC := {"waystone:dirt": 12, "waystone:stone": 24, "waystone:log": 5, "waystone:sand": 9, "waystone:planks": 16,
 	"waystone:glass": 4, "waystone:lantern": 2, "waystone:leaves": 7, "waystone:glowmoss": 3, "waystone:clay": 6,
 	"waystone:berries": 4, "waystone:workbench": 1, "waystone:feather": 2, "waystone:seed_cake": 1, "waystone:axe": 1}
+const OBJETS := {"waystone:berry_tart": 2, "waystone:pickaxe": 1, "waystone:spyglass": 1, "waystone:pocket_lantern": 1, "waystone:walking_boots": 1}
 const SAC_A_BORD := {"waystone:sail": 1, "waystone:bunk": 2}
 const MAISON := preload("res://tools/screenshot.gd")
 const RADEAUX := ["radeau", "radeau_bord", "radeau_nuit", "radeau_barre", "radeau_lit", "radeau_couche", "radeau_carte", "radeau_sac", "radeau_carnet"]
@@ -50,7 +51,7 @@ const PASSAGES := ["passage_sac", "passage_sac_permis", "passage_main", "passage
 ## Des bases où aller : [nom, chez qui ("" : à soi), à combien de blocs (x, z)].
 const LIEUX := [["La cabane du haut", "", Vector2i(230, -210)], ["Le moulin", "Léa", Vector2i(-90, 40)], ["La tour de guet", "", Vector2i(-600, -900)],
 	["Le phare", "Léa", Vector2i(30, 410)], ["Le refuge du bout du lac", "Bartholomé", Vector2i(1200, 80)]]
-const BARRE: Array[int] = [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
+const BARRE := [Blocks.DIRT, Blocks.STONE, Blocks.LOG, Blocks.SAND, Blocks.PLANKS, Blocks.GLASS,
 	Blocks.LANTERN, Blocks.TOTEM, Blocks.AIR]
 
 var out := "/tmp"
@@ -218,8 +219,8 @@ func _partie(session: Node) -> void:
 	server.set_world_time(JOUR)
 	me.inventory.load_dict(SAC)
 	server._send_inventory(me)
-	player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
-	server.handle_set_hotbar(WS.SERVER_PEER_ID, PackedInt32Array(BARRE))
+	player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
+	server.handle_set_hotbar(WS.SERVER_PEER_ID, BARRE.duplicate())
 	player.interaction.select_slot(4)
 	me.body.health = 6
 	me.body.appetite = 3
@@ -292,6 +293,27 @@ func _en_jeu(me: ServerPlayer) -> void:
 		await _poser(POSE)
 		await _photo("touches")
 		hud.keys_panel.close()
+	if _veut("sac_objets"): # une barre de blocs et d'objets, et ce qui se porte
+		me.inventory.load_dict(SAC.merged(OBJETS))
+		server._send_inventory(me)
+		var mixte := BARRE.duplicate()
+		mixte[4] = "waystone:axe"
+		mixte[5] = "waystone:berry_tart"
+		mixte[6] = "waystone:spyglass"
+		player.interaction.setup_hotbar(mixte, game.inventory)
+		player.interaction.select_slot(4)
+		player.toggle_worn("waystone:pocket_lantern")
+		await _poser(POSE)
+		await _photo("sac_objets_barre")
+		hud.open_bag()
+		hud.bag_panel.hover("waystone:pocket_lantern")
+		await _poser(POSE)
+		await _photo("sac_objets")
+		hud.bag_panel.close_bag()
+		player.toggle_worn("waystone:pocket_lantern")
+		me.inventory.load_dict(SAC)
+		server._send_inventory(me)
+		player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
 	if _veut("sac"):
 		hud.open_bag()
 		hud.bag_panel.hover("waystone:seed_cake")
@@ -368,7 +390,7 @@ func _passages(me: ServerPlayer) -> void:
 	if _veut("passage_main"):
 		me.inventory.load_dict({"waystone:passage_stone": 2})
 		server._send_inventory(me)
-		var barre := PackedInt32Array(BARRE)
+		var barre := BARRE.duplicate()
 		barre[0] = Blocks.PASSAGE_STONE
 		player.interaction.setup_hotbar(barre, game.inventory)
 		player.interaction.select_slot(0)
@@ -377,7 +399,7 @@ func _passages(me: ServerPlayer) -> void:
 		await _photo("passage_main")
 		me.inventory.load_dict(SAC)
 		server._send_inventory(me)
-		player.interaction.setup_hotbar(PackedInt32Array(BARRE), game.inventory)
+		player.interaction.setup_hotbar(BARRE.duplicate(), game.inventory)
 	server._set_block(place, Blocks.PASSAGE_STONE)
 	await _cartes_lues() # l'annonce des pierres de passage, à sa première base
 	await _placer(Vector2(place.x + 0.5, place.z - 2.2), Vector3(place) + Vector3(0.5, 0.5, 0.5))
@@ -556,7 +578,7 @@ func _radeau(me: ServerPlayer) -> void:
 		sac.merge(SAC_A_BORD)
 		me.inventory.load_dict(sac)
 		server._send_inventory(me)
-		var barre := PackedInt32Array(BARRE)
+		var barre := BARRE.duplicate()
 		barre[0] = Blocks.SAIL
 		barre[1] = Blocks.BUNK
 		player.interaction.setup_hotbar(barre, game.inventory)

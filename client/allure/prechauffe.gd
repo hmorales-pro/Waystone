@@ -55,9 +55,9 @@ func _ready() -> void:
 			add_child(r)
 			r.global_position = _joueur.global_position
 	# Ce que l'on tient, en main ou au bout du bras.
-	for id: int in [Blocks.PLANKS, Blocks.LANTERN]:
+	for id: Variant in [Blocks.PLANKS, Blocks.LANTERN, "waystone:axe"]:
 		var tenu := MeshInstance3D.new()
-		tenu.mesh = MatterMesh.mesh(id)
+		tenu.mesh = ItemMesh.of(id)
 		add_child(tenu)
 		tenu.global_position = _joueur.global_position
 	var repere := TargetMarker.new()

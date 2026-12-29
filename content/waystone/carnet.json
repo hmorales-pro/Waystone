@@ -264,15 +264,33 @@
 		},
 		"waystone:axe": {
 			"name": "Hache",
-			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup, et l'arbre se couche. Elle reste dans le sac et ne s'use jamais.",
+			"text": "Un bois tombé, une lame de pierre, deux planches. Un coup, et l'arbre se couche. En main ou au fond du sac, elle sert pareil et ne s'use jamais.",
 			"hint": "Le bois que perd un cerf ferait un bon manche.",
 			"log": "Emmanché la première hache."
 		},
 		"waystone:pickaxe": {
 			"name": "Pioche",
-			"text": "La main suffit à la pierre ; avec une pioche, le bloc de derrière vient aussi. Elle reste dans le sac et ne s'use jamais.",
+			"text": "La main suffit à la pierre ; avec une pioche, le bloc de derrière vient aussi. En main ou au fond du sac, elle sert pareil et ne s'use jamais.",
 			"hint": "Un bois de mue, de la pierre taillée : la roche se creuserait deux fois plus vite.",
 			"log": "Emmanché la première pioche."
+		},
+		"waystone:spyglass": {
+			"name": "Longue-vue",
+			"text": "Deux verres au bout d'une planche roulée. Le large, les cimes, un ami sur l'autre rive : tout se rapproche.",
+			"hint": "Deux verres l'un derrière l'autre, et ce qui est loin l'est moins.",
+			"log": "Regardé au loin dans la première longue-vue."
+		},
+		"waystone:pocket_lantern": {
+			"name": "Lanterne de poche",
+			"text": "Une petite lanterne pendue à la ceinture par un bout de bois de mue. La nuit marche alors avec toi, et tes mains restent libres.",
+			"hint": "Une lanterne, un crochet taillé dans un bois de mue : la nuit, elle te suivrait.",
+			"log": "Accroché la première lanterne de poche."
+		},
+		"waystone:walking_boots": {
+			"name": "Bottes de marche",
+			"text": "Doublées de toison, à grosse semelle. Une marche d'un bloc se monte sans y penser ; pas deux.",
+			"hint": "Deux toisons, et les pieds ne craindraient plus les cailloux.",
+			"log": "Lacé les premières bottes de marche."
 		},
 		"waystone:baked_egg": {
 			"name": "Œuf cuit",

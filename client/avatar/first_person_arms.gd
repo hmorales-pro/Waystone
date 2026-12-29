@@ -36,9 +36,11 @@ extends Node3D
 ## (gestes envoyés au serveur : BlockInteraction.action_sent), main qui
 ## sort de l'écran par la droite au changement de case, brasse à la nage.
 ##
-## Outil (jalon 10) : quand un outil du sac sert sur le bloc visé, il remplace
-## le bloc tenu dans la main le temps du geste (ToolMesh). Affichage chez soi
-## seulement : son effet est décidé par le serveur (ToolEffects).
+## Outil : quand un outil du sac sert sur le bloc visé, il remplace ce qui est tenu
+## le temps du geste (ToolMesh) ; celui que l'on a pris en main y reste, dans le poing,
+## comme la longue-vue (ItemMesh.in_fist). Son effet est décidé par le serveur
+## (ToolEffects). Une provision en main monte à la bouche avec elle ; la longue-vue
+## monte à l'œil, puis le bras s'efface (look).
 
 const VIEWMODEL_SHADER := preload("res://client/avatar/viewmodel.gdshader")
 
@@ -123,6 +125,8 @@ const SHARE_MIN := 0.001
 ## à l'élan et plus au coup qu'à main nue (rad).
 const HAND_TOOL := Vector3(0.0, 0.0, 1.35)
 const TOOL_SHIFT := Vector3(0.03, 0.0, 0.0)
+## La longue-vue monte devant l'œil.
+const LOOK_LIFT := Vector3(-0.1, 0.12, 0.06)
 const TOOL_RAISE_WRIST := 0.15
 const TOOL_STRIKE_WRIST := -0.75
 ## Allure lissée (par seconde) : balancement et nage qui s'installent.
@@ -132,8 +136,8 @@ const BLEND := 8.0
 const LIGHT_DIRECTION_DOT := 0.99999
 
 var appearance := {}
-## Bloc affiché dans la main (Blocks.AIR : main vide).
-var held := Blocks.AIR
+## Ce qui est affiché dans la main : id de bloc ou clé d'objet (Blocks.AIR : main vide).
+var held: Variant = Blocks.AIR
 
 var _lens: Node3D
 var _frame: Node3D
@@ -158,7 +162,9 @@ var _left_part := 0.0
 var _material: ShaderMaterial
 var _hand_material: ShaderMaterial
 var _fp_parts := {}
-var _wanted_held := Blocks.AIR
+var _wanted_held: Variant = Blocks.AIR
+## L'outil du geste en cours, avant que la main ne reprenne celui qu'elle tient.
+var _gesture_tool := ""
 var _gesture := 0
 var _gesture_t := 1.0
 ## Changement de case : fraction (1 : fini).
@@ -321,12 +327,26 @@ func _refresh_layout() -> void:
 
 # --- Bloc tenu --------------------------------------------------------------------
 
-## Bloc tenu (BlockInteraction.held_block) : s'il change, la main sort de
-## l'écran et revient avec le nouveau.
-func set_held(id: int) -> void:
-	_wanted_held = id
-	if id != held and _switch_t >= 1.0:
+## Ce qui est tenu (BlockInteraction.held_entry) : s'il change, la main sort de
+## l'écran et revient avec le nouveau ; la dernière bouchée se finit d'abord.
+func set_held(entry: Variant) -> void:
+	_wanted_held = entry
+	if not Items.same_entry(entry, held) and _switch_t >= 1.0 and not _eats_held():
 		_switch_t = 0.0
+
+
+## Il mange, et c'est ce qu'il tient.
+func _eats_held() -> bool:
+	return current_gesture() == WS.GESTURE_EAT and held is String and Items.food_value(held) > 0
+
+
+func _holds() -> bool:
+	return not Hotbar.is_empty_entry(held)
+
+
+## Vrai si ce qu'il tient repose dans sa paume (pas dans son poing).
+func _in_palm() -> bool:
+	return _holds() and not ItemMesh.in_fist(held)
 
 
 ## Changement de case de la barre : la main sort puis revient.
@@ -336,12 +356,17 @@ func start_switch() -> void:
 		_switch_t = 0.0
 
 
-func _show_held(id: int) -> void:
-	held = id
-	_set_block_shown(id != Blocks.AIR)
+func _show_held(entry: Variant) -> void:
+	held = entry
+	_set_block_shown(_in_palm())
 	_set_hand_mesh()
-	if id != Blocks.AIR:
-		_held.mesh = MatterMesh.mesh(id)
+	if _in_palm():
+		_held.mesh = ItemMesh.of(entry)
+	elif _holds() and _tool_left <= 0.0:
+		_show_tool(entry)
+		_tool_share = 1.0 # elle vient d'en bas avec lui
+	elif _tool_left <= 0.0:
+		_tool_share = 0.0
 
 
 ## Main ouverte sous le bloc tenu, au repos sans bloc, fermée sur un outil
@@ -349,12 +374,11 @@ func _show_held(id: int) -> void:
 func _set_hand_mesh(grips: bool = false) -> void:
 	if _fp_parts.is_empty():
 		return
-	var hand := ArmMesh.HOLD if held != Blocks.AIR else ArmMesh.REST
+	var hand := ArmMesh.HOLD if _in_palm() else ArmMesh.REST
 	_hand_mesh.mesh = _fp_parts[ArmMesh.GRIP if grips else hand]
 
 
-## Outil `key` prêt dans la main ("" : aucun) ; il ne s'y montre que le temps
-## d'un geste (_tool_share).
+## Outil `key` prêt dans la main ("" : aucun), montré selon _tool_share.
 func _show_tool(key: String) -> void:
 	if key == tool:
 		return
@@ -378,7 +402,9 @@ func play_gesture(gesture: int, with_tool: String = "") -> void:
 	_tool_left = 0.0
 	if not with_tool.is_empty():
 		_tool_left = AvatarMotion.gesture_time(gesture) + WS.FP_TOOL_LINGER
-		_show_tool(with_tool)
+		_gesture_tool = with_tool
+		if _tool_share <= 0.5 or tool.is_empty():
+			_show_tool(with_tool)
 	if gesture == _gesture and _gesture_t < Passeur.GESTURE_RESTART:
 		return
 	_gesture = gesture
@@ -414,9 +440,18 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	if _switch_t < 1.0:
 		_switch_t = minf(_switch_t + delta / WS.FP_ARMS_SWITCH_TIME, 1.0)
 	_tool_left = maxf(_tool_left - delta, 0.0)
-	_tool_share = move_toward(_tool_share, 1.0 if _tool_left > 0.0 else 0.0, delta / WS.FP_TOOL_SWITCH_TIME)
+	# L'outil du geste, sinon celui qu'il tient ; un autre : le premier s'efface d'abord.
+	var fist := _gesture_tool if _tool_left > 0.0 else (str(held) if _holds() and not _in_palm() else "")
+	if not fist.is_empty() and fist != tool:
+		_tool_share = move_toward(_tool_share, 0.5, delta / WS.FP_TOOL_SWITCH_TIME)
+		if _tool_share <= 0.5:
+			_show_tool(fist)
+	else:
+		_tool_share = move_toward(_tool_share, 0.0 if fist.is_empty() else 1.0, delta / WS.FP_TOOL_SWITCH_TIME)
+	if _switch_t >= 1.0 and not Items.same_entry(held, _wanted_held) and not _eats_held():
+		_switch_t = 0.0
 	# Au plus bas, le nouveau bloc arrive dans la main.
-	if _switch_t >= 0.5 and held != _wanted_held:
+	if _switch_t >= 0.5 and not Items.same_entry(held, _wanted_held) and not _eats_held():
 		_show_held(_wanted_held)
 	set_light(m.get("sun_direction", _sun_direction), 1.0 if m.get("sun_visible", true) else 0.0,
 		WS.FP_ARMS_COVER_SHADE if m.get("covered", false) else 1.0, WS.FP_ARMS_SHADE_SPEED * delta)
@@ -426,6 +461,8 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	_bob["swim"] = _swim
 	_bob["lower"] = sin(PI * _switch_t) if _switch_t < 1.0 else 0.0
 	_bob["tool"] = _tool_share
+	_bob["fed"] = _eats_held()
+	_bob["look"] = m.get("look", 0.0)
 	_bob["hoist"] = m.get("hoist", 0.0)
 	_see_edge(m)
 	_apply_pose(pose(current_gesture(), _gesture_t, _bob))
@@ -459,7 +496,8 @@ func light_state() -> Dictionary:
 ## (fraction du geste), et `bob` : time (s), phase (cycle de pas, 0 à 1),
 ## stride (allure de marche, 0 à 1), swim (nage, 0 à 1), lower (main
 ## sortie au changement de case, 0 à 1), tool (0 : le bloc tenu dans la main,
-## 1 : un outil, entre les deux l'échange). Rend {"hand" : où est le poignet,
+## 1 : un outil, entre les deux l'échange), fed (il mange ce qu'il tient : on le voit
+## jusqu'à la bouche), look (la longue-vue monte à l'œil, 0 à 1). Rend {"hand" : où est le poignet,
 ## "tilt" : bascule du bras (rad), "wrist" : poignet cassé vers l'arrière
 ## (positif) ou vers l'avant (rad), "held" : part affichée du bloc tenu
 ## (AvatarMotion.held_share), "tool" : celle de l'outil, "grip" : l'échange,
@@ -518,9 +556,9 @@ static func pose(gesture: int, t: float, bob: Dictionary) -> Dictionary:
 			gw = PLACE_WRIST * u
 		hand += g * w * (1.0 - flat)
 		wrist += gw * w * (1.0 - flat)
-	hand += SWITCH_DROP * lower + TOOL_SHIFT * tool_part * (1.0 - flat)
+	hand += SWITCH_DROP * lower + TOOL_SHIFT * tool_part * (1.0 - flat) + LOOK_LIFT * smoothstep(0.0, 1.0, float(bob.get("look", 0.0)))
 	# Échange : le bloc rapetisse, puis l'outil grandit à sa place.
-	var in_hand := AvatarMotion.held_share(gesture, t)
+	var in_hand := 1.0 if bob.get("fed", false) else AvatarMotion.held_share(gesture, t)
 	return {"hand": hand, "tilt": tilt, "wrist": wrist, "held": _shown_share(in_hand * (1.0 - 2.0 * tool_part) * (1.0 - flat)),
 		"tool": _shown_share(in_hand * (2.0 * tool_part - 1.0) * (1.0 - flat)), "grip": tool_part, "flat": flat}
 
@@ -545,14 +583,14 @@ func _apply_pose(p: Dictionary) -> void:
 	# tournée vers le centre (main vide, outil), poignet cassé selon le geste.
 	var grip := float(p.get("grip", 0.0)) if not tool.is_empty() else 0.0
 	_set_hand_mesh(grip >= 0.5)
-	var turn := (HAND_HOLD if held != Blocks.AIR else HAND_REST).lerp(HAND_TOOL, grip).lerp(HAND_FLAT, float(p.get("flat", 0.0)))
+	var turn := (HAND_HOLD if _in_palm() else HAND_REST).lerp(HAND_TOOL, grip).lerp(HAND_FLAT, float(p.get("flat", 0.0)))
 	_hand.position = wrist
 	_hand.basis = Basis.looking_at(along, Vector3.UP) * Basis.from_euler(turn + Vector3(wrist_turn, 0.0, 0.0))
 	var tool_share := float(p.get("tool", 0.0)) if not tool.is_empty() else 0.0
 	_tool.visible = tool_share > 0.0
 	if tool_share > 0.0:
 		_tool.transform = Transform3D(Basis.from_scale(Vector3.ONE * tool_share), ArmMesh.GRIP_AT)
-	var share := float(p.get("held", 1.0)) if held != Blocks.AIR else 0.0
+	var share := float(p.get("held", 1.0)) if _in_palm() else 0.0
 	_set_block_shown(share > 0.0)
 	_hold_edge()
 	if share <= 0.0:

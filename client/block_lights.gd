@@ -19,6 +19,9 @@ class Source:
 	var id: int
 	var cell: Vector3i
 	var raft: Raft
+	## Passeur qui la porte à la ceinture (null : un bloc), et sa part de cette lumière.
+	var carrier: Passeur
+	var part := 1.0
 
 	func _init(p_id: int, p_cell: Vector3i, p_raft: Raft = null) -> void:
 		id = p_id
@@ -27,6 +30,8 @@ class Source:
 
 	## Où est, dans le monde, ce qui est à `offset` du coin de sa case.
 	func place(offset: Vector3) -> Vector3:
+		if carrier != null:
+			return carrier.lamp_place() if is_instance_valid(carrier) else Vector3(cell)
 		return Vector3(cell) + offset if raft == null else raft.global_transform * (Vector3(cell) + offset + raft.cell_offset())
 
 	## Où est sa lumière : celle d'une vasque est au-dessus de son eau, pas dans la pierre.
@@ -40,6 +45,9 @@ var player: Node3D
 ## Rayons et allumages des pierres de chemin (posés par la partie) : la
 ## lumière d'une pierre qui s'allume monte avec sa spirale.
 var beams: WaystoneBeams
+
+## Ceux qui portent une lanterne (posé par la partie) : () -> Array[Passeur], soi en tête.
+var carriers := Callable()
 
 var _lights: Array[OmniLight3D] = []
 ## Halo de chaque lumière (style mid-poly), et s'il est allumé avec elle
@@ -56,6 +64,7 @@ var _known := {}
 var _light_ids: Array[int] = Blocks.light_sources()
 var _scan_pos := Vector3.INF
 var _scan_rafts := {} # id de radeau -> où il était au dernier relevé (Transform3D)
+var _scan_carriers := {} # Passeur -> où il était au dernier relevé
 var _timer := 0.0
 var _dirty := true
 
@@ -96,7 +105,7 @@ func _process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = WS.LIGHT_UPDATE_INTERVAL
-		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _has_lit_raft_moved():
+		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _has_lit_raft_moved() or _is_dark() and _have_carriers_moved():
 			_dirty = true
 	if _dirty:
 		refresh()
@@ -108,10 +117,38 @@ func _process(delta: float) -> void:
 ## Une lampe suit le radeau qui la porte ; rien n'est redit d'un radeau immobile.
 func _follow_rafts() -> void:
 	for i in _sources.size():
-		if _sources[i].raft != null and is_instance_valid(_sources[i].raft):
+		var s := _sources[i]
+		if is_instance_valid(s.raft) or is_instance_valid(s.carrier):
 			var at := _sources[i].lamp()
 			if not _lights[i].position.is_equal_approx(at):
 				_lights[i].position = at
+
+
+## Lanternes portées à montrer : la sienne, puis celles des plus proches, autant que le
+## permet le réglage de qualité. Elles ne comptent pour aucune règle.
+func _lit_carriers() -> Array[Passeur]:
+	var out: Array[Passeur] = []
+	if not carriers.is_valid():
+		return out
+	for p: Passeur in carriers.call():
+		if p.global_position.distance_to(player.global_position) <= WS.BLOCK_LIGHT_VIEW and Equipment.light(p.worn) > 0.0:
+			out.append(p)
+	var from := player.global_position
+	var mine := 1 if not out.is_empty() and player.is_ancestor_of(out[0]) else 0
+	var others := out.slice(mine)
+	others.sort_custom(func(a: Passeur, b: Passeur) -> bool:
+		return a.global_position.distance_squared_to(from) < b.global_position.distance_squared_to(from))
+	return out.slice(0, mine) + others.slice(0, VisualSettings.get_value("carried_lights"))
+
+
+func _have_carriers_moved() -> bool:
+	var lit := _lit_carriers()
+	if lit.size() != _scan_carriers.size():
+		return true
+	for p in lit:
+		if not _scan_carriers.has(p) or p.global_position.distance_to(_scan_carriers[p]) > WS.LIGHT_REFRESH_DISTANCE:
+			return true
+	return false
 
 
 ## Radeaux éclairés à portée de vue.
@@ -167,6 +204,13 @@ func refresh() -> void:
 		_scan_rafts[raft.raft_id] = raft.global_transform
 		for cell in raft.shape.lights:
 			all.append(Source.new(raft.shape.cells[cell], cell, raft))
+	_scan_carriers.clear()
+	for p in _lit_carriers():
+		_scan_carriers[p] = p.global_position
+		var s := Source.new(Blocks.LANTERN, Vector3i(p.global_position.floor()))
+		s.carrier = p
+		s.part = Equipment.light(p.worn)
+		all.append(s)
 	all.sort_custom(func(a: Source, b: Source) -> bool:
 		return (a.place(Vector3.ZERO) - from).length_squared() < (b.place(Vector3.ZERO) - from).length_squared())
 	_sources = all.slice(0, WS.MAX_BLOCK_LIGHTS)
@@ -178,12 +222,12 @@ func refresh() -> void:
 		var id := _sources[i].id
 		var def := Blocks.light_of(id)
 		if i < _halo_on.size():
-			_halo_on[i] = Blocks.is_emissive(id)
+			_halo_on[i] = Blocks.is_emissive(id) and _sources[i].carrier == null # sur soi, il voilerait tout
 			MidPolyStyle.fit_halo(_halos[i], id)
 		light.position = _sources[i].lamp()
 		light.light_color = def["color"]
-		light.omni_range = def["range"]
-		_base_energy[i] = def["energy"]
+		light.omni_range = def["range"] * _sources[i].part
+		_base_energy[i] = def["energy"] * _sources[i].part
 	_update_energy()
 
 
@@ -194,7 +238,7 @@ func _update_energy() -> void:
 	var shown := _is_dark()
 	for i in _lights.size():
 		var on := shown and i < _sources.size()
-		var part := beams.glow_part(_sources[i].cell) if on and beams != null and _sources[i].raft == null else 1.0
+		var part := beams.glow_part(_sources[i].cell) if on and beams != null and _sources[i].raft == null and _sources[i].carrier == null else 1.0
 		_lights[i].visible = on and part > 0.0
 		if on:
 			_lights[i].light_energy = _base_energy[i] * factor * part
@@ -218,7 +262,7 @@ func lit_sources() -> Array[Source]:
 func get_sources() -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
 	for s in _sources:
-		if s.raft == null:
+		if s.raft == null and s.carrier == null:
 			out.append(s.cell)
 	return out
 

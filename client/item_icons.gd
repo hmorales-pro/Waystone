@@ -38,6 +38,9 @@ const DEFAULT_COLORS := {
 	"waystone:shell": Color("d9744a"),
 	"waystone:axe": Color("aab0b8"),
 	"waystone:pickaxe": Color("8f979f"),
+	"waystone:spyglass": Color("c08a3e"),
+	"waystone:lantern": Color("ffc95e"),
+	"waystone:boots": Color("a8743f"),
 	"waystone:pouch": Color("b08a5c"),
 }
 ## Couleurs des détails.
@@ -46,6 +49,10 @@ const STEM := Color("e9dcc3")
 const YOLK := Color("f0a93a")
 const FILLING := Color("7a2a4a")
 const HANDLE := Color("8a5f38")
+const IRON := Color("5b5048")
+const SOLE := Color("5a4632")
+const WOOL := Color("efe8da")
+const LENS := Color("bfe0e6")
 const TIE := Color("6b4a2b")
 
 static var _icons := {}
@@ -184,6 +191,26 @@ static func _pieces(shape: String, color: Color) -> Array:
 			_piece(out, _poly([0.08, 0.4, 0.16, 0.24, 0.32, 0.12, 0.52, 0.09, 0.72, 0.18, 0.86, 0.36, 0.92, 0.66, 0.76, 0.46,
 				0.6, 0.33, 0.44, 0.27, 0.26, 0.29]), color)
 			_piece(out, _strip([Vector2(0.24, 0.92), Vector2(0.6, 0.16)], 0.09), HANDLE)
+		"waystone:spyglass":
+			# Trois tubes, du plus fin au plus large, et le verre au bout.
+			_piece(out, _strip([Vector2(0.1, 0.86), Vector2(0.34, 0.66)], 0.13), HANDLE)
+			_piece(out, _strip([Vector2(0.32, 0.68), Vector2(0.58, 0.46)], 0.2), color)
+			_piece(out, _poly([0.46, 0.42, 0.74, 0.14, 0.92, 0.36, 0.62, 0.62]), HANDLE.lightened(0.12))
+			_piece(out, _poly([0.68, 0.16, 0.76, 0.08, 0.98, 0.34, 0.89, 0.41]), color.lightened(0.12))
+			_piece(out, _strip([Vector2(0.82, 0.15), Vector2(0.94, 0.3)], 0.07), LENS)
+		"waystone:lantern":
+			# Un crochet, un toit, le verre qui luit entre deux montants, un pied.
+			_piece(out, _strip([Vector2(0.5, 0.3), Vector2(0.36, 0.2), Vector2(0.42, 0.07), Vector2(0.6, 0.07)], 0.06), HANDLE)
+			_piece(out, _poly([0.32, 0.42, 0.68, 0.42, 0.66, 0.8, 0.34, 0.8]), color)
+			_piece(out, _poly([0.44, 0.52, 0.5, 0.44, 0.56, 0.54, 0.56, 0.72, 0.44, 0.72]), color.lightened(0.6))
+			_piece(out, _poly([0.22, 0.44, 0.38, 0.26, 0.62, 0.26, 0.78, 0.44]), IRON)
+			_piece(out, _poly([0.24, 0.78, 0.76, 0.78, 0.8, 0.92, 0.2, 0.92]), IRON)
+		"waystone:boots":
+			# La paire, de profil : revers de toison, tige, grosse semelle.
+			for x: float in [0.1, -0.13]:
+				_piece(out, _poly([0.3 + x, 0.26, 0.54 + x, 0.26, 0.55 + x, 0.56, 0.8 + x, 0.66, 0.84 + x, 0.82, 0.28 + x, 0.82]), color.darkened(x * 1.4 if x > 0.0 else 0.0))
+				_piece(out, _poly([0.26 + x, 0.8, 0.85 + x, 0.8, 0.84 + x, 0.92, 0.27 + x, 0.92]), SOLE)
+				_piece(out, _poly([0.23 + x, 0.12, 0.61 + x, 0.12, 0.62 + x, 0.32, 0.22 + x, 0.32]), WOOL.darkened(x if x > 0.0 else 0.0))
 		_:
 			_piece(out, _poly([0.38, 0.32, 0.26, 0.12, 0.42, 0.18, 0.5, 0.1, 0.58, 0.18, 0.74, 0.12, 0.62, 0.32]), color)
 			_piece(out, _poly([0.4, 0.3, 0.6, 0.3, 0.8, 0.5, 0.88, 0.72, 0.76, 0.9, 0.5, 0.94, 0.24, 0.9, 0.12, 0.72,

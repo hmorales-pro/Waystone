@@ -16,13 +16,19 @@ var pitch := 0.0
 var inventory := Inventory.new()
 ## Barre de blocs choisie par le joueur (Hotbar.sanitize) : le serveur la
 ## garde seulement pour la sauvegarder, elle ne décide de rien.
-var hotbar := PackedInt32Array(Hotbar.DEFAULT)
+var hotbar := Hotbar.DEFAULT.duplicate()
 ## Entrées de la barre sauvegardée que ce jeu ne sait pas lire
 ## (Hotbar.unknown_entries) : jamais montrées, remises à la sauvegarde.
 var hotbar_unknown := {}
-## Bloc que le joueur a choisi de tenir en main (request_hold) ; ce que les
-## autres voient est held_block() : seulement s'il l'a vraiment.
-var held_choice := Blocks.AIR
+## Ce qu'il a choisi de porter (Equipment : place -> clé d'objet) ; la pièce reste dans son
+## inventaire. `equipment_unknown` : ce que ce jeu ne sait pas porter, gardé tel quel ;
+## `equipment_unread` : ce champ, d'une forme inconnue, null sinon.
+var equipment := {}
+var equipment_unknown := {}
+var equipment_unread: Variant = null
+## Entrée (bloc ou objet) que le joueur a choisi de tenir en main (request_hold) ; ce que les
+## autres voient est held_entry() : seulement s'il l'a vraiment.
+var held_choice: Variant = Blocks.AIR
 ## Radeau sous ses pieds (id, 0 si aucun) et sa position dans le repère de
 ## ce radeau (pieds), relayés aux autres pour l'y afficher (set_raft_position).
 var raft_id := 0
@@ -120,6 +126,11 @@ var structures_wanted := {}
 ## c'est compté (ms). Jamais sauvegardés.
 var _raft_turns: float = WS.RAFT_ACTIONS_BURST
 var _raft_turns_ms := 0
+## Ce que les autres savent de ce qu'il porte (GameServer.tell_worn), et combien de fois on
+## peut encore le leur redire d'ici un instant. Jamais sauvegardés.
+var worn_told := {}
+var _worn_turns: float = WS.EQUIP_TOLD_BURST
+var _worn_turns_ms := 0
 ## Heures (horloge du gardien des bêtes, secondes) des dernières demandes
 ## prises en compte : approcher la main d'une bête, la frapper
 ## (AnimalKeeper.takes_tend_turn, takes_hit_turn). Jamais sauvegardées.
@@ -158,7 +169,7 @@ var _world_step := 0.0 # le dernier, vu du monde
 ## n'est plus jamais réécrit : l'hôte ne doit pas garder le jeton.
 const KNOWN_KEYS: Array[String] = ["nickname", "proof", "token", "position", "yaw",
 	"inventory", "hotbar", "home_base", "journal", "body", "glean", "animal_gifts", "aboard", "home_aboard",
-	"visited_bases", "passages_told", "great"]
+	"visited_bases", "passages_told", "great", "equipment"]
 
 
 ## Deux positions d'un même fichier à moins que ça (blocs) sont la même : un nombre
@@ -218,7 +229,12 @@ func emote_moved() -> bool:
 ## receive_player_joined) : {id, nickname, state, appearance, emote}.
 func network_entry() -> Dictionary:
 	return {"id": peer_id, "nickname": nickname, "state": network_state(), "appearance": appearance,
-		"emote": emote}
+		"emote": emote, "equipment": worn()}
+
+
+## Ce qu'il porte sur lui et que tous voient : ce qu'il a choisi, s'il l'a encore.
+func worn() -> Dictionary:
+	return Equipment.worn(equipment, inventory)
 
 
 ## Vrai si la sauvegarde `data` de ce pseudo peut être reprise avec `p_proof`
@@ -242,6 +258,16 @@ func takes_raft_turn(now_ms: int) -> bool:
 	return true
 
 
+## Vrai si, à l'heure `now_ms`, on peut redire à tous ce qu'il porte (WS.EQUIP_TOLD_…).
+func takes_worn_turn(now_ms: int) -> bool:
+	_worn_turns = minf(_worn_turns + maxi(now_ms - _worn_turns_ms, 0) / 1000.0 * WS.EQUIP_TOLD_RATE, WS.EQUIP_TOLD_BURST)
+	_worn_turns_ms = now_ms
+	if _worn_turns < 1.0:
+		return false
+	_worn_turns -= 1.0
+	return true
+
+
 ## Regard reçu du client (valeurs bornées).
 func set_look(p_yaw: float, p_pitch: float) -> void:
 	if is_finite(p_yaw) and is_finite(p_pitch):
@@ -249,22 +275,16 @@ func set_look(p_yaw: float, p_pitch: float) -> void:
 		pitch = clampf(p_pitch, -PI / 2.0, PI / 2.0)
 
 
-## Choix du bloc tenu, reçu du client : un bloc posable (ou illimité, comme
-## le totem) ou AIR ; toute autre valeur vide la main.
-func set_held_choice(id: Variant) -> void:
-	var whole: bool = id is int or (id is float and is_finite(id) and id == floorf(id))
-	var v := int(id) if whole else Blocks.AIR
-	held_choice = v if Blocks.is_valid(v) and (Blocks.is_placeable(v) or Blocks.is_unlimited(v)) else Blocks.AIR
+## Choix de ce qu'il tient, reçu du client : un bloc posable (ou illimité, comme
+## le totem), un objet qui se tient, ou AIR ; toute autre valeur vide la main.
+func set_held_choice(entry: Variant) -> void:
+	held_choice = Hotbar.held_of(entry, inventory.items_registry)
 
 
-## Bloc vu dans sa main par les autres : le bloc choisi s'il en a au moins
-## un (ou s'il est illimité), sinon rien. Le dernier posé, la main se vide.
-func held_block() -> int:
-	if held_choice == Blocks.AIR:
-		return Blocks.AIR
-	if Blocks.is_unlimited(held_choice) or inventory.has(held_choice):
-		return held_choice
-	return Blocks.AIR
+## Ce que les autres voient dans sa main : le bloc (id) ou l'objet (clé) choisi s'il en a
+## au moins un (ou s'il est illimité), sinon AIR. Le dernier posé ou mangé, elle se vide.
+func held_entry() -> Variant:
+	return Hotbar.shown_in_hand(held_choice, inventory)
 
 
 ## Position sur un radeau reçue du client (id, pieds dans son repère), déjà
@@ -309,10 +329,11 @@ func has_waited_enough(now_ms: int) -> bool:
 	return now_ms >= _waits_until_ms
 
 
-## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, bloc tenu,
+## État envoyé aux autres joueurs : [peer_id, position, yaw, pitch, ce qu'il tient
+## (id de bloc ou clé d'objet),
 ## radeau sous ses pieds (0 : aucun), position dans le repère du radeau].
 func network_state() -> Array:
-	return [peer_id, position, yaw, pitch, held_block(), raft_id, raft_local]
+	return [peer_id, position, yaw, pitch, held_entry(), raft_id, raft_local]
 
 
 ## Position des yeux (pour la portée).
@@ -469,6 +490,11 @@ func to_dict() -> Dictionary:
 	}, true)
 	if not visited_unset:
 		d["visited_bases"] = visited.to_save()
+	var on_me := equipment_unknown.merged(equipment, true)
+	if equipment_unread != null and on_me.is_empty():
+		d["equipment"] = equipment_unread
+	elif not on_me.is_empty():
+		d["equipment"] = on_me
 	if body != null:
 		d["body"] = body.to_save()
 	if glean != null:
@@ -529,14 +555,22 @@ func load_dict(d: Dictionary) -> void:
 		inventory.load_dict(inv)
 	hotbar_unknown = {}
 	if d.has("hotbar"):
-		hotbar = Hotbar.sanitize(d["hotbar"])
-		hotbar_unknown = Hotbar.unknown_entries(d["hotbar"])
+		hotbar = Hotbar.sanitize(d["hotbar"], inventory.items_registry)
+		hotbar_unknown = Hotbar.unknown_entries(d["hotbar"], inventory.items_registry)
 	else:
 		# Joueur d'avant la barre réglable : barre par défaut, complétée par
 		# ce qu'il possède déjà.
 		var bar := Hotbar.new()
 		bar.auto_fill(inventory)
 		hotbar = bar.slots
+	var on_me: Variant = d.get("equipment")
+	equipment_unread = null if on_me == null or on_me is Dictionary else SaveData.as_read(on_me)
+	equipment_unknown = Equipment.unknown_entries(on_me, inventory.items_registry)
+	equipment = {}
+	if on_me is Dictionary:
+		for slot: Variant in on_me:
+			if not equipment_unknown.has(slot):
+				equipment[slot] = on_me[slot]
 	home_base = maxi(SaveData.int_of(d.get("home_base")), 0)
 	home_base_unread = null if SaveData.is_number(d.get("home_base")) else SaveData.as_read(d.get("home_base"))
 	saved_aboard = aboard_of(d.get("aboard"), d.get("position"))

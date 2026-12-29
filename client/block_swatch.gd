@@ -1,9 +1,11 @@
 class_name BlockSwatch
 extends Control
 ## Pastille d'un bloc dans l'interface (barre, sac, recettes) : son icône
-## (BlockIcons), la matière qu'on tient en main. Vide pour l'air.
+## (BlockIcons), la matière qu'on tient en main. Vide pour l'air. Dans la barre, elle
+## montre aussi un objet (set_entry, ItemIcons).
 
-var block_id := Blocks.AIR
+## Ce qu'elle montre : id de bloc ou clé d'objet.
+var entry: Variant = Blocks.AIR
 var _icon: Texture2D
 
 
@@ -20,10 +22,15 @@ static func create(id: int, size: Vector2) -> BlockSwatch:
 
 ## Affiche le bloc `id` (l'air : pastille vide).
 func set_block(id: int) -> void:
-	if id == block_id and _icon != null:
+	set_entry(id)
+
+
+## Affiche une entrée, bloc ou objet.
+func set_entry(p_entry: Variant) -> void:
+	if Items.same_entry(p_entry, entry) and _icon != null:
 		return
-	block_id = id
-	_icon = BlockIcons.icon(id)
+	entry = p_entry
+	_icon = BlockIcons.icon(entry) if entry is int else ItemIcons.icon(str(entry))
 	queue_redraw()
 
 

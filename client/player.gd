@@ -17,6 +17,8 @@ signal notice_requested(text: String)
 signal emoted(key: String)
 ## Il demande à fabriquer.
 signal crafting
+## Ce qu'il porte sur lui a changé (Equipment, tel que le serveur le confirme).
+signal worn_changed
 
 @export var world: World
 ## Serveur à qui envoyer la position (même nœud sur tous les pairs).
@@ -110,6 +112,9 @@ var _dive_hold := 0.0
 ## Il se hisse hors de l'eau, null sinon ; le bord devant lui, s'il y en a un à prendre
 ## (l'aide le dit), cherché de temps en temps.
 var hoist: Hoist = null
+## Ses bottes de marche, s'il en porte (affichage et geste chez lui seul).
+var boots := Boots.new()
+const BOOTS_OPTION := "bottes"
 var ledge: Hoist = null
 var _ledge_timer := 0.0
 var _ledge_for := 0.0 # depuis combien de secondes un bord se prend (_time_ledge)
@@ -214,6 +219,8 @@ func _ready() -> void:
 	camera_rig.player = self
 	add_child(camera_rig)
 	camera_rig.load_preferences()
+	var session := get_node_or_null("/root/Session")
+	boots.on = session == null or session.get_option(BOOTS_OPTION, true) != false
 	set_mouse_captured(true)
 
 
@@ -265,7 +272,7 @@ func _process(delta: float) -> void:
 		_helm_turn = 0.0
 	_was_at_helm = at_helm
 	_ride(delta)
-	avatar.set_held(interaction.held_block())
+	avatar.set_held(interaction.held_entry())
 	var edge := hoist.hands() if hoist != null else PackedVector3Array()
 	avatar.update_motion(delta, {
 		"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
@@ -284,7 +291,7 @@ func _process(delta: float) -> void:
 		if _cover_timer <= 0.0:
 			_cover_timer = WS.FP_ARMS_COVER_INTERVAL
 			_exposure = light_exposure()
-		arms.set_held(interaction.held_block())
+		arms.set_held(interaction.held_entry())
 		arms.update_motion(delta, {
 			"velocity": Vector3.ZERO if at_helm or waiting_for_terrain else velocity,
 			"on_ground": waiting_for_terrain or is_on_floor(),
@@ -293,6 +300,7 @@ func _process(delta: float) -> void:
 			"hoist": hoist.part() if hoist != null else 0.0,
 			"edge": edge,
 			"view": camera.global_transform,
+			"look": camera_rig.look_far,
 			"sun_direction": sun_direction(),
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
@@ -404,7 +412,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_photo_mode() or controls_paused():
 		return
 	if event is InputEventMouseMotion and is_mouse_captured():
-		var turn := look_turn(event)
+		var turn := look_turn(event) * camera_rig.look_scale()
 		rotate_y(-turn.x)
 		head.rotate_x(-turn.y)
 		head.rotation.x = clampf(head.rotation.x, -PI / 2.0 + 0.01, PI / 2.0 - 0.01)
@@ -924,6 +932,32 @@ func craft(key: String, times: int) -> void:
 		server.request_craft.rpc_id(WS.SERVER_PEER_ID, key, times, global_position)
 
 
+## Ce qu'il porte sur lui (place -> clé d'objet).
+func worn() -> Dictionary:
+	return avatar.worn if avatar != null else {}
+
+
+## Reçu du serveur.
+func set_worn(pieces: Variant) -> void:
+	avatar.set_worn(Equipment.worn(pieces))
+	worn_changed.emit()
+
+
+## Les bottes montent les marches d'elles-mêmes, ou pas (case de « Sur moi », profil).
+func set_boots(on: bool) -> void:
+	boots.on = on
+	var session := get_node_or_null("/root/Session")
+	if session != null:
+		session.set_option(BOOTS_OPTION, on)
+
+
+## Demande à porter `key` à sa place, ou à l'ôter s'il l'a déjà sur lui.
+func toggle_worn(key: String) -> void:
+	var slot := Items.wear_of(key)
+	if server != null and not slot.is_empty():
+		server.request_equip.rpc_id(WS.SERVER_PEER_ID, slot, "" if worn().get(slot) == key else key)
+
+
 ## Manger (touche « eat » : la nourriture du sac qui comble le mieux le creux ;
 ## bouton « Manger » du sac : `key`, celle qu'on a choisie). Seulement une
 ## demande : le serveur vérifie, et le Passeur mâche quand receive_body le dit
@@ -1278,6 +1312,8 @@ func _physics_process(delta: float) -> void:
 		if is_on_floor():
 			if jump and not _jump_spent:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
+			elif Equipment.climbs(worn()):
+				velocity.y += boots.lift(self, dir, _is_against(dir), delta, world)
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
 		# Qui saute à bord garde l'élan du radeau : il retombe où il a sauté, et une

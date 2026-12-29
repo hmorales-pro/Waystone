@@ -55,6 +55,8 @@ const BUNK_SLEEP_TOO := "dormir : la nuit passe quand vous dormez tous"
 const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
+const LOOK_FAR_HELP := "garder appuyé : voir loin"
+const EAT_HELP := "manger : %s"
 const HELM_TAKE := "prendre la barre du radeau"
 ## Lâcher la barre : l'ancre ; en avançant, se laisser porter par le courant (Player.lets_drift).
 ## L'aide dit lequel des deux, et c'est ce qui part au serveur.
@@ -1049,12 +1051,20 @@ static func _after_card_ms() -> int:
 	return Time.get_ticks_msec() + int(WS.NOTE_AFTER_CARD_DELAY * 1000.0)
 
 
+## Vrai si l'on a déjà sur soi, ou dans la barre, l'objet `key` qui le demande.
+func _is_put_to_use(key: String) -> bool:
+	return Items.kind(key) == WS.ITEM_KIND_GEAR and (player.interaction.hotbar.find(key) >= 0 or player.worn().values().has(key))
+
+
 func _update_notes_after_card() -> void:
 	if _text_card.visible or is_panel_open():
 		return
 	while _text_queue.is_empty() and not _notes_after_card.is_empty() and Time.get_ticks_msec() >= int(_notes_after_card[0][1]):
 		var note: Array = _notes_after_card.pop_front()
-		if note.size() > 2:
+		if note.size() > 3: # à quoi sert un objet : inutile à qui l'a déjà mis ou rangé
+			if not _is_put_to_use(note[3]):
+				notify(note[0])
+		elif note.size() > 2:
 			queue_text_card(note[2], note[0])
 		else:
 			notify(note[0])
@@ -1188,6 +1198,7 @@ func setup(p_player: Player, p_world: World, p_inventory: Inventory) -> void:
 	breath_gauge.lessons = lessons
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: aim_help.clear_message())
 	player.interaction.refused.connect(_on_aim_refused)
+	player.interaction.item_used.connect(func(gesture: String) -> void: lessons.succeeded(gesture))
 	player.interaction.missed.connect(_on_aim_missed)
 	bag_panel.setup(inventory, player.interaction)
 	player.base_panel_requested.connect(open_base_panel)
@@ -1631,7 +1642,15 @@ func aim_gestures() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var hand := player.interaction
 	var aboard := hand.target_raft != null and player.driving_raft == null
-	if not learning_shown or player.veiled or player.hoist != null or not (hand.aims_block() or aboard) \
+	if not learning_shown or player.veiled or player.hoist != null or player.camera_rig.look_far > 0.0:
+		return out
+	var use := held_use()
+	if not use.is_empty() and player.driving_raft == null and not player.is_resting() and _first_hint().is_empty():
+		if hand.can_take_target() and not lessons.knows(GestureLessons.TAKE):
+			out.append({"keys": ["break_block"], "text": "prendre"})
+		out.append(use)
+		return out
+	if not (hand.aims_block() or aboard) \
 			or not (aboard or _first_hint().is_empty() and held_hint().is_empty()):
 		return out
 	if aboard and learns_deck() and hand.aims_deck_edge():
@@ -1652,6 +1671,17 @@ func aim_gestures() -> Array[Dictionary]:
 			BlockInteraction.InHand.BAG_ONLY:
 				out.append({"keys": ["toggle_bag"], "text": "choisir un bloc à poser"})
 	return out
+
+
+## Ce que fait le clic droit avec l'objet en main, tant que cela s'apprend ; {} sinon.
+func held_use() -> Dictionary:
+	var key := player.interaction.held_item()
+	match Items.act_of(key):
+		WS.ITEM_ACT_LOOK_FAR when not lessons.knows(GestureLessons.LOOK_FAR):
+			return _gesture(["place_block"], LOOK_FAR_HELP)
+		WS.ITEM_ACT_EAT when player.rules.appetite_enabled() and not lessons.knows(GestureLessons.EAT):
+			return _gesture(["place_block"], EAT_HELP % Items.display_name(key))
+	return {}
 
 
 # --- Corps du Passeur (jalon 10, Voyage) -------------------------------------------
@@ -1846,7 +1876,7 @@ func _check_new_items() -> void:
 			# Un outil ne se tient pas en main : sans cette phrase, on cherche comment s'en
 			# servir. Elle attend que le sac se ferme, où on ne la verrait pas.
 			if not Items.use_of(key).is_empty():
-				notify_after_card(KeyLabels.fill(Items.use_of(key)))
+				_notes_after_card.append([KeyLabels.fill(Items.use_of(key)), _after_card_ms(), "", key])
 	remember_current_items()
 
 
@@ -1876,8 +1906,8 @@ static func item_notice(key: String, n: int) -> String:
 
 ## Nom affiché pour la case `i` de la barre.
 func slot_name(i: int) -> String:
-	var id := player.interaction.hotbar.slots[i]
-	return "rien ici (%s : sac)" % KeyLabels.of("toggle_bag") if id == Blocks.AIR else Blocks.get_display_name(id)
+	var entry: Variant = player.interaction.hotbar.slots[i]
+	return "rien ici (%s : sac)" % KeyLabels.of("toggle_bag") if Hotbar.is_empty_entry(entry) else Items.entry_name(entry)
 
 
 ## Compte de chaque place de la barre (pour les tests), "" s'il n'y a rien à compter.
