@@ -18,6 +18,7 @@ func run() -> void:
 	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
 	t._test("géant de mousse : chez le joueur", _test_giant_view)
+	t._test("géant de mousse : --essai-geant, il vient", _test_giant_trial)
 	t._test("géant de mousse : muet tant qu'il ne se montre pas", _test_mute)
 
 
@@ -232,7 +233,7 @@ func _test_nights() -> void:
 		var pts: PackedVector3Array = plan["points"]
 		var from := Vector2(pts[0].x - spot.x, pts[0].z - spot.z).length()
 		var near := GiantNight.closest(pts, Vector2(spot.x, spot.z))
-		if from < 100.0 or from > 142.0 or near < 30.0 or near > 60.0 or not GiantNight.is_hidden(shape, pts[0], eyes, true) or pts.size() > 60:
+		if from < 100.0 or from > 142.0 or near < 16.0 or near > 60.0 or not GiantNight.is_hidden(shape, pts[0], eyes, true) or pts.size() > 60:
 			bad.append([s, from, near, pts.size()])
 		seen += int(GiantNight.sights(shape, eyes[0][0], pts) > 0)
 		for i in range(2, pts.size()):
@@ -240,7 +241,7 @@ func _test_nights() -> void:
 				bad.append([s, "demi-tour", i])
 	t.check(made >= sought - 1 and sought >= 3, "un chemin dans %d forêts sur %d" % [made, sought])
 	t.check(seen >= made - 1, "d'où l'on est, on le voit passer entre les arbres (%d sur %d)" % [seen, made])
-	t.check(bad.is_empty(), "départ à 100-140 blocs, hors de vue ; passage à 30-60 (%s)" % [bad])
+	t.check(bad.is_empty(), "départ à 100-140 blocs, hors de vue ; passage à 16-60 (%s)" % [bad])
 
 
 ## Un endroit en pleine forêt, à découvert ; ZERO s'il n'y en a pas.
@@ -260,9 +261,9 @@ static func _forest_spot(shape: WorldShape, luck: int) -> Vector3:
 
 ## Le serveur, la nuit, et quelqu'un en forêt.
 func _night_server(phase := 0.81) -> GameServer:
-	GreatKeeper.giant_early = true
+	GreatBeasts.early = [GreatBeasts.GIANT]
 	var server := await _ready_server(phase)
-	GreatKeeper.giant_early = false
+	GreatBeasts.early = []
 	var p := ServerPlayer.new(20, "Ana", "")
 	p.arrived = true
 	p.position = _forest_spot(server.world.shape, 1)
@@ -451,8 +452,62 @@ func _test_giant_view() -> void:
 	var field := GreatField.new()
 	field.receive({"key": GreatBeasts.GIANT, "clock": 12.0, "activity": GreatRoute.Activity.MOVING, "route": GreatRoute.standing(Vector3.ONE).to_network(), "walk": walk.to_network()})
 	t.check(field.beasts[GreatBeasts.GIANT]["walk"] != null and field.place(GreatBeasts.GIANT).origin.distance_to(walk.body(walk.moment(field.clock.time)).origin) < 0.01, "sa place est celle de sa marche")
+	field.world = World.new() # sans relief : l'allure de base
+	field.player = Player.new()
+	t.root.add_child(field)
+	field.set_process(false)
+	var me := Node3D.new()
+	me.position = walk.body(walk.moment(30.0)).origin + Vector3(5, 0, 0)
+	t.root.add_child(me)
+	GiantView.prepare(VisualSettings.quality())
+	while field.giant == null:
+		field._keep_giant(0.1)
+		await t.process_frame
+	field.giant.me = me
+	for clock: float in [12.0, 30.0, 45.0, 75.0, 200.0]: # il marche, se penche, repart, s'assied
+		field.giant.play(walk, clock, 0.1)
+		var over := walk.moment(clock).over
+		t.check(field.giant.visible and field.giant.view.mound.visible == over and field.giant.view.body.visible != over, "à %.0f s, dessiné%s" % [clock, " : sa butte" if over else ""])
+	t.check(field.giant._wall.collision_layer == VeinField.BODY_LAYER, "sa butte arrête le joueur")
+	field.giant.play(walk, 30.0, 0.1)
+	t.check(field.giant._wall.collision_layer == 0, "debout, il n'arrête personne")
+	me.position = walk.body(walk.moment(200.0)).origin
+	field.giant.play(walk, 200.0, 0.1)
+	t.check(field.giant._wall.collision_layer == 0, "qui est dessous n'y est pas enfermé")
+	me.position += Vector3(500, 0, 0)
+	field.giant.play(walk, 30.0, 0.1)
+	t.check(not field.giant.visible, "loin, il ne se dessine pas")
 	field.receive({"key": GreatBeasts.GIANT, "clock": 13.0, "route": null})
-	t.check(not field.beasts.has(GreatBeasts.GIANT), "parti : oublié")
+	field._keep_giant(0.1)
+	t.check(not field.beasts.has(GreatBeasts.GIANT) and field.giant == null, "parti : oublié")
+	me.free()
+	field.player.free()
+	field.world.free()
 	field.free()
 	var mound := GiantMesh.mound(3).surface_get_array_index_len(0) / 3
 	t.check(mound > 100 and mound < 1500, "sa butte : %d triangles" % mound)
+
+
+## --essai-geant : déposé en forêt, le soir ; il part vers nous.
+func _test_giant_trial() -> void:
+	var asked := Asked.new()
+	t.check(not GiantTrial.launch(asked, PackedStringArray([DragonTrial.OPTION])) and GiantTrial.number == 0, "sans l'option : rien")
+	t.check(GiantTrial.launch(asked, PackedStringArray([GiantTrial.OPTION])) and asked.with == [GiantTrial.SEED, {WS.RULE_GREAT_BEASTS: true}], "un monde neuf (%s)" % asked.world)
+	t.check(load("res://scenes/main.gd").last_world(PackedStringArray([asked.world, "Ailleurs"])) == "Ailleurs", "jamais proposé à la place du sien")
+	GiantTrial._launched = false
+	t._cleanup_test_world()
+	t._session = t.root.get_node("Session")
+	t._session.start_solo(t.TEST_WORLD, GiantTrial.SEED, WS.RULES_DEFAULT, false, asked.with[1])
+	t._game = load("res://scenes/game.tscn").instantiate()
+	t.root.add_child(t._game)
+	var game: Node = t._game
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 90000 and not (game.great_field != null and game.great_field.giant != null):
+		await t.physics_frame
+	var server: GameServer = game.server
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	t.check(GiantNight.in_forest(server.world.shape, me.position) and not GreatKeeper.is_day(server.world_time), "en forêt, la nuit")
+	t.check(game.great_field.giant != null and server.great_keeper.giant.walk != null, "il marche, et se dessine")
+	t._stop_game()
+	t._cleanup_test_world()
+	t.check(GiantTrial.number == 0 and GreatBeasts.early.is_empty(), "la partie finie, l'essai aussi")

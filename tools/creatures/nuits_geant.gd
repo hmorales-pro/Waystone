@@ -20,6 +20,7 @@ func _initialize() -> void:
 	var seen := 0
 	var bad := 0
 	var slow := 0
+	var waits := []
 	for r: Dictionary in out:
 		forests += int(r.has("spot"))
 		if not r.has("near"):
@@ -28,10 +29,13 @@ func _initialize() -> void:
 			continue
 		made += 1
 		seen += int(r["seen"] > 0)
+		waits.append(r["wait"])
 		slow = maxi(slow, r["ms"])
-		if r["from"] < 99.0 or r["from"] > 143.0 or r["near"] < WS.GREAT_GIANT_PASS_LEAST or r["near"] > WS.GREAT_GIANT_PASS_MOST or not r["hidden"]:
+		if r["from"] < 99.0 or r["from"] > 143.0 or r["near"] < WS.GREAT_GIANT_PASS_CLOSE or r["near"] > WS.GREAT_GIANT_PASS_MOST or not r["hidden"]:
 			bad += 1
 			print("  hors limites : ", r)
+	waits.sort()
+	print("il passe au bout de %.0f s (moitié), %.0f s (neuf sur dix), %.0f s au plus" % [waits[waits.size() / 2], waits[waits.size() * 9 / 10], waits[-1]])
 	print("%d forêts, %d chemins, vu d'où l'on est %d fois ; %d hors limites ; %d ms au plus" % [forests, made, seen, bad, slow])
 	quit(0 if bad == 0 and made >= forests * 9 / 10 else 1)
 
@@ -49,4 +53,5 @@ func _one(s: int) -> Dictionary:
 	var pts: PackedVector3Array = plan["points"]
 	return {"seed": s, "spot": spot, "ms": Time.get_ticks_msec() - t0, "near": GiantNight.closest(pts, Vector2(spot.x, spot.z)),
 		"from": Vector2(pts[0].x - spot.x, pts[0].z - spot.z).length(), "steps": pts.size(), "hidden": GiantNight.is_hidden(shape, pts[0], [[eye, 0.3]], true),
+		"wait": GiantNight.first_near(pts, Vector2(spot.x, spot.z)) * WS.GREAT_GIANT_STEP,
 		"seen": GiantNight.sights(shape, eye, pts)}

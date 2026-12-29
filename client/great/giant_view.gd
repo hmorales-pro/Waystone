@@ -60,6 +60,19 @@ static func _flies(count: int) -> ArrayMesh:
 	return out
 
 
+## De quoi préparer la carte graphique derrière le voile (Prechauffe) : ses deux matières.
+static func specimens(allure: Allure) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = [MeshInstance3D.new(), MeshInstance3D.new()]
+	out[0].mesh = GiantMesh.build(0)
+	out[0].material_override = allure.matiere_geant()
+	out[1].mesh = _flies(6)
+	var swarm := ShaderMaterial.new()
+	swarm.shader = preload("res://client/great/essaim.gdshader")
+	out[1].material_override = swarm
+	out[1].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return out
+
+
 func _init() -> void:
 	_rows.resize(GiantPose.BONES * 3)
 	add_child(body)
@@ -130,7 +143,7 @@ func show_pose(pose: GiantPose, place: Transform3D, delta: float, sway := Vector
 	_swarm.set_shader_parameter("sillage", _trail)
 	_swarm.set_shader_parameter("sortie", out)
 	_swarm.set_shader_parameter("eteint", smoothstep(0.2, 0.9, seat))
-	var around := PackedVector3Array(people.slice(0, 4))
+	var around := PackedVector3Array(people)
 	_swarm.set_shader_parameter("combien", around.size())
 	around.resize(4)
 	_swarm.set_shader_parameter("gens", around)

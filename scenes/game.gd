@@ -228,6 +228,12 @@ func _ready() -> void:
 		dragon_trial.game = self
 		add_child(dragon_trial)
 		local_player_spawned.connect(func(_p: Player) -> void: dragon_trial.begin.call_deferred())
+	if GiantTrial.number > 0:
+		var giant_trial := GiantTrial.new()
+		giant_trial.name = "GiantTrial"
+		giant_trial.game = self
+		add_child(giant_trial)
+		local_player_spawned.connect(func(_p: Player) -> void: giant_trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
 		server.claim_local = Session.claim_local

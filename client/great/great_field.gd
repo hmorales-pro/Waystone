@@ -208,5 +208,7 @@ func _keep_giant(delta: float) -> void:
 			return
 		giant = GiantActor.new()
 		giant.field = self
+		giant.me = player
 		add_child(giant)
+		return
 	giant.play(walk, clock.time, delta)

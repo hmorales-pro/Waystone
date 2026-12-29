@@ -24,6 +24,8 @@ var _task := -1
 var _planned := {}
 var _goal := Vector2.ZERO
 var _arrived := false
+var _sits := false # c'est l'aube : il a choisi où s'asseoir
+var _been: Array[Vector2] = [] # où il est déjà allé cette nuit
 var _night := 0 # celle qu'il marche
 var _visits := {} # clés de ceux qu'il est venu voir cette nuit
 var _heard := {} # clés de ceux à qui son pas a été dit
@@ -113,12 +115,20 @@ func _come() -> void:
 	var who: ServerPlayer = (new_ones if not new_ones.is_empty() else others)[0]
 	_night = night
 	_visits = {who.key: true}
+	_been.clear()
 	var target := who.position
 	var luck := WorldFeatures.hash2(server.world.shape.world_seed, night, roundi(keeper.clock))
-	_goal = GiantNight.goal(server.world.shape, target, _goals(), luck)
+	_goal = _goal_from(target, luck)
 	var to := _goal
 	var steps := _steps_left()
 	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.plan(sites, target, eyes, to, steps, luck))
+
+
+## Où aller depuis `at` : jamais là où il a déjà été, ni tout près.
+func _goal_from(at: Vector3, luck: int) -> Vector2:
+	var goals := _goals().filter(func(g: Vector2) -> bool:
+		return g.distance_to(Vector2(at.x, at.z)) > 80.0 and not _been.any(func(b: Vector2) -> bool: return b.distance_to(g) < 40.0))
+	return GiantNight.goal(server.world.shape, at, goals, luck)
 
 
 func _steps_left() -> int:
@@ -296,8 +306,11 @@ func _lift_left(m: GiantWalk.Moment) -> float:
 func _watch_way(m: GiantWalk.Moment) -> void:
 	var left := walk.points.size() - m.step - 1
 	if _night_left() <= 0.0:
-		_cut(m.step + AHEAD)
+		if not _sits:
+			_sits = true
+			_cut(_seat_rank(m.step + AHEAD))
 		return
+	_sits = false
 	# Bâti, creusé, gardé depuis : il s'arrête avant, et cherche un autre passage.
 	var kept := keeper._kept_rects()
 	for i in range(m.step + AHEAD, mini(m.step + 7, walk.points.size())):
@@ -305,14 +318,29 @@ func _watch_way(m: GiantWalk.Moment) -> void:
 			_cut(i)
 			_arrived = false
 			break
-	if left > REFILL or _arrived or _task >= 0:
+	if left > REFILL or _task >= 0:
 		return
+	if _arrived: # il lui reste de la nuit : il va ailleurs
+		_been.append(_goal)
+		var end := walk.points[walk.points.size() - 1]
+		_goal = _goal_from(end, WorldFeatures.hash2(server.world.shape.world_seed, _night, _been.size()))
+		_arrived = false
 	var points := walk.points.duplicate()
 	var to := _goal
 	var steps := points.size() + _steps_left()
 	if steps <= points.size() + 1:
 		return
 	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
+
+
+## Combien de points garder pour s'asseoir le plus tôt possible, mais sur personne.
+func _seat_rank(from: int) -> int:
+	for count in range(from, mini(from + 6, walk.points.size() + 1)):
+		var at := walk.points[count - 1].lerp(walk.points[count - 2], 0.5)
+		if server.players.values().all(func(p: ServerPlayer) -> bool:
+				return Vector2(p.position.x - at.x, p.position.z - at.z).length() > WS.GREAT_GIANT_SEAT_CLEAR):
+			return count
+	return from
 
 
 ## Ne garde que `count` points ; jamais moins que ce qu'il a déjà entamé.
@@ -352,13 +380,12 @@ func _sit(m: GiantWalk.Moment) -> void:
 	_next_try = keeper.clock + WS.GREAT_GIANT_RETRY
 	_night = night
 	_visits.clear()
+	_been.clear()
 	var n := walk.points.size()
 	var shift := n % 2 # le pied gauche reste aux rangs pairs
 	var points := walk.points.slice(n - 2 - shift)
 	var luck := WorldFeatures.hash2(server.world.shape.world_seed, night, roundi(keeper.clock))
-	_goal = GiantNight.goal(server.world.shape, at, _goals(), luck)
-	if _goal.distance_to(Vector2(at.x, at.z)) < 40.0: # il y est déjà : plus loin
-		_goal = GiantNight.goal(server.world.shape, at, [], luck)
+	_goal = _goal_from(at, luck)
 	var to := _goal
 	var steps := _steps_left()
 	_plan(func(sites: GiantSites) -> Dictionary:

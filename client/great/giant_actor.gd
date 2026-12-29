@@ -11,7 +11,11 @@ const PEOPLE := 14.0
 const LOOK_SPEED := 1.4
 
 var field: GreatField
+var me: Node3D # le joueur d'ici
 var view := GiantView.new()
+## Assis, sa butte arrête le joueur, chez lui seulement (comme un rocher de filon) ;
+## debout, rien ne touche personne.
+var _wall := StaticBody3D.new()
 var _look := Vector2.ZERO
 var _far := false
 var _walk: GiantWalk
@@ -22,6 +26,12 @@ var _where := Vector3.INF
 func _ready() -> void:
 	view.dress(field.world.relief.allure if field.world.relief != null else Allure.new(), VisualSettings.quality())
 	add_child(view)
+	_wall.collision_layer = 0
+	_wall.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	shape.shape = GiantMesh.mound_wall()
+	_wall.add_child(shape)
+	add_child(_wall)
 
 
 func play(walk: GiantWalk, clock: float, delta: float) -> void:
@@ -34,8 +44,13 @@ func play(walk: GiantWalk, clock: float, delta: float) -> void:
 	_off = _off.lerp(Vector3.ZERO, minf(delta * 3.0, 1.0))
 	place.origin += _off
 	_where = place.origin
-	var eye := field.player.global_position
+	var eye := me.global_position
 	var distance := Vector2(eye.x - place.origin.x, eye.z - place.origin.z).length()
+	var me_in := place.affine_inverse() * eye
+	me_in.y = 0.0
+	var wall := walk.seat(m) >= 0.95 and (_wall.collision_layer != 0 or not GiantMesh.is_in_mound(me_in, 1.15))
+	_wall.collision_layer = VeinField.BODY_LAYER if wall else 0
+	_wall.global_transform = place
 	visible = distance < FAR[VisualSettings.quality()]
 	if not visible:
 		return
@@ -48,14 +63,19 @@ func play(walk: GiantWalk, clock: float, delta: float) -> void:
 	var seat := walk.seat(m)
 	_look = _look.lerp(_look_at(place, people) * (1.0 - seat), minf(delta * LOOK_SPEED, 1.0))
 	var out := smoothstep(0.7, 1.0, bow)
+	if out <= 0.0:
+		people.clear()
 	view.show_pose(GiantPose.living(walk, m, clock, _look), place, delta,
-		Vector2(0, 0.10 * sin(TAU * m.t)) if m.waiting < 0.0 else Vector2.ZERO, out, people if out > 0.0 else [] as Array[Vector3], seat)
+		Vector2(0, 0.10 * sin(TAU * m.t)) if m.waiting < 0.0 else Vector2.ZERO, out, people, seat)
+	# Quelqu'un que la mousse a pris dessous n'en voit pas l'intérieur, le temps d'en sortir.
+	var camera := get_viewport().get_camera_3d()
+	view.visible = seat < 0.3 or camera == null or not GiantMesh.is_in_mound(place.affine_inverse() * camera.global_position, 1.08)
 
 
 ## Ceux qui sont près de lui, le plus proche d'abord ; quatre au plus.
 func _people(at: Vector3) -> Array[Vector3]:
 	var out: Array[Vector3] = []
-	var all := [field.player]
+	var all := [me]
 	all.append_array(field.others.values())
 	for p: Node3D in all:
 		if is_instance_valid(p) and Vector2(p.global_position.x - at.x, p.global_position.z - at.z).length() < PEOPLE:

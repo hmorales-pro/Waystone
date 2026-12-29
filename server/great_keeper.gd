@@ -52,7 +52,7 @@ const SHADOW_TEXT := "Une grande ombre passe sur toi. Lève les yeux."
 const ROOM_TEXT := "Il se couche en rond, et te laisse une petite place à côté de lui."
 const PUT_DOWN_TEXT := "Le rocher s'étire. Il te repose doucement à terre."
 
-## Le géant et ses nuits ; null tant qu'il ne se montre pas (GreatBeasts.MET_HERE).
+## Le géant et ses nuits ; null tant qu'il ne se montre pas (GreatBeasts.is_met).
 var giant: GiantKeeper
 
 var _extra := {}
@@ -61,9 +61,6 @@ var _composed: Array[DragonWaking] = []
 var _wake_from := 0.0
 var _since_check := 0.0
 var _said := {} # ce qui n'est dit qu'une fois par partie : [clé du joueur, texte]
-## Il se montre avant l'heure : les tests, un essai.
-static var giant_early := false
-
 var _task := -1
 var _found := {}
 var _since_told := 0.0
@@ -214,7 +211,7 @@ func _begin() -> void:
 	var mooring: Variant = _ints(GreatBeasts.TURTLE, "mooring", 2)
 	if mooring != null:
 		_rest(GreatBeasts.TURTLE, Vector3(mooring[0], WS.SEA_LEVEL, mooring[1]))
-	if GreatBeasts.MET_HERE.has(GreatBeasts.GIANT) or giant_early:
+	if GreatBeasts.is_met(GreatBeasts.GIANT):
 		giant = GiantKeeper.new(self)
 
 

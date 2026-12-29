@@ -57,19 +57,40 @@ func _finish() -> ArrayMesh:
 	return out
 
 
+## La butte : son milieu et ses demi-axes ; et ce qui arrête le joueur, à flanc droit
+## (on n'y grimpe pas : le serveur ne la connaît pas).
+const MOUND_AT := Vector3(0, -0.6, 0.3)
+const MOUND := Vector3(4.3, 5.6, 5.0)
+
+
+static func is_in_mound(p: Vector3, margin := 1.0) -> bool:
+	return ((p - MOUND_AT) / (MOUND * margin)).length_squared() < 1.0
+
+
+static func mound_wall() -> ConvexPolygonShape3D:
+	var points := PackedVector3Array()
+	for k in 14:
+		var d := Vector2.from_angle(TAU * k / 14.0)
+		for y: float in [-3.0, 4.6]:
+			points.append(Vector3(MOUND_AT.x + d.x * MOUND.x * 0.97, y, MOUND_AT.z + d.y * MOUND.z * 0.97))
+	var out := ConvexPolygonShape3D.new()
+	out.points = points
+	return out
+
+
 ## La butte de mousse qui le recouvre, assis : pleine taille, l'origine au sol.
 static func mound(fine: int) -> ArrayMesh:
 	var m := GiantMesh.new()
 	m._fine = FINE[fine]
 	m._rng.seed = 5
 	var n := 12 + fine * 3
-	var h := Vector3(4.3, 5.6, 5.0)
-	m._ball(Vector3(0, -0.6, 0.3), Basis(Vector3.RIGHT, 0.12), h, n, n / 2 + 1, 0, 0.22)
+	var h := MOUND
+	m._ball(MOUND_AT, Basis(Vector3.RIGHT, 0.12), h, n, n / 2 + 1, 0, 0.22)
 	for k in 14 + fine * 14:
 		var a := k * 2.399
 		var up := lerpf(0.15, 0.85, m._rng.randf())
 		var d := Vector3(cos(a) * sqrt(1.0 - up * up), up, sin(a) * sqrt(1.0 - up * up))
-		m._tongue([Vector3(0, -0.6, 0.3) + d * h * 1.01, (d / h).normalized(), Vector3.ZERO], 0.9 + m._rng.randf() * 1.1, 0.45)
+		m._tongue([MOUND_AT + d * h * 1.01, (d / h).normalized(), Vector3.ZERO], 0.9 + m._rng.randf() * 1.1, 0.45)
 	m._kind = Kind.LEAF
 	for q: Array in [[0.9, 5.2, 0.6, 0.85, 0.6], [1.7, 4.7, 0.2, 0.6, 0.45], [-2.0, 4.1, -1.2, 0.7, 0.5], [-0.6, 4.6, 2.2, 0.55, 0.4], [2.7, 3.1, -2.0, 0.6, 0.45]]:
 		m._ball(Vector3(q[0], q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), 7 + fine, 4 + fine / 2, 0, 0.06)
