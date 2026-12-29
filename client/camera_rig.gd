@@ -465,6 +465,8 @@ func enter_photo() -> void:
 	_photo_pitch = euler.x
 	_photo_yaw = euler.y
 	camera.fov = from.fov if from != null else player.camera.fov
+	if look_far > 0.0: # longue-vue levée : la photo part de la focale d'avant
+		camera.fov = _own_fov
 	photos_taken = 0
 	_photo = true
 	_apply_mode()

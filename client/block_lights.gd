@@ -105,7 +105,7 @@ func _process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = WS.LIGHT_UPDATE_INTERVAL
-		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _has_lit_raft_moved() or _have_carriers_moved():
+		if player.global_position.distance_to(_scan_pos) > WS.LIGHT_REFRESH_DISTANCE or _has_lit_raft_moved() or _is_dark() and _have_carriers_moved():
 			_dirty = true
 	if _dirty:
 		refresh()

@@ -598,8 +598,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		press_break()
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
+		# Pris par un objet (manger, regarder au loin), l'appui ne pose rien ensuite, même
+		# si l'on passe à un bloc sans relâcher. Lu avant : la dernière bouchée vide la main.
+		var with_item := held_entry() is String
 		press_place()
-		_held_action = HELD_NONE if aims_rock else HELD_PLACE
+		_held_action = HELD_NONE if aims_rock or with_item else HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
 

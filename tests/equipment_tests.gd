@@ -272,8 +272,14 @@ func _test_play() -> void:
 		var rig := player.camera_rig
 		var own := player.camera.fov
 		rig.set_preferred(CameraRig.Mode.THIRD)
+		var press := InputEventAction.new()
+		press.action = &"place_block"
+		press.pressed = true
 		Input.action_press("place_block")
-		hand.press_place()
+		player.set_mouse_captured(true)
+		hand._held_action = BlockInteraction.HELD_PLACE
+		hand._unhandled_input(press)
+		t.check(hand._held_action == BlockInteraction.HELD_NONE, "bouton pris par la longue-vue : passer à un bloc n'en pose aucun")
 		await t.create_timer(WS.SPYGLASS_RAISE_TIME * 2.0).timeout
 		t.check(rig.look_far == 1.0 and is_equal_approx(player.camera.fov, WS.SPYGLASS_FOV) and rig.mode == CameraRig.Mode.FIRST and rig.look_scale() < 0.3
 			and not player.arms.visible and said.is_empty(), "bouton gardé : on voit loin (%s, %s, %s)" % [rig.look_far, player.camera.fov, said])
