@@ -61,6 +61,8 @@ host_relief=1 client_relief=1 scenario "5 radeau" "raft_" . .
 # Les énigmes des pierres, en Voyage : un invité arrivé au milieu les finit.
 client_relief=0 scenario "6 énigmes" "riddle_" . .
 client_relief=1
+# Le dragon des cimes, dans un monde neuf : son réveil, puis sa ronde, vus de l'invité.
+scenario "7 dragon" "dragon_" . .
 
 # Deux versions du jeu : chacune est l'hôte à son tour.
 version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"
