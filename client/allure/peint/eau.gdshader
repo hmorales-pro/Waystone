@@ -17,6 +17,8 @@ uniform vec3 fond : source_color = vec3(0.085, 0.395, 0.610);
 uniform vec3 ecume : source_color = vec3(1.0, 0.98, 0.93);
 uniform vec4 perches[4]; // là où une rame perce l'eau : x, z, rayon, 0
 uniform int nombre_perches = 0;
+uniform vec4 radeaux_houle[4]; // monté au milieu, pentes de chaque radeau
+uniform vec4 houle[4]; // les vagues du moment (Swell.waves) : kx, kz, phase, hauteur
 
 varying vec3 monde;
 
@@ -49,10 +51,21 @@ void fragment() {
 	float peinte = min(prof, rivage * 0.21);
 	peinte = mix(rivage * 0.21, peinte, dans);
 
+	// La houle : la même que celle qui balance les radeaux. La surface reste plate ; ce
+	// sont ses couleurs qui montent et descendent.
+	float haut = 0.0;
+	vec2 pente_h = vec2(0.0);
+	for (int i = 0; i < 4; i++) {
+		float an = dot(xz, houle[i].xy) + houle[i].z;
+		haut += sin(an) * houle[i].w;
+		pente_h += houle[i].xy * (cos(an) * houle[i].w);
+	}
+	float h_loin = 1.0 - smoothstep(60.0, 220.0, dist);
+
 	vec2 air = allure_vent_lieu.zw;
 	vec2 p = vec2(al_travers(xz), al_long(xz));
 	float a = texture(pinceau, xz * 0.013 + air * 0.0045).r;
-	p.y += (a - 0.5) * 9.0;
+	p.y += (a - 0.5) * 9.0 + haut * 9.0;
 	float large_ = textureLod(pinceau, xz * 0.013 + air * 0.0045, 4.0).r; // la même, sans ses détails
 	// Trois tailles de touches, choisies par la distance : jamais de fourmillement.
 	float b1 = brosse(p, 9.0, -t * 0.020);
@@ -76,6 +89,12 @@ void fragment() {
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
 
+	// Houle : le creux reste profond, le dos s'éclaire, et sa crête prend quelques touches
+	// claires, brisées, qui passent avec elle.
+	c *= 1.0 + clamp(haut * 3.0, -0.20, 0.17) * h_loin;
+	float dos = smoothstep(0.018, 0.085, haut + (b1 - 0.5) * 0.10);
+	c = mix(c, mix(milieu, bord, 0.60), dos * smoothstep(0.40, 0.62, b1 * 0.6 + fin * 0.4) * 0.34 * h_loin);
+
 	// Radeaux : l'eau est sombre et profonde sous le bois, du côté de l'ombre.
 	float mousse_ = 0.0;
 	for (int i = 0; i < nombre_radeaux; i++) {
@@ -95,6 +114,7 @@ void fragment() {
 		float bord_l = ra_coque(i, l, vec2(-0.12, 0.14));
 		float vit = clamp(tr.z * 0.35, 0.0, 1.0);
 		float large = 0.055 + 0.045 * sin(t * 1.3 + l.x * 2.1 + l.y * 1.7) + 0.10 * vit + (fin - 0.5) * 0.20;
+		large -= (radeaux_houle[i].x + dot(radeaux_houle[i].yz, l)) * 0.9; // là où il s'enfonce, elle s'élargit
 		mousse_ = max(mousse_, (1.0 - smoothstep(large, large + 0.05, bord_l)) * step(-0.12, bord_l));
 		// Une onde qui s'en va, brisée.
 		float onde = autour - 0.42 - 0.16 * sin(t * 0.7 + float(i));
@@ -119,7 +139,7 @@ void fragment() {
 	c *= lum;
 	// Le ciel, seulement en rasant, en nappe lisse.
 	float f = pow(1.0 - clamp(vue.y, 0.0, 1.0), 5.0);
-	vec3 r = reflect(-vue, normalize(vec3((b2 - 0.5) * 0.10, 1.0, (a - 0.5) * 0.10)));
+	vec3 r = reflect(-vue, normalize(vec3((b2 - 0.5) * 0.10 - pente_h.x * 1.6 * h_loin, 1.0, (a - 0.5) * 0.10 - pente_h.y * 1.6 * h_loin)));
 	vec3 ciel = mix(peint_bas.rgb, peint_haut.rgb, 0.42);
 	float vers = max(dot(normalize(vec3(r.x, 0.02, r.z)), normalize(vec3(allure_soleil.x, 0.02, allure_soleil.z))), 0.0);
 	ciel = mix(ciel, peint_halo.rgb, pow(vers, 5.0) * 0.8 * peint_halo.a);

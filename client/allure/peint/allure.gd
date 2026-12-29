@@ -974,6 +974,7 @@ func _flotteurs() -> void:
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
 	var coins := PackedVector4Array()
+	var assis := PackedVector4Array() # ce que la houle leur fait : monté au milieu, pentes en x et en z
 	var rangs := PackedInt32Array()
 	var ici: Vector3 = _jeu.local_player.global_position
 	var proches: Array = _jeu.rafts.values().filter(func(n: Node3D) -> bool: return n.global_position.distance_to(ici) < 90.0)
@@ -992,6 +993,8 @@ func _flotteurs() -> void:
 		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite if vite > 0.01 else 0.0, 1.0))
 		var coin := RaftShape.point(Vector2i(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MIN.z) * RaftShape.STEPS) - pont.get_center()
 		coins.append(Vector4(coin.x, coin.y, 0.0, 0.0))
+		var s := (n as Raft).sway
+		assis.append(Vector4((s * Vector3(pont.get_center().x, 0.0, pont.get_center().y)).y, s.basis.x.y, s.basis.z.y, 0.0))
 		rangs.append_array((n as Raft).shape.deck_rows)
 	var perches := PackedVector4Array()
 	var mer := WS.SEA_LEVEL + 0.0
@@ -1010,6 +1013,10 @@ func _flotteurs() -> void:
 	var n_r := r.size()
 	var n_p := perches.size()
 	var eau: ShaderMaterial = matiere_eau()
+	if not _jeu.swell_sea.is_empty():
+		assis.resize(4)
+		eau.set_shader_parameter("houle", _jeu.swell_sea)
+		eau.set_shader_parameter("radeaux_houle", assis)
 	var sol: ShaderMaterial = matiere_relief()
 	var montre := [r, tailles, coins, rangs, perches] # un radeau amarré ne redit rien
 	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):

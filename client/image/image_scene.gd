@@ -15,6 +15,8 @@ var world: World
 var local_player: Player
 var remote_players := {}
 var rafts := {}
+## La houle qu'une partie donne à l'eau, ici figée : la mesure compte ce qu'elle coûte.
+var swell_sea := Swell.waves(0.0, Vector2(0.6, 0.5))
 var sky: SkyController
 var sun: DirectionalLight3D
 var block_lights: BlockLights

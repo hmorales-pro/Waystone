@@ -253,6 +253,7 @@ func _process(delta: float) -> void:
 	else:
 		_helm_turn = 0.0
 	_was_at_helm = at_helm
+	_ride(delta)
 	avatar.set_held(interaction.held_block())
 	var edge := hoist.hands() if hoist != null else PackedVector3Array()
 	avatar.update_motion(delta, {
@@ -285,6 +286,30 @@ func _process(delta: float) -> void:
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
 		})
+
+
+## Ce dont la houle écarte de sa place le radeau où l'on est (MobileStructure.lift_at),
+## suivi en douceur : on ne saute pas en montant à bord. L'œil monte et descend avec le
+## pont mais ne penche JAMAIS : l'horizon reste droit, c'est le radeau qui bouge dessous.
+## La caméra de troisième personne, elle, ne suit pas (CameraRig._follow part de head).
+var _lift := Vector3.ZERO
+
+func _ride(delta: float) -> void:
+	var raft: Raft = driving_raft if driving_raft != null and is_instance_valid(driving_raft) \
+		else (rafts.get(_bed[0]) if is_resting() else raft_under())
+	var wanted := Vector3.ZERO
+	var lying := false
+	if raft != null and is_instance_valid(raft):
+		wanted = raft.lift_at(raft.global_transform.affine_inverse() * global_position)
+		lying = is_resting() or driving_raft != null
+	_lift = _lift.lerp(wanted, 1.0 - exp(-WS.SWELL_FOLLOW * delta))
+	if _lift.length_squared() < 1e-8 and wanted == Vector3.ZERO:
+		_lift = Vector3.ZERO
+	var here := global_basis.inverse()
+	avatar.position = here * _lift
+	camera.position = head.basis.inverse() * (here * _lift)
+	# Couché ou assis à la barre, il penche avec son lit ou son banc ; debout, il se tient droit.
+	avatar.lean(here * (raft.global_basis * raft.sway.basis * raft.global_basis.inverse()) * global_basis if lying else Basis.IDENTITY)
 
 
 ## La barre prise, souvent en regardant la poupe : le regard se tourne vers la proue, une

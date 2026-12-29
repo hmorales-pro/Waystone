@@ -157,6 +157,9 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	spawn_point = world.shape.find_spawn_point()
 	fingerprint = world.shape.fingerprint()
 	vehicles = VehicleManager.new(world)
+	vehicles.kept = func(r: VehicleManager.RaftData, x: float, z: float) -> bool:
+		var base := bases.base_at(floori(x), floori(z))
+		return base != null and not base.is_member(r.owner_key)
 	var saved_rafts: Variant = save.load_rafts()
 	_rafts_unreadable = saved_rafts == null and save.has_file(WorldSave.RAFTS_FILE)
 	if _rafts_unreadable:
@@ -641,6 +644,18 @@ func _has_joined_aboard(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
 	return true
 
 
+const MOORED_TEXT := "L'ancre est jetée : %s."
+const DRIFTING_TEXT := "Le radeau file avec le courant."
+
+## Une ancre tombée d'elle-même se dit à ceux qui sont à bord.
+func _tell_moored() -> void:
+	for m: Array in vehicles.moored:
+		for id: int in players:
+			if m[1] != "" and players[id].raft_id == m[0]:
+				game.receive_message.rpc_id(id, MOORED_TEXT % m[1])
+	vehicles.moored.clear()
+
+
 ## Ceux qui n'ont pas encore ouvert les yeux à bord avancent avec leur radeau.
 func _carry_waiting() -> void:
 	for id: int in players:
@@ -718,7 +733,12 @@ func _physics_process(delta: float) -> void:
 		journal_keeper.time_changed(before, world_time)
 		_release_far_drivers(Time.get_ticks_msec())
 		vehicles.wind = Wind.at(world.shape.world_seed, world_time)
+		vehicles.world_time = world_time
+		vehicles.aboard.clear()
+		for id: int in players:
+			vehicles.aboard[players[id].raft_id] = true
 		vehicles.step(delta, Time.get_ticks_msec())
+		_tell_moored()
 		_carry_waiting()
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
@@ -867,8 +887,11 @@ func request_stop_driving() -> void:
 	if not _admit(&"request_stop_driving"):
 		return
 	var peer_id := _sender()
-	if vehicles.stop_driving(peer_id) != 0:
+	var left := vehicles.stop_driving(peer_id)
+	if left != 0:
 		game.receive_drive_status.rpc_id(peer_id, 0)
+	if left != 0 and not vehicles.get_raft(left).anchored:
+		game.receive_message.rpc_id(peer_id, DRIFTING_TEXT)
 
 
 ## Consignes du barreur (avancer/reculer, tourner), entre -1 et 1.

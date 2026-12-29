@@ -56,6 +56,10 @@ const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
 const HELM_TAKE := "prendre la barre du radeau"
+## Lâcher la barre : arrêté, l'ancre tombe ; en route, le courant emmène (VehicleManager.
+## stop_driving). L'aide dit lequel des deux, à l'instant.
+const HELM_MOOR := "jeter l'ancre"
+const HELM_DRIFT := "laisser filer"
 const RAFT_BOARD := "monter à bord"
 const HOIST_UP := "te hisser"
 const BREATH_LOW_TEXT := "remonter respirer"
@@ -189,6 +193,9 @@ var _rules_label: Label
 var journal: Journal
 ## Pistes affichées (préférence du profil local, bouton du menu pause).
 var pistes_shown := true
+## Les radeaux se balancent sur la houle (préférence du profil local, [options] swell) : qui
+## a le mal de mer les remet à plat. Affichage seul, chez soi seulement.
+var swell_on := true
 ## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
 ## données) ; vrai pendant le trait d'encre et l'effacement.
 var _piste_line: PisteLine
@@ -211,6 +218,7 @@ var _carnet_names := PackedStringArray()
 var _carnet_last_ms := 0
 ## Bouton « Bras visibles » du menu pause (réglage de CameraRig).
 var _arms_button: Button
+var _swell_button: Button
 ## Pierres de chemin reçues (même objet que la partie) : noms des pierres
 ## dans les annonces du carnet et son journal daté, aide devant une pierre.
 var waystones: Waystones:
@@ -366,6 +374,13 @@ func _ready() -> void:
 	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
 		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
 		_refresh_arms_button())
+	swell_on = session == null or session.get_option("swell", true) != false
+	_swell_button = _pause_button(settings, "SwellButton", "", func() -> void:
+		swell_on = not swell_on
+		if session != null:
+			session.set_option("swell", swell_on)
+		_refresh_swell_button())
+	_refresh_swell_button()
 	_refresh_pistes_button()
 	var leaving := HSeparator.new()
 	pause_box.add_child(leaving)
@@ -1386,6 +1401,10 @@ func _show_leave(text: String) -> void:
 		MenuPage.blink(_leave_text)
 
 
+func _refresh_swell_button() -> void:
+	_swell_button.text = "Radeau qui balance : %s" % ("oui" if swell_on else "non")
+
+
 func _refresh_arms_button() -> void:
 	if player != null:
 		_arms_button.text = "Bras visibles : %s" % ("oui" if player.camera_rig.arms_shown else "non")
@@ -1881,7 +1900,8 @@ func _first_hint() -> Array[Dictionary]:
 		return [_gesture(["move_forward"], BUNK_RISE)]
 	if player.driving_raft != null:
 		return [_gesture(["move_forward", "move_back"], "avancer, reculer"),
-			_gesture(["move_left", "move_right"], "tourner"), _gesture(["interact"], "lâcher la barre")]
+			_gesture(["move_left", "move_right"], "tourner"),
+			_gesture(["interact"], HELM_DRIFT if player.driving_raft.speed_seen() >= WS.DRIFT_LEAVE_SPEED else HELM_MOOR)]
 	var totem := player.targeted_base()
 	if not totem.is_empty():
 		return [_gesture(["interact"], "t'occuper de « %s »" % totem["name"] if player.is_member_of(totem)
@@ -1899,7 +1919,7 @@ func _first_hint() -> Array[Dictionary]:
 	return bunk_hint(bed) if not bed.is_empty() else ([] as Array[Dictionary])
 
 
-## La même, en une phrase (« E : lâcher la barre »).
+## La même, en une phrase (« E : jeter l'ancre »).
 func hint_text() -> String:
 	return AimHelp.written(hint())
 

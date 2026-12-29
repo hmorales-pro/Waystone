@@ -129,6 +129,8 @@ const FEATURE_SALT := 17
 ## (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
 ## de quelques dixièmes de bloc le sol sous les pieds.
 const SHOWN_SALT := 20
+## Le courant qui emmène un radeau à la dérive (Current). Le changer ne touche aucun bloc.
+const CURRENT_SALT := 21
 
 # --- Monde ------------------------------------------------------------------
 
@@ -577,6 +579,44 @@ const SAIL_BRACE_MAX := 0.7
 const SAIL_FILL_SECONDS := 0.9
 ## Changement sous lequel une voile ne le redit pas à la carte graphique.
 const SAIL_STILL := 0.002
+## Houle (Swell, affichage seul) : hauteur des vagues (blocs, la mer au repos étant à 0) ;
+## secondes au bout desquelles elle recommence ; part de seconde qu'elle rattrape par
+## seconde ; ce qu'un coin de radeau s'écarte au plus de sa place (il cale de RAFT_DRAFT) ;
+## part qui en reste là où le fond est tout près ; vitesse (1/s) à laquelle on la suit en
+## montant à bord ou en en descendant.
+const SWELL_HEIGHT := 0.11
+const SWELL_CYCLE := 180.0
+const SWELL_CATCHUP := 0.2
+const SWELL_HULL_MAX := 0.20
+const SWELL_SHALLOW := 0.35
+const SWELL_FOLLOW := 9.0
+## À l'ancre, il pivote un peu autour d'elle : jusqu'à cet angle (rad), tant de fois par
+## SWELL_CYCLE ; et le temps (s) qu'il met à s'y prendre.
+const SWELL_SWING := 0.022
+const SWELL_SWINGS := 5
+const SWELL_SWING_SECONDS := 4.0
+## Courant (Current) : taille de ses boucles (blocs), jours qu'elles mettent à changer,
+## vitesse (blocs/s : à la nage, 2,7), profondeurs où il n'est rien et où il est tout,
+## écart entre deux lectures.
+const CURRENT_SPAN := 260.0
+const CURRENT_TURN_DAYS := 8.0
+const CURRENT_SPEED := 0.6
+const CURRENT_LEAST_DEPTH := 2.0
+const CURRENT_FULL_DEPTH := 16.0
+const CURRENT_STEP := 3.0
+## Distances (blocs) au bord du monde : plus près que la première, dans la brume du large,
+## il ramène vers les terres ; au-delà de la seconde, il est tout entier.
+const CURRENT_EDGE := Vector2(90.0, 220.0)
+## À la dérive : au moins cette vitesse (blocs/s) en lâchant la barre, sinon il mouille ;
+## ce qu'il met à prendre le courant (blocs/s²) et à s'y tourner (rad/s) ; relu et gardé
+## tous les tant de secondes ; ce qu'il lui faut de large devant lui (blocs) ; secondes sans
+## personne à bord avant que l'ancre ne tombe.
+const DRIFT_LEAVE_SPEED := 0.5
+const DRIFT_ACCELERATION := 1.5
+const DRIFT_TURN := 0.02
+const DRIFT_LOOK := 0.5
+const DRIFT_CLEARANCE := 3.0
+const DRIFT_ALONE := 1.5
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
 ## Prises, poses et appels de radeau que le serveur accepte d'un joueur : tant d'un

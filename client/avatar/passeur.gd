@@ -135,6 +135,7 @@ var _fade := 0.0
 ## Cap du corps (monde), s'il rattrape le regard.
 var _body_yaw := 0.0
 var _body_yaw_set := false
+var _lean := Basis.IDENTITY
 var _catching := false
 var _retained := false
 ## Dictionnaires réutilisés d'une image à l'autre (pas d'allocation).
@@ -345,6 +346,12 @@ func turn_body(yaw: float) -> void:
 	_body_yaw_set = true
 
 
+## Penche tout le corps (repère de son porteur) : couché, ou assis à la barre, il suit la
+## houle avec ce qui le porte.
+func lean(tilt: Basis) -> void:
+	_lean = tilt
+
+
 ## Arrête l'émote en boucle en cours (fondu de sortie) ; rien sinon.
 func stop_emote() -> void:
 	if _loop_emote != "":
@@ -479,9 +486,10 @@ func update_motion(delta: float, m: Dictionary) -> void:
 		_body_yaw = f.x
 		_catching = f.y > 0.5
 	var turn_speed := absf(angle_difference(old_body, _body_yaw)) / delta if delta > 0.0 and not at_helm else 0.0
-	rotation.y = angle_difference(look_yaw, _body_yaw)
+	rotation = Vector3(0.0, angle_difference(look_yaw, _body_yaw), 0.0)
+	var around := rotation.y
 	var local := global_basis.orthonormalized().inverse() * velocity if is_inside_tree() \
-		else Basis(Vector3.UP, rotation.y).inverse() * velocity
+		else Basis(Vector3.UP, around).inverse() * velocity
 	var speed := Vector2(local.x, local.z).length()
 	if on_ground and not in_water:
 		speed = maxf(speed, turn_speed * WS.AVATAR_TURN_STEP)
@@ -523,7 +531,9 @@ func update_motion(delta: float, m: Dictionary) -> void:
 	# allongé : la pose de l'émote garde le dessus).
 	var look := pitch * (1.0 - lying)
 	pose["spine"].x += look * LOOK_SPINE_SHARE
-	var turned := clampf(-rotation.y, -HEAD_YAW_MAX, HEAD_YAW_MAX) * (1.0 - lying if _loop_emote == WS.REST_EMOTE else 1.0)
+	if _lean != Basis.IDENTITY:
+		basis = _lean * basis
+	var turned := clampf(-around, -HEAD_YAW_MAX, HEAD_YAW_MAX) * (1.0 - lying if _loop_emote == WS.REST_EMOTE else 1.0)
 	pose["head"] += Vector3(look * (1.0 - LOOK_SPINE_SHARE), turned, 0.0)
 	_body.position = Vector3(0.0, PasseurMesh.HIPS_HEIGHT, 0.0) + pose["root"]
 	_body.rotation = pose["root_rot"]

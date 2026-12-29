@@ -951,6 +951,7 @@ func receive_night_passed(morning: float) -> void:
 
 func _process(delta: float) -> void:
 	_follow_day()
+	_ride_swell(delta)
 	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
@@ -969,6 +970,28 @@ func _follow_day() -> void:
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
 func wind() -> Vector2:
 	return Wind.at(world.shape.world_seed, sky.time)
+
+
+## Houle (Swell) : son horloge, ses vagues du moment, et sa force (0 : mer plate, comme
+## sans écran, où rien ne se voit).
+var swell_time := -1.0
+var swell_sea := PackedVector4Array()
+var swell_strength := 0.0 if DisplayServer.get_name() == "headless" else 1.0
+var swell_frozen := false # l'horloge est à qui prend les images
+
+## Les radeaux qu'on voit suivent la houle, et l'eau montre les mêmes vagues.
+func _ride_swell(delta: float) -> void:
+	if swell_strength <= 0.0 or world == null or world.shape == null:
+		return
+	if swell_time < 0.0:
+		swell_time = fposmod(sky.time * WS.DAY_LENGTH, WS.SWELL_CYCLE)
+	elif not swell_frozen:
+		swell_time = Swell.clock(swell_time, sky.time, delta)
+	swell_sea = Swell.waves(swell_time, wind())
+	for id: int in rafts:
+		var raft: Raft = rafts[id]
+		if local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE:
+			raft.ride(swell_sea, world.shape, swell_strength if hud.swell_on else 0.0, swell_time, delta)
 
 
 ## Les voiles que l'on peut voir prennent le vent ; plus loin, elles gardent leur dernier pli.
