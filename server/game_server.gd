@@ -157,9 +157,7 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	spawn_point = world.shape.find_spawn_point()
 	fingerprint = world.shape.fingerprint()
 	vehicles = VehicleManager.new(world)
-	vehicles.kept = func(r: VehicleManager.RaftData, x: float, z: float) -> bool:
-		var base := bases.base_at(floori(x), floori(z))
-		return base != null and not base.is_member(r.owner_key)
+	vehicles.kept = func(r: VehicleManager.RaftData) -> Array[Rect2]: return bases.zones_of_others(r.owner_key)
 	var saved_rafts: Variant = save.load_rafts()
 	_rafts_unreadable = saved_rafts == null and save.has_file(WorldSave.RAFTS_FILE)
 	if _rafts_unreadable:

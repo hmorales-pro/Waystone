@@ -13,6 +13,15 @@ class North extends Current:
 		return Vector2(0.0, -WS.CURRENT_SPEED)
 
 
+## Le même, vers le sud.
+class South extends Current:
+	func _init() -> void:
+		super(WorldShape.new(1))
+
+	func at(_x: float, _z: float, _time: float) -> Vector2:
+		return Vector2(0.0, WS.CURRENT_SPEED)
+
+
 const ALL_ABOARD := [5, 6, 7]
 const SHORE := "L'ancre est jetée : la rive est tout près."
 
@@ -34,6 +43,8 @@ func run() -> void:
 	t._test("ancre et courant : lâcher la barre, ligne par ligne, et ce qui se dit", _test_let_go)
 	t._test("ancre et courant : à l'eau, plus personne, la nuit, H, évanoui, parti", _test_who_leaves)
 	t._test("ancre et courant : la rive, la base d'un autre, un autre radeau", _test_in_the_way)
+	t._test("ancre et courant : la base d'un autre, par ses côtés et ses coins, la coque entière", _test_zone_corners)
+	t._test("ancre et courant : lâché chez un autre, il en sort et n'y revient pas", _test_leaves_zone)
 	t._test("ancre et courant : bâtir pendant la dérive", _test_build_adrift)
 	t._test("ancre et courant : sauvé en filant, rouvert à l'ancre, le fichier d'avant", _test_saved_adrift)
 	await t._test_async("radeau à la dérive en partie : l'aide de la barre, l'ancre, le voyage", _test_drift_play)
@@ -159,12 +170,14 @@ func _test_anchor() -> void:
 	r.look = 0.0
 	vm.aboard = {1: true}
 	var north := r.position.z - 8.0
-	vm.kept = func(_r: VehicleManager.RaftData, _x: float, z: float) -> bool: return z < north
-	var inside := false
+	var zone := Rect2(r.position.x - 60.0, north - 60.0, 120.0, 60.0)
+	vm.kept = func(_r: VehicleManager.RaftData) -> Array[Rect2]: return [zone]
+	var before := vm._zone_gap(r, r.position, zone)
+	var least := INF
 	for i in 3000:
 		vm.step(DT, 80000 + i * 16)
-		inside = inside or r.position.z < north
-	t.check(not inside and r.position.z < from.z - 2.0, "il n'entre pas chez quelqu'un (%.1f)" % (r.position.z - north))
+		least = minf(least, vm._zone_gap(r, r.position, zone))
+	t.check(least >= 0.0 and least < before - 1.5 and not r.anchored, "il n'entre pas chez quelqu'un, et file encore (au plus près : %.1f, parti de %.1f)" % [least, before])
 	vm.kept = Callable()
 	# Lâché arrêté, ou en route sans vouloir filer : l'ancre, et elle le freine.
 	for speed: float in [0.0, 4.0, -2.0]:
@@ -439,7 +452,7 @@ func _test_in_the_way() -> void:
 				"anse": # fermée de trois côtés
 					_rocks(sea, r, func(x: int, z: int) -> bool: return z < ahead or absf(x + 0.5 - home.x) > size * 0.5 + 2.0)
 				"chez Zoé":
-					vm.kept = func(_r: VehicleManager.RaftData, _x: float, z: float) -> bool: return z < ahead
+					vm.kept = func(_r: VehicleManager.RaftData) -> Array[Rect2]: return [Rect2(home.x - 60.0, ahead - 60.0, 120.0, 60.0)]
 				"radeau":
 					var other: VehicleManager.RaftData = v._raft(vm, 2, {}, home + Vector3(0, 0, ahead - home.z - 2.0))
 					other.driver_peer = 0
@@ -456,7 +469,7 @@ func _test_in_the_way() -> void:
 						inside = "la rive"
 					elif vm.rafts.has(2) and RaftShape.hull_gap(r.shape.hull, r.plan(), vm.rafts[2].shape.hull, vm.rafts[2].plan()) < WS.RAFT_HULL_MARGIN * 0.6:
 						inside = "l'autre radeau"
-					elif vm.kept.is_valid() and vm.kept.call(r, r.position.x, r.position.z):
+					elif vm.kept.is_valid() and vm._zone_gap(r, r.position, vm.kept.call(r)[0]) < 0.0:
 						inside = "la base"
 					if not inside.is_empty():
 						inside = "dans %s en %s, cap %.2f, après %.1f s" % [inside, r.position - home, r.yaw, i * DT]
@@ -478,6 +491,71 @@ func _test_in_the_way() -> void:
 			r.driver_peer = 0
 			r.anchored = true
 		b._close(server)
+
+
+## Vers le nord, la base de Zoé devant, prise de face, par un coin ou de biais : aucun bout de
+## la coque n'y entre jamais, d'où qu'il vienne.
+func _test_zone_corners() -> void:
+	for cells: Dictionary in [{}, v.house()]:
+		var all := _crew(cells)
+		var server: GameServer = all[0]
+		var vm := server.vehicles
+		var r: VehicleManager.RaftData = all[1]
+		vm.current = North.new()
+		var zoe := ServerPlayer.new(99, "Zoé", "")
+		server.players[99] = zoe
+		var home := r.position
+		var half := WS.BASE_ZONE_HALF + 0.5
+		var hull := maxf(r.shape.hull.size.x, r.shape.hull.size.y)
+		var least := INF
+		var stopped := 0
+		var worst := ""
+		for yaw: float in [0.0, 0.7, PI / 2.0]:
+			for aside: float in [0.0, half - 1.0, half, half + hull * 0.5 - 0.2, -half - hull * 0.5 + 0.5]:
+				server.bases.bases.clear()
+				server.bases.create(zoe, Vector3i(floori(home.x + aside), WS.SEA_LEVEL + 1, floori(home.z - half - hull - 4.0)))
+				var zone: Rect2 = vm.kept.call(r)[0]
+				r.position = home
+				r.yaw = yaw
+				_let_go(server, r, 0.6)
+				r.flow = Vector2(0.0, -0.6)
+				vm.aboard = {1: true}
+				for i in int(70.0 / DT):
+					vm.step(DT, i * 16)
+					var gap := vm._zone_gap(r, r.position, zone)
+					if gap < least:
+						least = gap
+						worst = "cap %.1f, à %.1f de côté, après %.0f s" % [yaw, aside, i * DT]
+					if r.anchored:
+						stopped += 1
+						break
+		t.check(least >= 0.0 and least < 2.0, "%s : au plus près, %.2f bloc de la base de Zoé (%s) ; %d fois à l'ancre" % ["une maison" if not cells.is_empty() else "un simple pont", least, worst, stopped])
+		t.check(vm.kept.call(r).size() == 1 and server.bases.zones_of_others(zoe.key).is_empty(), "chez elle, elle va où elle veut")
+		server.bases.bases.clear()
+		b._close(server)
+
+
+## Tom a mené son radeau chez Zoé et lâche la barre : le courant peut l'en faire sortir ; une
+## fois dehors, c'est comme si l'on n'y était jamais entré.
+func _test_leaves_zone() -> void:
+	var all := _crew()
+	var server: GameServer = all[0]
+	var vm := server.vehicles
+	var r: VehicleManager.RaftData = all[1]
+	vm.current = North.new()
+	var zone := Rect2(r.position.x - 20.0, r.position.z - 6.0, 40.0, 40.0)
+	vm.kept = func(_r: VehicleManager.RaftData) -> Array[Rect2]: return [zone]
+	_let_go(server, r, 0.6)
+	_run_for(server, 20.0)
+	t.check(not r.anchored and vm._zone_gap(r, r.position, zone) > 0.0 and r.leaves.is_empty(), "il en est sorti (%.1f blocs plus loin)" % vm._zone_gap(r, r.position, zone))
+	# Le courant tourne : il le ramènerait chez elle.
+	vm.current = South.new()
+	var least := INF
+	for i in int(60.0 / DT):
+		vm.step(DT, i * 16)
+		least = minf(least, vm._zone_gap(r, r.position, zone))
+	t.check(least >= 0.0, "le courant tourné, il n'y revient pas (au plus près : %.2f)" % least)
+	b._close(server)
 
 
 func _test_build_adrift() -> void:

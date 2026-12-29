@@ -100,6 +100,15 @@ func base_with_totem(cell: Vector3i) -> BaseData:
 	return null
 
 
+## Les zones, vues de dessus, des bases dont ce joueur n'est pas membre.
+func zones_of_others(player_key: String) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for id: int in bases:
+		if not bases[id].is_member(player_key):
+			out.append(Rect2(BaseZone.rect(bases[id].totem)))
+	return out
+
+
 func count_of(owner_key: String) -> int:
 	var n := 0
 	for id: int in bases:

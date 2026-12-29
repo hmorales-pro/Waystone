@@ -61,6 +61,8 @@ class RaftData:
 	var stream := Vector2.ZERO
 	var look := 0.0
 	var alone := 0.0
+	## Les bases d'autrui où la barre a été lâchée : il a le droit d'en sortir, pas d'y revenir.
+	var leaves: Array[Rect2] = []
 	## Dernier état envoyé, et combien de fois encore (states_to_send).
 	var sent: Array = []
 	var sends_left := 0
@@ -103,7 +105,8 @@ var aboard := {}
 ## l'eau (peer_id, 0 : personne)].
 var moored: Array = []
 var current: Current
-## Où une dérive n'entre pas : (radeau, x, z) -> bool, la base d'un autre (GameServer).
+## Où une dérive n'entre pas : (radeau) -> Array[Rect2], les bases des autres, vues de
+## dessus (GameServer). Sans réponse : nulle part.
 var kept := Callable()
 var _next_id := 1
 var _all_sent_ms := 0 # dernier envoi de tous les états, même immobiles
@@ -348,7 +351,9 @@ func stop_driving(peer_id: int, drift := false) -> int:
 	raft.flow = Vector2(-sin(raft.yaw), -cos(raft.yaw)) * raft.speed
 	raft.look = 0.0
 	raft.alone = 0.0
-	if drift and raft.speed > WS.DRIFT_LEAST_SPEED and _has_sea_room(raft, raft.flow):
+	var zones := _kept_zones(raft)
+	raft.leaves = zones.filter(func(zone: Rect2) -> bool: return _zone_gap(raft, raft.position, zone) < 0.0)
+	if drift and raft.speed > WS.DRIFT_LEAST_SPEED and _has_sea_room(raft, raft.flow, zones):
 		raft.anchored = false
 		raft.speed = 0.0
 	else:
@@ -495,6 +500,9 @@ const MOORED_OVERBOARD := "%s est à l'eau"
 const DRIFT_ASIDE: Array[float] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6]
 ## S'écarter n'est jamais faire demi-tour (cosinus) : au fond d'une anse, il irait et viendrait.
 const ABOUT_TURN := -0.5
+## Tous les combien (blocs) il regarde si sa coque toucherait la base d'un autre : assez serré
+## pour ne pas en manquer le coin.
+const DRIFT_ZONE_STEP := 0.5
 ## Il est sur son élan tant qu'il va plus vite que tant de fois le courant.
 const RUSH := 1.5
 
@@ -509,8 +517,10 @@ func _drift(r: RaftData, delta: float) -> bool:
 	r.look -= delta
 	if r.look <= 0.0:
 		r.look = WS.DRIFT_LOOK
+		var zones := _kept_zones(r)
+		r.leaves = r.leaves.filter(func(zone: Rect2) -> bool: return _zone_gap(r, r.position, zone) < 0.0)
 		# Encore sur son élan : c'est droit devant qu'il va, pas où va le courant.
-		if r.flow.length() > WS.CURRENT_SPEED * RUSH and not _has_sea_room(r, r.flow):
+		if r.flow.length() > WS.CURRENT_SPEED * RUSH and not _has_sea_room(r, r.flow, zones):
 			_moor(r, MOORED_SHORE)
 			return false
 		var way := current.at(r.position.x, r.position.z, world_time) if current != null else Vector2.ZERO
@@ -520,7 +530,7 @@ func _drift(r: RaftData, delta: float) -> bool:
 		for aside in DRIFT_ASIDE:
 			if aside != 0.0 and way.rotated(aside).normalized().dot(r.flow.normalized()) < ABOUT_TURN:
 				continue
-			if _has_sea_room(r, way.rotated(aside)):
+			if _has_sea_room(r, way.rotated(aside), zones):
 				r.stream = way.rotated(aside)
 				found = true
 				break
@@ -539,19 +549,50 @@ func _drift(r: RaftData, delta: float) -> bool:
 	return true
 
 
+## Les bases d'autrui assez près pour compter dans une dérive.
+func _kept_zones(r: RaftData) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if not kept.is_valid():
+		return out
+	var far := r.shape.radius + _look_ahead(maxf(r.flow.length(), WS.CURRENT_SPEED))
+	var around := Rect2(r.position.x - far, r.position.z - far, far * 2.0, far * 2.0)
+	for zone: Rect2 in kept.call(r):
+		if zone.intersects(around, true):
+			out.append(zone)
+	return out
+
+
+## Place (blocs) entre la coque du radeau, passé en `pos`, et `zone` ; négative : un bout y est.
+func _zone_gap(r: RaftData, pos: Vector3, zone: Rect2) -> float:
+	return RaftShape.hull_gap(r.shape.hull, RaftShape.plan_at(pos, r.yaw), zone, Transform2D.IDENTITY)
+
+
+## Jusqu'où regarder devant soi, à cette vitesse : un peu de large, et de quoi s'arrêter.
+static func _look_ahead(speed: float) -> float:
+	return WS.DRIFT_CLEARANCE + speed * speed / (2.0 * WS.RAFT_ACCELERATION)
+
+
 ## Vrai si, allant à la vitesse `way` (blocs/s), il garde un peu de large devant lui, et de
-## quoi s'arrêter si l'ancre tombait.
-func _has_sea_room(r: RaftData, way: Vector2) -> bool:
-	var ahead := WS.DRIFT_CLEARANCE + way.length_squared() / (2.0 * WS.RAFT_ACCELERATION)
+## quoi s'arrêter si l'ancre tombait. `zones` : les bases où il n'entre pas (_kept_zones),
+## sa coque entière, leurs coins compris ; sauf celles d'où il s'en va (RaftData.leaves).
+func _has_sea_room(r: RaftData, way: Vector2, zones: Array[Rect2]) -> bool:
+	var ahead := _look_ahead(way.length())
 	var looks := maxi(2, ceili(ahead / WS.DRIFT_CLEARANCE))
 	for i in looks:
 		var step := way.normalized() * ahead * (i + 1) / looks
 		var to := r.position + Vector3(step.x, 0.0, step.y)
 		if _too_close_to_another(to, r.yaw, r.shape, r.id) or not waters.fits(r.shape, to, r.yaw, false):
 			return false
-		# Parti de chez quelqu'un, il a le droit d'en sortir.
-		if kept.is_valid() and kept.call(r, to.x, to.z) and not kept.call(r, r.position.x, r.position.z):
-			return false
+	for zone in zones:
+		if r.leaves.has(zone):
+			continue
+		var now := _zone_gap(r, r.position, zone)
+		var steps := ceili(ahead / DRIFT_ZONE_STEP)
+		for i in steps:
+			var step := way.normalized() * ahead * (i + 1) / steps
+			var gap := _zone_gap(r, r.position + Vector3(step.x, 0.0, step.y), zone)
+			if gap < WS.RAFT_HULL_MARGIN and gap < now: # la longer, s'en éloigner : toujours
+				return false
 	return true
 
 
