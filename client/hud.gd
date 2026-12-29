@@ -56,6 +56,10 @@ const BUNK_HOME := "revenir ici, de partout"
 const BUNK_OTHER := "t'allonger sur la couchette de %s"
 const BUNK_RISE := "te lever"
 const HELM_TAKE := "prendre la barre du radeau"
+## Lâcher la barre : l'ancre ; en avançant, se laisser porter par le courant (Player.lets_drift).
+## L'aide dit lequel des deux, et c'est ce qui part au serveur.
+const HELM_MOOR := "jeter l'ancre"
+const HELM_DRIFT := "te laisser porter"
 const RAFT_BOARD := "monter à bord"
 const HOIST_UP := "te hisser"
 const BREATH_LOW_TEXT := "remonter respirer"
@@ -189,6 +193,9 @@ var _rules_label: Label
 var journal: Journal
 ## Pistes affichées (préférence du profil local, bouton du menu pause).
 var pistes_shown := true
+## Combien les radeaux se balancent sur la houle (WS.SWELL_CHOICES ; préférence du profil
+## local, [options] swell) : qui a le mal de mer les remet à plat. Affichage seul, chez soi.
+var swell_choice := WS.SWELL_SOFT
 ## Ligne de piste, sous la ligne du jour ; la piste affichée (clé et
 ## données) ; vrai pendant le trait d'encre et l'effacement.
 var _piste_line: PisteLine
@@ -211,6 +218,9 @@ var _carnet_names := PackedStringArray()
 var _carnet_last_ms := 0
 ## Bouton « Bras visibles » du menu pause (réglage de CameraRig).
 var _arms_button: Button
+var _swell_button: Button
+## Les colonnes et les grilles de la pause : _fit_pause les serre.
+var _pause_gaps: Array[Container] = []
 ## Pierres de chemin reçues (même objet que la partie) : noms des pierres
 ## dans les annonces du carnet et son journal daté, aide devant une pierre.
 var waystones: Waystones:
@@ -361,11 +371,26 @@ func _ready() -> void:
 	var settings := _pause_group(pause_box)
 	_pause_button(settings, "KeysButton", "Touches (%s)" % KeyLabels.of("toggle_keys"), open_keys)
 	var image_button := _pause_button(settings, "ImageButton", ImagePanel.TITLE_TEXT, func() -> void: image_panel.open())
-	var sound_button := _pause_button(settings, "SoundButton", SoundPanel.TITLE_TEXT, func() -> void: sound_panel.open())
 	_pistes_button = _pause_button(settings, "PistesButton", "", func() -> void: set_pistes_shown(not pistes_shown, true))
 	_arms_button = _pause_button(settings, "ArmsButton", "", func() -> void:
 		player.camera_rig.set_arms_shown(not player.camera_rig.arms_shown, true)
 		_refresh_arms_button())
+	# Un long bouton avec un court : une rangée à eux, les colonnes d'au-dessus restent égales.
+	var last := HBoxContainer.new()
+	last.add_theme_constant_override("separation", UiStyle.GAP)
+	settings.get_parent().add_child(last)
+	var sound_button := _pause_button(last, "SoundButton", SoundPanel.TITLE_TEXT, func() -> void: sound_panel.open())
+	swell_choice = Swell.choice_of(session.get_option("swell", WS.SWELL_SOFT) if session != null else WS.SWELL_SOFT)
+	_swell_button = _pause_button(last, "SwellButton", "", func() -> void:
+		swell_choice = Swell.choice_after(swell_choice)
+		if session != null:
+			session.set_option("swell", swell_choice)
+		_refresh_swell_button())
+	# Large comme son mot le plus long : d'un clic à l'autre, rien ne bouge sous la souris.
+	for choice: String in WS.SWELL_CHOICES:
+		_swell_button.text = swell_text(choice)
+		_swell_button.custom_minimum_size.x = maxf(_swell_button.custom_minimum_size.x, _swell_button.get_minimum_size().x)
+	_refresh_swell_button()
 	_refresh_pistes_button()
 	var leaving := HSeparator.new()
 	pause_box.add_child(leaving)
@@ -379,6 +404,8 @@ func _ready() -> void:
 	_leave_button = _pause_button(pause_box, "LeaveButton", WorldTexts.LEAVE_ANYWAY, func() -> void: leave_requested.emit())
 	_leave_button.theme_type_variation = UiStyle.QUIET_BUTTON
 	_show_leave("")
+	_pause_gaps.append(pause_box)
+	pause_panel.resized.connect(_fit_pause)
 	map_view = MapView.new()
 	map_view.name = "Map"
 	map_view.visible = false
@@ -464,6 +491,7 @@ func _pause_group(pause_box: Node) -> GridContainer:
 	for gap in ["h_separation", "v_separation"]:
 		grid.add_theme_constant_override(gap, UiStyle.GAP)
 	group.add_child(grid)
+	_pause_gaps.append_array([group, grid])
 	for c: Control in [line, group]:
 		pause_box.add_child(c)
 		pause_box.move_child(c, %QuitButton.get_index())
@@ -602,6 +630,9 @@ static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = n
 func current_piste() -> Dictionary:
 	var guide := _guide_piste()
 	if guide.is_empty():
+		guide = Journal.place_piste(journal, _pistes_here(), _piste_place()) if journal != null else {}
+	_remember_said(guide)
+	if guide.is_empty():
 		return passage_piste()
 	if guide.get("evening", false):
 		return guide
@@ -638,7 +669,30 @@ func _on_passages_changed() -> void:
 func _guide_piste() -> Dictionary:
 	if journal == null or journal.pistes_done or sky == null:
 		return {}
-	return Journal.next_piste(journal, DayCycle.phase(sky.time), pistes_for_world(CarnetContent.pistes(), waystones, _rules), _piste_place())
+	return Journal.next_piste(journal, DayCycle.phase(sky.time), _pistes_here(), _piste_place())
+
+
+## Les pistes de ce monde, sans celles qui n'ont qu'un endroit et qui s'y sont déjà dites.
+func _pistes_here() -> Array:
+	return pistes_for_world(CarnetContent.pistes(), waystones, _rules).filter(func(p: Dictionary) -> bool: return not _said_there.has(p["key"]))
+
+
+## Une piste qui n'a qu'un endroit (« only_at ») s'y dit une fois : l'endroit quitté, après
+## l'avoir eue SAID_MS sous les yeux, elle ne revient plus de la partie.
+const SAID_MS := 4000
+var _said_there := {}
+var _saying := {}
+var _saying_since := 0
+
+func _remember_said(p: Dictionary) -> void:
+	var now := Time.get_ticks_msec()
+	if not _saying.is_empty() and _piste_place() != _saying["at"]:
+		if now - _saying_since >= SAID_MS:
+			_said_there[_saying["key"]] = true
+		_saying = {}
+	elif _saying.is_empty() and p.get("only_at", false):
+		_saying = p
+		_saying_since = now
 
 
 ## Où est le joueur, pour les conseils qui y ont leur place (Journal.PLACE_…), "" ailleurs.
@@ -1352,10 +1406,21 @@ func _on_panel_closed() -> void:
 func open_pause() -> void:
 	_show_leave("")
 	pause_panel.visible = true
+	_fit_pause()
 	%ResumeButton.grab_focus(true) # au clavier tout de suite ; le contour attend une touche
 	_refresh_arms_button()
 	if player != null:
 		player.set_mouse_captured(false)
+
+
+## Dans une petite fenêtre, la pause se serre pour tenir en entier.
+func _fit_pause() -> void:
+	var sheet: Control = %ResumeButton.get_parent().get_parent()
+	for gap: int in [UiStyle.GAP, UiStyle.ROW_MARGIN]:
+		for c in _pause_gaps:
+			c.add_theme_constant_override("v_separation" if c is GridContainer else "separation", gap)
+		if sheet.get_combined_minimum_size().y + 2.0 * UiStyle.GAP <= pause_panel.size.y:
+			return
 
 
 ## Le monde n'a pas pu s'enregistrer en partant : la pause s'ouvre, ou reste, dit ce qu'on
@@ -1384,6 +1449,14 @@ func _show_leave(text: String) -> void:
 	%QuitButton.text = _quit_text if text.is_empty() else WorldTexts.LEAVE_RETRY
 	if again:
 		MenuPage.blink(_leave_text)
+
+
+func _refresh_swell_button() -> void:
+	_swell_button.text = swell_text(swell_choice)
+
+
+static func swell_text(choice: String) -> String:
+	return "Balancement du radeau : %s" % WS.SWELL_CHOICES[choice]["word"]
 
 
 func _refresh_arms_button() -> void:
@@ -1881,7 +1954,8 @@ func _first_hint() -> Array[Dictionary]:
 		return [_gesture(["move_forward"], BUNK_RISE)]
 	if player.driving_raft != null:
 		return [_gesture(["move_forward", "move_back"], "avancer, reculer"),
-			_gesture(["move_left", "move_right"], "tourner"), _gesture(["interact"], "lâcher la barre")]
+			_gesture(["move_left", "move_right"], "tourner"),
+			_gesture(["interact"], HELM_DRIFT if player.lets_drift else HELM_MOOR)]
 	var totem := player.targeted_base()
 	if not totem.is_empty():
 		return [_gesture(["interact"], "t'occuper de « %s »" % totem["name"] if player.is_member_of(totem)
@@ -1899,7 +1973,7 @@ func _first_hint() -> Array[Dictionary]:
 	return bunk_hint(bed) if not bed.is_empty() else ([] as Array[Dictionary])
 
 
-## La même, en une phrase (« E : lâcher la barre »).
+## La même, en une phrase (« E : jeter l'ancre »).
 func hint_text() -> String:
 	return AimHelp.written(hint())
 

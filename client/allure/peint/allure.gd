@@ -19,6 +19,8 @@ const Habit := preload("res://client/allure/peint/habit.gd")
 const Lucioles := preload("res://client/allure/peint/lucioles.gd")
 const Halte := preload("res://client/allure/peint/halte.gd")
 const Greve := preload("res://client/allure/peint/greve.gd")
+const Fonds := preload("res://client/allure/peint/fonds.gd")
+const Bancs := preload("res://client/allure/peint/bancs.gd")
 const PRESENCES_MAX := 12
 
 ## La lumière des heures : heure, soleil (ou lune), force, lumière d'ombre,
@@ -62,6 +64,8 @@ const CHARBON := Color("43464f") # la roche d'un charbon creusé ou posé, entre
 const HEURE_APERCU := 0.42 # « Mon Passeur » : une matinée
 const OMBRE_PRES := 13.0 # blocs : les ombres fines du premier plan
 
+const EAU_CLAIRE := Color("6fd2c6") # l'eau près de la surface, en plein jour
+const TEINTE_EAU := Color("dcf6f6") # la brume d'eau fait presque tout : à peine un voile
 const REGLAGES := WS.PEINT_PRESETS # par qualité : core/constants.gd
 ## Les feux et les lanternes s'allument dès la fin de l'après-midi.
 const SOIR_DEBUT := 0.60
@@ -74,6 +78,11 @@ var lointain: Node3D
 var prairie: Node3D
 var halte: Node3D
 var greve: Node3D
+var fonds: Node3D
+var bancs: MultiMeshInstance3D
+var _dans_l_eau := false
+var _ombre := Vector3(0.3, 0.4, 0.6) # la lumière d'ombre de l'heure
+var _jour := Vector3.ONE # celle du soleil
 var oiseaux: Node3D
 var graines: MultiMeshInstance3D
 var _habit: RefCounted
@@ -178,6 +187,10 @@ func terrain_cache() -> bool:
 
 func matiere_eau() -> Material:
 	return peinte("eau", "eau")
+
+
+func teinte_sous_l_eau() -> Color:
+	return TEINTE_EAU
 
 
 func matiere_arbre() -> Material:
@@ -682,6 +695,8 @@ func appliquer_heure(ciel: SkyController, env: Environment) -> void:
 		ciel.moon.directional_shadow_max_distance = ciel.sun.directional_shadow_max_distance
 		ciel.moon.directional_shadow_split_1 = ciel.sun.directional_shadow_split_1
 		ciel.moon.directional_shadow_fade_start = ciel.sun.directional_shadow_fade_start
+	_ombre = r[2]
+	_jour = (r[0] as Vector3) * float(r[1])
 	_poser(r, env.fog_density if env.fog_density > WS.FOG_DENSITY * 1.2 else 0.0)
 	var c: ShaderMaterial = env.sky.sky_material
 	c.set_shader_parameter("nuage_clair", _couleur(r[10]))
@@ -741,6 +756,35 @@ func preparer_scene(jeu: Node) -> void:
 	greve.matiere_etoffe = peinte("etoffe", "etoffe")
 	greve.matiere_contact = _contact()
 	jeu.add_child(greve)
+	bancs = Bancs.new()
+	bancs.name = "Bancs"
+	bancs.jeu = jeu
+	bancs.portee = reglage("bancs")
+	bancs.part = reglage("poissons")
+	bancs.matiere = peinte("poisson", "poisson")
+	jeu.add_child(bancs)
+	fonds = Fonds.new()
+	fonds.name = "Fonds"
+	fonds.carte = carte
+	fonds.herbier = reglage("herbier")
+	fonds.laminaires = reglage("laminaires")
+	fonds.massifs = reglage("massifs")
+	fonds.portee = reglage("fonds")
+	fonds.grains = reglage("grains")
+	fonds.rayons = reglage("rayons")
+	fonds.matiere_herbe = peinte("herbier", "fond")
+	fonds.matiere_grande = peinte("laminaire", "fond", {"grande": 1.0})
+	fonds.matiere_massif = peinte("massif", "massif")
+	fonds.matiere_second = peinte("second_massif", "massif")
+	fonds.matiere_galets = peinte("galets_fond", "massif", {"partout": 1.0})
+	fonds.matiere_nenuphar = peinte("nenuphar", "massif", {"partout": 1.0, "flotte": 1.0})
+	fonds.matiere_grain = peinte("grain_eau", "grain_eau")
+	fonds.matiere_rayon = peinte("rayon", "rayon")
+	fonds.matiere_nenuphar.set_shader_parameter("berce", WS.SWIMMER_BOB)
+	jeu.add_child(fonds)
+	fonds.tree_exiting.connect(quitter_l_eau) # la partie se ferme : l'allure, elle, reste
+	bancs.fonds = fonds
+	bancs.suivent.assign([fonds.matiere_herbe, fonds.matiere_grande])
 	halte = Halte.new()
 	halte.name = "Halte"
 	halte.allure = self
@@ -758,9 +802,11 @@ func preparer_scene(jeu: Node) -> void:
 	halte.sols.assign([matiere_relief(), prairie.matiere])
 	jeu.add_child(halte)
 	var relief: ShaderMaterial = matiere_relief()
-	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage(), matiere_arbre(), matiere_chute()]:
+	for m: ShaderMaterial in [relief, matiere_eau(), matiere_ouvrage(), matiere_ouvrage(true), prairie.matiere, prairie.matiere_fleurs, prairie.matiere_grandes, peinte("roche", "roche"), matiere_filon(false), matiere_filon(true), greve.matiere, matiere_habillage(), matiere_arbre(), matiere_chute(),
+			bancs.matiere, fonds.matiere_herbe, fonds.matiere_grande, fonds.matiere_massif, fonds.matiere_second, fonds.matiere_galets, fonds.matiere_nenuphar]:
 		m.set_shader_parameter("carte", carte.texture)
 	matiere_eau().set_shader_parameter("carte_large", carte.texture_large)
+	relief.set_shader_parameter("herbier_loin", reglage("fonds"))
 	graines = _graines()
 	jeu.add_child(graines)
 	jeu.add_child(_halos())
@@ -790,10 +836,7 @@ func chaque_image(delta: float) -> void:
 	_prendre_pinceau()
 	RenderingServer.global_shader_parameter_set("allure_soleil", Vector4(_soleil.x, _soleil.y, _soleil.z, _astre))
 	if _tache_ciel >= 0 and WorkerThreadPool.is_task_completed(_tache_ciel):
-		WorkerThreadPool.wait_for_task_completion(_tache_ciel)
-		_tache_ciel = -1
-		peinte("ciel", "ciel").set_shader_parameter("nuages", ImageTexture.create_from_image(_nuages))
-		_nuages = null
+		_prendre_nuages()
 	var ciel := peinte("ciel", "ciel")
 	if _tache_ciel < 0 and _nuages_la < 1.0:
 		_nuages_la = minf(1.0, _nuages_la + maxf(delta, 0.05) * 0.8)
@@ -805,11 +848,75 @@ func chaque_image(delta: float) -> void:
 		ciel.set_shader_parameter("vent_az", vent.angle())
 		ciel.set_shader_parameter("nappes", n[0])
 		ciel.set_shader_parameter("releve", n[1])
+	_sous_l_eau()
 	_figures()
 	_presences()
 	_flotteurs()
 	_vol()
 	_feux()
+
+
+## L'œil passe la surface : la mer se dessine par-dessous (eau_dessous.gdshader), tout
+## prend la brume de l'eau, et ce qui ne vit qu'à l'air ne se dessine plus.
+func _sous_l_eau() -> void:
+	if _jeu == null or not is_instance_valid(_jeu) or fonds == null:
+		return
+	var filme: Camera3D = _jeu.get_viewport().get_camera_3d()
+	if filme == null:
+		return
+	var oeil := filme.global_position
+	var dedans := UnderwaterTint.is_under(_jeu.world, oeil)
+	if dedans != _dans_l_eau:
+		_passer_la_surface(dedans)
+		prairie.visible = not dedans
+		graines.visible = not dedans
+	var c := lineaire(EAU_CLAIRE)
+	var lum: Vector3 = _ombre * 0.95 + _jour * 0.54 * (1.0 - DayCycle.night_factor(_jeu.sky.time))
+	RenderingServer.global_shader_parameter_set("peint_eau", Vector4(c.x * lum.x, c.y * lum.y, c.z * lum.z, maxf(WS.SEA_LEVEL - oeil.y, 0.01) if dedans else 0.0))
+	fonds.ajuster(oeil, dedans)
+
+
+## Les nuages peints dans un fil, attendus s'il le faut.
+func _prendre_nuages() -> void:
+	if _tache_ciel < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_tache_ciel)
+	_tache_ciel = -1
+	peinte("ciel", "ciel").set_shader_parameter("nuages", ImageTexture.create_from_image(_nuages))
+	_nuages = null
+
+
+func _passer_la_surface(dedans: bool) -> void:
+	_dans_l_eau = dedans
+	(matiere_eau() as ShaderMaterial).shader = _shader("eau_dessous" if dedans else "eau")
+
+
+## La partie se ferme, l'œil peut-être sous l'eau : le menu et la partie d'après retrouvent
+## l'air. Matières et réglages du pays servent d'une partie à l'autre.
+func quitter_l_eau() -> void:
+	_prendre_nuages() # un calcul laissé en file, et le programme ne se fermerait plus
+	if _dans_l_eau:
+		_passer_la_surface(false)
+	RenderingServer.global_shader_parameter_set("peint_eau", Vector4.ZERO)
+
+
+## Tout ce qui vit sous l'eau, pour le voile de l'arrivée.
+func a_prechauffer() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	if fonds == null:
+		return out
+	var dessous := MeshInstance3D.new()
+	dessous.mesh = QuadMesh.new()
+	dessous.material_override = matiere(_shader("eau_dessous"), {"pinceau": _pinceau})
+	out.append(dessous)
+	for p: Array in [[fonds._semis_grandes, fonds.matiere_grande], [fonds._semis_massifs[0], fonds.matiere_massif], [bancs.multimesh, bancs.matiere]] \
+			+ fonds._nuages.map(func(n: MultiMeshInstance3D) -> Array: return [n.multimesh, n.material_override]):
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = p[0]
+		mi.material_override = p[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		out.append(mi)
+	return out
 
 
 ## Où en sont les nuages après avoir dérivé de `d` rad : glissement et place de l'image
@@ -893,7 +1000,9 @@ func _flotteurs() -> void:
 		return
 	var r := PackedVector4Array()
 	var tailles := PackedVector4Array()
+	var vitesses := PackedVector2Array()
 	var coins := PackedVector4Array()
+	var assis := PackedVector4Array() # ce que la houle leur fait : monté au milieu, pentes en x et en z
 	var rangs := PackedInt32Array()
 	var ici: Vector3 = _jeu.local_player.global_position
 	var proches: Array = _jeu.rafts.values().filter(func(n: Node3D) -> bool: return n.global_position.distance_to(ici) < 90.0)
@@ -903,15 +1012,20 @@ func _flotteurs() -> void:
 		var p := n.global_position
 		var avant: Vector3 = n.get_meta("avant", p)
 		var dt := maxf(_jeu.get_process_delta_time(), 0.001)
-		var vite: float = lerpf(n.get_meta("vite", 0.0), minf(Vector2(p.x - avant.x, p.z - avant.z).length() / dt, 8.0), 0.08)
+		var vers: Vector2 = (n.get_meta("vers", Vector2.ZERO) as Vector2).lerp((Vector2(p.x - avant.x, p.z - avant.z) / dt).limit_length(8.0), 0.08)
+		if vers.length() <= 0.01:
+			vers = Vector2.ZERO
 		n.set_meta("avant", p)
-		n.set_meta("vite", vite if vite > 0.01 else 0.0)
+		n.set_meta("vers", vers)
+		vitesses.append(vers)
 		var pont := (n as Raft).shape.deck
 		var milieu := n.global_transform * Vector3(pont.get_center().x, 0.0, pont.get_center().y)
 		r.append(Vector4(milieu.x, milieu.z, cos(cap), sin(cap)))
-		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vite if vite > 0.01 else 0.0, 1.0))
+		tailles.append(Vector4(pont.size.x * 0.5, pont.size.y * 0.5, vers.length(), 1.0))
 		var coin := RaftShape.point(Vector2i(WS.RAFT_GRID_MIN.x, WS.RAFT_GRID_MIN.z) * RaftShape.STEPS) - pont.get_center()
 		coins.append(Vector4(coin.x, coin.y, 0.0, 0.0))
+		var s := (n as Raft).sway
+		assis.append(Vector4((s * Vector3(pont.get_center().x, 0.0, pont.get_center().y)).y, s.basis.x.y, s.basis.z.y, 0.0))
 		rangs.append_array((n as Raft).shape.deck_rows)
 	var perches := PackedVector4Array()
 	var mer := WS.SEA_LEVEL + 0.0
@@ -930,19 +1044,26 @@ func _flotteurs() -> void:
 	var n_r := r.size()
 	var n_p := perches.size()
 	var eau: ShaderMaterial = matiere_eau()
+	if not _jeu.swell_sea.is_empty():
+		assis.resize(4)
+		eau.set_shader_parameter("houle", _jeu.swell_sea)
+		fonds.matiere_nenuphar.set_shader_parameter("houle", _jeu.swell_sea)
+		eau.set_shader_parameter("radeaux_houle", assis)
 	var sol: ShaderMaterial = matiere_relief()
-	var montre := [r, tailles, coins, rangs, perches] # un radeau amarré ne redit rien
-	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):
+	var montre := [r, tailles, vitesses, coins, rangs, perches] # un radeau amarré ne redit rien
+	if montre == eau.get_meta("flotteurs", [r.slice(0, 0), r.slice(0, 0), PackedVector2Array(), r.slice(0, 0), PackedInt32Array(), r.slice(0, 0)]):
 		return
 	eau.set_meta("flotteurs", montre.map(func(a: Variant) -> Variant: return a.duplicate()))
 	r.resize(4)
 	tailles.resize(4)
+	vitesses.resize(4)
 	coins.resize(4)
 	rangs.resize(4 * (WS.RAFT_GRID_MAX.z - WS.RAFT_GRID_MIN.z + 1))
 	perches.resize(4)
 	for m: ShaderMaterial in [eau, sol]: # tiré au bord, il pose aussi son ombre sur le sable
 		m.set_shader_parameter("radeaux", r)
 		m.set_shader_parameter("radeaux_taille", tailles)
+		m.set_shader_parameter("radeaux_vitesse", vitesses)
 		m.set_shader_parameter("radeaux_coin", coins)
 		m.set_shader_parameter("radeaux_rangs", rangs)
 		m.set_shader_parameter("nombre_radeaux", n_r)

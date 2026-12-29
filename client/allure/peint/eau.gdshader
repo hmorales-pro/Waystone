@@ -9,6 +9,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
 #include "res://client/allure/peint/radeau.gdshaderinc"
 
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform sampler2D carte_large : filter_linear, repeat_disable; // le monde entier (carte.gd)
 uniform float monde_cote = 2048.0;
 uniform vec3 bord : source_color = vec3(0.67, 0.925, 0.835);
@@ -17,6 +18,8 @@ uniform vec3 fond : source_color = vec3(0.085, 0.395, 0.610);
 uniform vec3 ecume : source_color = vec3(1.0, 0.98, 0.93);
 uniform vec4 perches[4]; // là où une rame perce l'eau : x, z, rayon, 0
 uniform int nombre_perches = 0;
+uniform vec4 radeaux_houle[4]; // monté au milieu, pentes de chaque radeau
+uniform vec4 houle[4]; // les vagues du moment (Swell.waves) : kx, kz, phase, hauteur
 
 varying vec3 monde;
 
@@ -31,6 +34,7 @@ float brosse(vec2 p, float pas, float t) {
 
 void fragment() {
 	vec2 xz = monde.xz;
+	float pan = abs(normalize(cross(dFdx(monde), dFdy(monde))).y); // 1 : à plat ; 0 : debout
 	float t = TIME;
 	float dist = distance(monde, CAMERA_POSITION_WORLD);
 	vec2 uv = (xz - peint_carte.xy) / peint_carte.z;
@@ -49,10 +53,21 @@ void fragment() {
 	float peinte = min(prof, rivage * 0.21);
 	peinte = mix(rivage * 0.21, peinte, dans);
 
+	// La houle : la même que celle qui balance les radeaux. La surface reste plate ; ce
+	// sont ses couleurs qui montent et descendent.
+	float haut = 0.0;
+	vec2 pente_h = vec2(0.0);
+	for (int i = 0; i < 4; i++) {
+		float an = dot(xz, houle[i].xy) + houle[i].z;
+		haut += sin(an) * houle[i].w;
+		pente_h += houle[i].xy * (cos(an) * houle[i].w);
+	}
+	float h_loin = 1.0 - smoothstep(60.0, 220.0, dist);
+
 	vec2 air = allure_vent_lieu.zw;
 	vec2 p = vec2(al_travers(xz), al_long(xz));
 	float a = texture(pinceau, xz * 0.013 + air * 0.0045).r;
-	p.y += (a - 0.5) * 9.0;
+	p.y += (a - 0.5) * 9.0 + haut * 9.0;
 	float large_ = textureLod(pinceau, xz * 0.013 + air * 0.0045, 4.0).r; // la même, sans ses détails
 	// Trois tailles de touches, choisies par la distance : jamais de fourmillement.
 	float b1 = brosse(p, 9.0, -t * 0.020);
@@ -70,9 +85,35 @@ void fragment() {
 	// Deux passages de brosse, à peine distants.
 	float ton = smoothstep(0.43, 0.57, touche);
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
+	// Un jardin au fond : une nappe plus sombre, qui se lit de loin. Elle se lit au point du
+	// fond que l'on voit à travers la surface, pas à sa verticale : à côté des vrais brins,
+	// on verrait chaque jardin deux fois. En rasant, on ne voit plus au travers : elle se
+	// fond dans l'eau, sans bord ni découpe de brosse, sinon la mer serait tachée.
+	float jardin = 0.0;
+	float vu = dans * (1.0 - smoothstep(5.0, 10.0, prof)); // assez peu d'eau pour y voir
+	if (vu > 0.0) {
+		float raide = smoothstep(0.24, 0.58, vue.y);
+		vec2 biais = vue.xz / (max(vue.y, 0.34) * peint_carte.z);
+		float plus_loin = max(-textureLod(carte, clamp(uv - biais * prof, 0.002, 0.998), 0.0).r, 0.0);
+		float touche_ = prof * prof / max(2.0 * prof - plus_loin, 0.65 * prof + 0.001); // le fond monte ou descend d'ici là
+		vec2 au_fond = clamp(uv - biais * touche_, 0.002, 0.998);
+		vec4 fonds = ca_net(carte, au_fond, textureLod(carte, au_fond, 0.0));
+		float flou = mix(0.46, 0.08, raide);
+		float dense = max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.8) + ((fin - 0.5) * 0.45 + (a - 0.5) * 0.25) * raide;
+		jardin = smoothstep(0.38 - flou, 0.38 + flou, dense) * vu * mix(0.42, 1.0, raide);
+		c = mix(c, vec3(0.030, 0.250, 0.215), jardin * 0.72);
+		// Le sable nu, lui, réchauffe l'eau qui le couvre.
+		c = mix(c, vec3(0.640, 0.800, 0.560), (1.0 - jardin) * vu * smoothstep(0.6, 2.2, prof) * (1.0 - ca_douce(fonds)) * 0.30 * mix(0.65, 1.0, raide));
+	}
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
+
+	// Houle : le creux reste profond, le dos s'éclaire, et sa crête prend quelques touches
+	// claires, brisées, qui passent avec elle.
+	c *= 1.0 + clamp(haut * 3.0, -0.20, 0.17) * h_loin;
+	float dos = smoothstep(0.018, 0.085, haut + (b1 - 0.5) * 0.10);
+	c = mix(c, mix(milieu, bord, 0.60), dos * smoothstep(0.40, 0.62, b1 * 0.6 + fin * 0.4) * 0.34 * h_loin);
 
 	// Radeaux : l'eau est sombre et profonde sous le bois, du côté de l'ombre.
 	float mousse_ = 0.0;
@@ -89,17 +130,7 @@ void fragment() {
 		float autour = ra_coque(i, l, vec2(0.0));
 		float o = max(1.0 - smoothstep(-0.25, 0.35, ra_coque(i, lo, vec2(0.0)) + (fin - 0.5) * 0.35), 1.0 - smoothstep(-0.10, 0.42, autour));
 		c = mix(c, c * vec3(0.30, 0.50, 0.58), o * 0.86);
-		// Rondins côte à côte, dans la longueur : l'écume suit chacun.
-		float bord_l = ra_coque(i, l, vec2(-0.12, 0.14));
-		float vit = clamp(tr.z * 0.35, 0.0, 1.0);
-		float large = 0.055 + 0.045 * sin(t * 1.3 + l.x * 2.1 + l.y * 1.7) + 0.10 * vit + (fin - 0.5) * 0.20;
-		mousse_ = max(mousse_, (1.0 - smoothstep(large, large + 0.05, bord_l)) * step(-0.12, bord_l));
-		// Une onde qui s'en va, brisée.
-		float onde = autour - 0.42 - 0.16 * sin(t * 0.7 + float(i));
-		mousse_ = max(mousse_, 0.60 * (1.0 - smoothstep(0.018, 0.055, abs(onde + (fin - 0.5) * 0.30))) * smoothstep(0.46, 0.60, b1));
-		// Le sillage, seulement quand il avance.
-		float sil = smoothstep(tr.y, tr.y + 0.6, l.y) * (1.0 - smoothstep(tr.y + 2.0, tr.y + 6.5, l.y)) * (1.0 - smoothstep(0.10, 0.45, abs(abs(l.x) - tr.x - (l.y - tr.y) * 0.22) + (fin - 0.5) * 0.4));
-		mousse_ = max(mousse_, sil * vit * 0.85);
+		mousse_ = max(mousse_, ra_ecume(i, l, cs, autour, radeaux_houle[i].x + dot(radeaux_houle[i].yz, l), t, fin, b1));
 	}
 	for (int i = 0; i < nombre_perches; i++) {
 		vec2 dp = xz - perches[i].xy;
@@ -117,7 +148,7 @@ void fragment() {
 	c *= lum;
 	// Le ciel, seulement en rasant, en nappe lisse.
 	float f = pow(1.0 - clamp(vue.y, 0.0, 1.0), 5.0);
-	vec3 r = reflect(-vue, normalize(vec3((b2 - 0.5) * 0.10, 1.0, (a - 0.5) * 0.10)));
+	vec3 r = reflect(-vue, normalize(vec3((b2 - 0.5) * 0.10 - pente_h.x * 1.6 * h_loin, 1.0, (a - 0.5) * 0.10 - pente_h.y * 1.6 * h_loin)));
 	vec3 ciel = mix(peint_bas.rgb, peint_haut.rgb, 0.42);
 	float vers = max(dot(normalize(vec3(r.x, 0.02, r.z)), normalize(vec3(allure_soleil.x, 0.02, allure_soleil.z))), 0.0);
 	ciel = mix(ciel, peint_halo.rgb, pow(vers, 5.0) * 0.8 * peint_halo.a);
@@ -125,6 +156,8 @@ void fragment() {
 
 	// Chemin de lumière : larges touches, rares au loin.
 	float spec = pow(max(dot(r, allure_soleil.xyz), 0.0), 60.0);
+	// Tout près, le reflet du soleil se brise en touches : d'un seul tenant, c'est du lait.
+	spec *= mix(0.12 + 0.88 * smoothstep(0.50, 0.64, fin), 1.0, smoothstep(14.0, 50.0, dist));
 	float eclats = smoothstep(0.50, 0.66, mix(b1, touche, smoothstep(30.0, 90.0, dist)));
 	vec3 or_ = mix(vec3(1.0, 0.86, 0.60), vec3(0.62, 0.72, 0.86), allure_heure.z);
 	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour) * allure_soleil.w;
@@ -181,11 +214,32 @@ void fragment() {
 		}
 		e = max(e, trait * smoothstep(0.25, 0.7, prof));
 	}
+	// Au bord d'un trou à sec, l'eau s'arrondit et descend jusqu'à lui (ReliefMesh,
+	// _nappe_penchee), un ourlet d'écume à son pied.
+	float versant = PE_MER - monde.y;
+	if (versant > 0.01) {
+		float mince = monde.y - PE_MER - lu.r + 0.035 * sin(t * 0.8 + a * 11.0);
+		float penche = step(0.08, pan) * step(pan, 0.985);
+		float k = smoothstep(0.02, 0.22, versant); // elle part de l'eau d'à côté, son écume aussi
+		e = mix(e, penche * (1.0 - smoothstep(0.56, 0.74, mince + (fin - 0.5) * 0.26)), k);
+		lisse = mix(lisse, penche * (1.0 - smoothstep(0.20, 0.36, mince)), k); // sous le sable
+	}
 	e = max(e, mousse_ * 0.94);
 	vec3 blanc = ecume * lum * 1.05;
-	float voile = 1.0 - exp(-prof * 1.35);
-	float al = mix(0.34, 0.97, voile);
+	// De près et de haut, l'eau laisse voir : le fond a déjà pris sa couleur
+	// (relief.gdshader, pe_a_travers), et un banc qui passe se devine.
+	float clair_ = (1.0 - smoothstep(12.0, 34.0, dist)) * smoothstep(0.16, 0.62, vue.y);
+	// Au bout du monde le fond s'arrête : là où le regard passerait à côté, elle se ferme.
+	vec2 pose = xz - vue.xz * (prof / max(vue.y, 0.05));
+	pose = min(pose, monde_cote - pose);
+	clair_ *= smoothstep(0.0, 50.0, min(pose.x, pose.y));
+	float voile = 1.0 - exp(-prof * mix(1.35, 0.10, clair_));
+	voile = min(voile, mix(1.0, 0.24, clair_));
+	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);
+	al = mix(al, max(al, 0.50), jardin * clair_);
 	al = mix(al, 0.98, f);
+	// Le dessus d'une poche creusée au fond de la mer, vu d'en haut : rien qu'un reflet.
+	al *= 1.0 - 0.90 * step(0.5, versant) * step(0.985, pan) * step(PE_MER, CAMERA_POSITION_WORLD.y);
 	ALBEDO = vec3(0.0);
 	EMISSION = mix(c + eclat, blanc, clamp(e, 0.0, 1.0) * 0.92);
 	ALPHA = mix(al, 0.96, e) * (1.0 - lisse);

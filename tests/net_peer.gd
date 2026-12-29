@@ -276,6 +276,9 @@ var _host_tree := Vector4i.ZERO # celui-là, chez l'hôte
 ## Le radeau que l'hôte barre quand l'invité s'y hisse : sa vitesse, et où l'invité nage,
 ## à côté du pont (repère du radeau).
 const HOIST_SPEED := 2.0
+## Puis l'hôte se laisse porter : ce qu'en a vu l'invité, et de combien de blocs il l'attend.
+const DRIFT_FILE := "user://__test_reseau_derive.json"
+const DRIFT_SEEN := 0.8
 const HOIST_APART := 0.6
 ## Leurs lits, la nuit : celui de l'hôte, à terre (d'après le point d'arrivée), et la
 ## couchette qu'il pose à bord pour le client.
@@ -2447,7 +2450,7 @@ static func _moss_way(world: World, stone: Vector3i) -> Array[Vector3i]:
 ## Le radeau devenu maison, en route, avec un passager (jalon 11).
 func _run_raft_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
+	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE, DRIFT_FILE])
 	if _session.start_host(WORLD_RAFT, SEED, PORT) != OK:
 		return _fail("impossible d'ouvrir le port %d" % PORT)
 	var player := await _start_game()
@@ -2558,7 +2561,7 @@ func _run_raft_host() -> void:
 	_game.free()
 	_session.stop()
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_RAFT))
-	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE])
+	_remove_files([TREE_FILE, RIDE_FILE, RIDE_BACK_FILE, PASSAGE_FILE, DRIFT_FILE])
 	quit(0)
 
 
@@ -2695,12 +2698,47 @@ func _host_steers(player: Player, r: VehicleManager.RaftData) -> ServerPlayer:
 			return (raft.global_transform.affine_inverse() * other.global_position).distance_to(guest.raft_local) < RIDE_GAP and raft.shape.stands(guest.raft_local)):
 		_fail("l'hôte voit l'invité en %s, à bord, et non en %s" % [raft.global_transform.affine_inverse() * other.global_position, guest.raft_local])
 		return null
-	server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
-	if not await _until(player, func() -> bool: return player.driving_raft == null and r.driver_peer == 0):
-		_fail("l'hôte n'a pas lâché la barre")
-		return null
 	_log("l'hôte à la barre, à %.1f blocs/s : l'invité s'est hissé à bord, en %s" % [speed, guest.raft_local])
-	return guest
+	return guest if await _host_drifts(player, raft, r, guest) else null
+
+
+## L'hôte lâche la barre en avançant, comme le dit l'aide : le courant les emmène tous deux.
+## L'invité dit ce qu'il en a vu ; puis l'hôte jette l'ancre.
+func _host_drifts(player: Player, raft: Raft, r: VehicleManager.RaftData, guest: ServerPlayer) -> bool:
+	var server: GameServer = _game.server
+	_hold("move_forward", true)
+	if not await _until(player, func() -> bool: return player.lets_drift and r.speed >= WS.DRIFT_LEAVE_SPEED):
+		_fail("à la barre, en avançant : l'aide ne parle pas de se laisser porter")
+		return false
+	var from := r.position
+	player.toggle_helm()
+	_hold("move_forward", false)
+	if not await _until(player, func() -> bool: return player.driving_raft == null and r.driver_peer == 0) or r.anchored:
+		_fail("la barre lâchée en avançant : le radeau est %s" % ("à l'ancre" if r.anchored else "encore barré"))
+		return false
+	var told: Variant = await _hear(DRIFT_FILE, player)
+	if told == null or not told["said"] or told["moved"] < DRIFT_SEEN or told["slid"] > RIDE_GAP or r.anchored or guest.raft_id != r.id:
+		_fail("à la dérive, l'invité a vu %s ; ancre : %s" % [told, r.anchored])
+		return false
+	var noted := guest.journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT)
+	if noted or not server.get_player(WS.SERVER_PEER_ID).journal.has(Journal.SAVOIR_FAIRE, Journal.DRIFT):
+		_fail("« Au fil de l'eau » : à qui barrait, et à lui seul (l'invité : %s)" % noted)
+		return false
+	_log("à la dérive, %.1f blocs ; l'invité l'a su et n'a pas glissé (%.2f bloc)" % [r.position.distance_to(from), told["slid"]])
+	_remove_files([DRIFT_FILE]) # le même papier dira qu'il a vu l'ancre
+	server.request_drive.rpc_id(WS.SERVER_PEER_ID, r.id)
+	if not await _until(player, func() -> bool: return player.driving_raft == raft):
+		_fail("l'hôte n'a pas repris la barre d'un radeau qui file")
+		return false
+	await _until_frames(player, 30)
+	player.toggle_helm()
+	if not await _until(player, func() -> bool: return player.driving_raft == null and r.driver_peer == 0 and r.anchored):
+		_fail("la barre lâchée sans avancer : pas d'ancre")
+		return false
+	if await _hear(DRIFT_FILE, player) == null:
+		_fail("l'invité n'a pas vu l'ancre")
+		return false
+	return true
 
 
 ## Deux bases de l'hôte, une pierre de passage dans chacune ; `guest` n'est d'abord invité
@@ -2979,7 +3017,27 @@ func _client_hoists(player: Player, raft: Raft) -> bool:
 		_fail("hissé, puis retombé (%s)" % (raft.global_transform.affine_inverse() * player.global_position))
 		return false
 	_log("hissé à bord d'un appui, l'hôte à la barre (« %s »)" % said)
-	return await _until(player, func() -> bool: return raft.driver_peer != WS.SERVER_PEER_ID)
+	return await _client_drifts(player, raft)
+
+
+## L'hôte se laisse porter : l'invité, debout à bord, l'apprend, va avec le radeau sans
+## glisser, puis voit l'ancre.
+func _client_drifts(player: Player, raft: Raft) -> bool:
+	if not await _until(player, func() -> bool: return raft.pace == Raft.Pace.DRIFT and raft.driver_peer == 0):
+		_fail("l'invité ne voit pas le radeau à la dérive (allure %d)" % raft.pace)
+		return false
+	var said := await _wait_notification("Le radeau file avec le courant.")
+	await _frames_wait(30)
+	var from := raft.global_position
+	var stood := raft.global_transform.affine_inverse() * player.global_position
+	await _until(player, func() -> bool: return raft.global_position.distance_to(from) > DRIFT_SEEN)
+	var slid := (raft.global_transform.affine_inverse() * player.global_position).distance_to(stood)
+	_tell(DRIFT_FILE, {"said": said, "moved": raft.global_position.distance_to(from), "slid": slid})
+	if not await _until(player, func() -> bool: return raft.is_moored()):
+		_fail("l'invité ne voit pas l'ancre (allure %d, barreur %d)" % [raft.pace, raft.driver_peer])
+		return false
+	_tell(DRIFT_FILE, {"anchor": true})
+	return true
 
 
 ## Revenu dans la partie après la chute : la souche est là, chez lui aussi, dessinée du

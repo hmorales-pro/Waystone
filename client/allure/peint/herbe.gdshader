@@ -7,6 +7,7 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #include "res://client/allure/peint/peint.gdshaderinc"
 #include "res://client/allure/peint/motte.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
 uniform vec4 foulees[8]; // terre foulée (voir relief.gdshader)
@@ -78,7 +79,7 @@ void vertex() {
 	VERTEX = p;
 	haut = y;
 
-	vec4 contree = vec4(k.b, 0.0, 0.0, 0.0);
+	vec4 contree = vec4(ca_foret(k), 0.0, 0.0, 0.0);
 	float ton;
 	vec3 c0 = pe_herbe(pied.xz, contree, ton);
 	vec3 c1 = pe_pointe(c0, ton);

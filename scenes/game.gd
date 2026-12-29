@@ -529,6 +529,7 @@ func receive_vehicle_placed(state: Array, info: Dictionary) -> void:
 	var raft: Raft = rafts.get(id)
 	if raft == null:
 		raft = Raft.new()
+		raft.world = world
 		raft.setup(id, str(info.get("owner_name", "")))
 		vehicles.add_child(raft)
 		rafts[id] = raft
@@ -975,6 +976,7 @@ func receive_night_passed(morning: float) -> void:
 
 func _process(delta: float) -> void:
 	_follow_day()
+	_ride_swell(delta)
 	_blow_sails(delta)
 	_update_arrival(delta)
 	_update_edge_fog()
@@ -993,6 +995,36 @@ func _follow_day() -> void:
 ## Vent du moment, le même que chez le serveur (Wind.at) : vers où il souffle (x, z).
 func wind() -> Vector2:
 	return Wind.at(world.shape.world_seed, sky.time)
+
+
+## Houle (Swell) : son horloge, ses vagues du moment, et sa force (0 : mer plate, comme
+## sans écran, où rien ne se voit).
+var swell_time := -1.0
+var swell_sea := PackedVector4Array()
+var swell_strength := 0.0 if DisplayServer.get_name() == "headless" else 1.0
+var swell_frozen := false # l'horloge est à qui prend les images
+## Ce que le joueur a choisi (Swell.given), rejoint en douceur, derrière la pause aussi.
+var _swell_now := Vector2.ONE
+
+## Les radeaux qu'on voit suivent la houle, et l'eau montre les mêmes vagues.
+func _ride_swell(delta: float) -> void:
+	if swell_strength <= 0.0 or world == null or world.shape == null:
+		return
+	var chosen := Swell.given(hud.swell_choice)
+	if swell_time < 0.0:
+		swell_time = fposmod(sky.time * WS.DAY_LENGTH, WS.SWELL_CYCLE)
+		_swell_now = chosen
+	elif not swell_frozen:
+		swell_time = Swell.clock(swell_time, sky.time, delta)
+	_swell_now = _swell_now.move_toward(chosen, delta / WS.SWELL_CHANGE_SECONDS)
+	swell_sea = Swell.waves(swell_time, wind(), swell_strength * _swell_now.x)
+	var bobs := swell_sea if _swell_now.y == 1.0 else Swell.waves(swell_time, wind(), swell_strength * _swell_now.x * _swell_now.y)
+	for id: int in remote_players:
+		(remote_players[id] as RemotePlayer).sea = bobs
+	for id: int in rafts:
+		var raft: Raft = rafts[id]
+		if local_player == null or raft.global_position.distance_to(local_player.global_position) < WS.VIEW_DISTANCE:
+			raft.ride(swell_sea, world.shape, _swell_now.y, swell_time, delta)
 
 
 ## Les voiles que l'on peut voir prennent le vent ; plus loin, elles gardent leur dernier pli.

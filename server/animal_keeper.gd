@@ -125,6 +125,17 @@ class Beast:
 	var follow_until := 0.0
 	var followed := 0.0
 	var long_leash := false
+	## Chemin qu'elle suit (AnimalPath, sans la colonne où elle est), la colonne
+	## qu'il visait, vrai tant qu'elle n'y a pas fait un pas, la recherche en
+	## cours (null : aucune), et l'heure avant laquelle ne pas en commencer une.
+	## Plus près de son ancre que `way_back` (blocs), le chemin du retour peut
+	## faire un détour (_let_go).
+	var path: Array[Vector2i] = []
+	var path_goal := Vector2i.ZERO
+	var path_new := false
+	var search: AnimalPath = null
+	var path_after := 0.0
+	var way_back := 0.0
 	var moved_at := 0.0
 	## Événement (sursaut…) montré à la place de l'activité jusqu'à cette heure
 	## (show_event).
@@ -175,9 +186,11 @@ var think_interval := WS.ANIMAL_THINK_INTERVAL
 var ground: AnimalGround
 ## Troupeaux éveillés : clé -> Herd.
 var herds := {}
-## Décisions prises, troupeaux réveillés (banc, tests).
+## Décisions prises, troupeaux réveillés, colonnes dépliées par les recherches de
+## chemin (banc, tests).
 var decisions_made := 0
 var wakes := 0
+var path_nodes := 0
 
 var _seed := 0
 var _clock := 0.0
@@ -205,6 +218,10 @@ var _replaced := {}
 var _cell_queue: Array[Vector2i] = []
 var _wake_queue: Array[Dictionary] = []
 var _free_queue: Array = [] # [ancre, rayon] de troupeaux endormis
+## Bêtes dont la recherche de chemin n'est pas finie, de la plus ancienne à la
+## dernière, et ce qu'il reste à déplier dans cette image (WS.ANIMAL_PATH_PER_FRAME).
+var _searching: Array[Beast] = []
+var _path_left := 0
 var _beasts_by_id := {} # numéro -> Beast
 var _generations := {} # numéro -> dernière génération
 var _free_ids: Array[int] = []
@@ -289,6 +306,8 @@ func step(delta: float, now_ms: int) -> void:
 		ground.free_around(f[0], f[1])
 	if frozen:
 		return
+	_path_left = WS.ANIMAL_PATH_PER_FRAME
+	_carry_on_searches()
 	_slot_time = minf(_slot_time + delta * WS.ANIMAL_STEP_RATE * SLOTS, float(SLOTS * CATCH_UP_MAX))
 	while _slot_time >= 1.0:
 		_slot_time -= 1.0
@@ -873,7 +892,9 @@ func _feed(p: ServerPlayer, b: Beast) -> void:
 	b.follow_until = _clock + WS.ANIMAL_FOLLOW_SECONDS
 	b.followed = 0.0
 	b.long_leash = true
-	b.herd.reach = b.herd.leash * maxf(WS.ANIMAL_FOLLOW_LEASH_FACTOR, WS.ANIMAL_FLEE_LEASH_FACTOR)
+	b.way_back = 0.0
+	b.herd.reach = maxf(b.herd.reach, _leash_of(b))
+	_forget_path(b)
 	if b.in_zone:
 		return # prise dans une base neuve : elle en sort d'abord
 	# Occupée jusqu'à la fin de son repas, même si elle décide avant.
@@ -917,11 +938,15 @@ func _keeps_following(b: Beast) -> bool:
 
 
 ## Elle ne suit plus personne : elle décide tout de suite (rentrer dans sa
-## laisse, si elle en est sortie). Comme après une fuite, elle rentre pas à pas,
-## sans recherche de chemin : un relief en cul-de-sac peut la retenir dehors ;
-## elle y broute, flâne ou s'y couche, et réessaie, jusqu'au sommeil du troupeau.
+## laisse, si elle en est sortie), en cherchant son chemin (_finds_way). Sans
+## chemin, elle broute, flâne ou se couche où elle est, et réessaie, jusqu'au
+## sommeil du troupeau.
 func _let_go(b: Beast) -> void:
 	b.follow_key = ""
+	# Loin de chez elle : elle peut contourner ce qu'elle a contourné en venant.
+	b.way_back = Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) + WS.ANIMAL_PATH_DETOUR
+	b.herd.reach = maxf(b.herd.reach, b.way_back)
+	_forget_path(b)
 	_cut_event(b)
 	b.hold_until = _clock
 	b.blocked = false
@@ -1090,6 +1115,8 @@ func _think(b: Beast) -> void:
 		_let_go(b)
 	if b.long_leash and b.follow_key.is_empty() and Vector2(b.pos.x, b.pos.z).distance_to(b.herd.center) <= b.herd.leash:
 		b.long_leash = false # rentrée
+		b.way_back = 0.0
+		_forget_path(b)
 	b.think_at = _clock + think_interval
 	b.coming = false
 	b.decisions += 1
@@ -1113,6 +1140,7 @@ func _think(b: Beast) -> void:
 		"flee": b.flee_until - _clock,
 		"threat": b.threat, "threat_pos": b.threat_pos, "alarm": b.alarm,
 		"stuck": b.blocked_count >= WS.ANIMAL_BLOCKED_MAX,
+		"lure": _lure_of(b),
 	}, b.herd.def, near, b.herd.center, b.herd.leash, _phase, h)
 	if b.blocked_count >= WS.ANIMAL_BLOCKED_MAX:
 		b.blocked_count = 0
@@ -1321,7 +1349,8 @@ func _head_for(b: Beast, goal: Vector2, speed: float) -> void:
 	# En chemin vers une colonne qui l'éloigne de son nouveau but : demi-tour,
 	# si le retour est permis (deux blocs descendus ne se remontent pas) ;
 	# sinon elle finit son pas.
-	if b.moving and speed > 0.0 and _far(b.next, c) > _far(b.column, c) and _can_turn_back(b):
+	# Sur un chemin, elle peut d'abord s'éloigner : pas de demi-tour.
+	if b.moving and speed > 0.0 and not _finds_way(b) and _far(b.next, c) > _far(b.column, c) and _can_turn_back(b):
 		_turn_back(b)
 
 
@@ -1447,6 +1476,8 @@ func _choose_step(b: Beast) -> Step:
 	var g := b.goal_column
 	if b.column == g:
 		return Step.ARRIVED
+	if _finds_way(b):
+		return _path_step(b)
 	var limit := sqrt(_far(b.column, g)) + WS.ANIMAL_SIDESTEP
 	var refused := 0
 	for attempt in NEIGHBOURS.size():
@@ -1484,11 +1515,115 @@ func _choose_step(b: Beast) -> Step:
 	return Step.NO
 
 
+## Nourrie (elle suit, ou rentre), et pas en fuite : elle cherche son chemin au
+## lieu d'aller au plus près du but.
+func _finds_way(b: Beast) -> bool:
+	return b.long_leash and not b.in_zone and _clock >= b.flee_until
+
+
+## Le pas suivant du chemin vers b.goal_column, cherché à nouveau quand le but
+## s'est écarté (WS.ANIMAL_PATH_STALE), jamais avant un premier pas : derrière un
+## joueur qui marche, elle ne ferait que chercher. Aussi quand le chemin s'est
+## fermé, ou qu'une bête de son troupeau s'y est arrêtée.
+func _path_step(b: Beast) -> Step:
+	var stale := WS.ANIMAL_PATH_STALE * WS.ANIMAL_PATH_STALE
+	if b.path.is_empty() or (not b.path_new and _far(b.path_goal, b.goal_column) > stale) or _far(b.column, b.path[0]) > 2:
+		b.path.clear()
+		if b.search != null and b.search.start != b.column:
+			_forget_path(b)
+		if b.search == null:
+			if _clock < b.path_after:
+				return Step.NO
+			b.search = AnimalPath.new(b.column, b.feet, b.goal_column, _path_probe.bind(b, _leash_of(b)), WS.ANIMAL_PATH_NODES)
+			_searching.append(b)
+			_go_on_searching(b)
+		if not b.search.finished:
+			return Step.WAIT
+		b.path = b.search.path
+		b.path_goal = b.search.goal
+		b.path_new = true
+		_forget_search(b)
+		if b.path.is_empty():
+			b.path_after = _clock + WS.ANIMAL_PATH_REST
+			return Step.NO
+	var c: Vector2i = b.path[0]
+	if b.coming and _crowds(b, c):
+		b.path.clear()
+		return Step.NO
+	var d := c - b.column
+	var s := _passable(b, c)
+	if s == Step.YES and d.x != 0 and d.y != 0:
+		var feet := b.next_feet
+		for side: Vector2i in [Vector2i(d.x, 0), Vector2i(0, d.y)]:
+			s = _passable(b, b.column + side)
+			if s != Step.YES:
+				break
+		b.next_feet = feet
+	if s == Step.YES:
+		b.next = c
+		b.path.pop_front()
+		b.path_new = false
+	elif s == Step.NO:
+		b.path.clear()
+	return s
+
+
+## Ce que la colonne `c` offre au chemin de `b`, dans sa laisse du moment : les
+## refus de `_passable` et `_crowds`, sauf la hauteur du pas.
+func _path_probe(c: Vector2i, b: Beast, leash: float) -> int:
+	if ground.under_raft(c):
+		return AnimalGround.CLOSED
+	var d := _far(c, b.herd.anchor)
+	if d > leash * leash and d >= _far(b.column, b.herd.anchor):
+		return AnimalGround.CLOSED
+	var v := ground.column(c)
+	if v < 0:
+		return AnimalGround.PENDING
+	if _forbids(b, c, v) or (b.coming and _crowds(b, c)):
+		return AnimalGround.CLOSED
+	return AnimalGround.feet_on(v, b.moves, b.body)
+
+
+## Les recherches laissées en plan par l'image d'avant : les plus anciennes
+## d'abord, dans ce que cette image permet (_path_left), colonnes nouvelles
+## comprises (WS.ANIMAL_GROUND_NEW_PER_FRAME).
+func _carry_on_searches() -> void:
+	for b: Beast in _searching.duplicate():
+		if _beasts_by_id.get(b.net_id) != b or not _finds_way(b) or b.search.start != b.column:
+			_forget_search(b)
+		elif _path_left > 0:
+			_go_on_searching(b)
+
+
+func _go_on_searching(b: Beast) -> void:
+	var n := b.search.advance(_path_left)
+	_path_left -= n
+	path_nodes += n
+	if b.search.finished:
+		_searching.erase(b)
+
+
+func _forget_search(b: Beast) -> void:
+	b.search = null
+	_searching.erase(b)
+
+
+func _forget_path(b: Beast) -> void:
+	b.path.clear()
+	b.path_after = 0.0
+	_forget_search(b)
+
+
+## Jusqu'où une pierre à énigme l'attire (WaystoneKeeper.lure_reach).
+func _lure_of(b: Beast) -> float:
+	return server.waystone_keeper.lure_reach(b.herd.center, b.herd.def["key"])
+
+
 ## Laisse de la bête en ce moment : longue si elle a été nourrie, plus longue
 ## qu'en temps ordinaire si elle fuit.
 func _leash_of(b: Beast) -> float:
 	if b.long_leash:
-		return b.herd.leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR
+		return maxf(maxf(b.herd.leash * WS.ANIMAL_FOLLOW_LEASH_FACTOR, b.way_back), _lure_of(b))
 	return b.herd.leash * (WS.ANIMAL_FLEE_LEASH_FACTOR if _clock < b.flee_until else 1.0)
 
 

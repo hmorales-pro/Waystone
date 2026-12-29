@@ -26,6 +26,7 @@ func run() -> void:
 	t._test("terre : un tronc échoué s'en va quand on creuse sous son bout", _test_driftwood)
 	t._test("terre : entre un ouvrage et le sol, pas un doigt d'écart", _test_no_gap)
 	t._test("terre : au bord d'un trou de la grève, l'eau s'arrête où s'arrête le sol", _test_shore_water)
+	t._test("terre : au bord d'un trou que touche la mer, l'eau descend jusqu'à son pied", _test_leaning_water)
 	t._test("terre : autour d'un tas posé dans l'eau, la mer est entière", _test_heap_water)
 	t._test("terre : le contour d'un bloc visé, sans trait au travers", _test_outline)
 	t._test("terre : une face à la fois sous le lavis", _test_facing)
@@ -187,14 +188,89 @@ func _test_shore_water() -> void:
 					continue
 				var on_sand := ground.is_top and ground.cell.y == relief.hauteur(ground.cell.x - relief.x0, ground.cell.z - relief.z0) - 1 \
 					and Vector2i(ground.cell.x, ground.cell.z) != Vector2i(hole.x, hole.z)
-				var water := _under_water(relief, x - relief.x0, z - relief.z0)
-				hanging += int(water and not on_sand)
+				var water := _water_at(relief, x - relief.x0, z - relief.z0) # NAN : pas d'eau
+				hanging += int(not on_sand and water > ground.y + FILM)
 				if on_sand and ground.y < WS.SEA_LEVEL - FILM:
 					wet += 1
-					missing += int(not water)
+					missing += int(is_nan(water))
 	ReliefMesh._nappe = before
 	t.check(holes >= 10 and hanging == 0, "%d trous au bord de l'eau : %d points d'eau en l'air" % [holes, hanging])
 	t.check(wet > 100 and missing == 0, "le sable mouillé autour : %d points, %d sans eau" % [wet, missing])
+
+
+## Un trou à sec contre l'eau du large, d'un à quatre blocs : la nappe s'arrondit et descend
+## jusqu'où il touche l'eau, sans paroi debout, ni eau au-dessus de lui, ni jour entre elle
+## et la mer.
+func _test_leaning_water() -> void:
+	ReliefMesh.prepare()
+	var before := ReliefMesh._nappe
+	ReliefMesh._nappe = true
+	var shape := WorldShape.new(t.TEST_SEED)
+	var tried := [0, 0, 0, 0]
+	var standing := 0
+	var high := 0
+	var over := 0
+	var gaps := 0
+	for i in 60000:
+		if tried.min() >= 6:
+			break
+		var x := 64 + (i * 37) % (WS.WORLD_SIZE - 128)
+		var z := 64 + (i * 1013) % (WS.WORLD_SIZE - 128)
+		if posmod(x, ReliefMesh.SIZE) > 12 or posmod(z, ReliefMesh.SIZE) > 12 or posmod(x, ReliefMesh.SIZE) < 3 or posmod(z, ReliefMesh.SIZE) < 3:
+			continue
+		if shape.surface_height(x, z) != WS.SEA_LEVEL or shape.surface_height(x + 1, z) >= WS.SEA_LEVEL:
+			continue
+		var wet := WS.SEA_LEVEL - shape.surface_height(x + 1, z)
+		var deep := 1 + tried.find(tried.min())
+		if mini(deep, 3) > wet and i < 40000:
+			continue
+		tried[deep - 1] += 1
+		var key := Vector2i(x, z) / ReliefMesh.SIZE
+		var relief := ReliefMesh.new()
+		relief.build(shape, _worked(shape, Vector3i(x, WS.SEA_LEVEL, z), _patch(Vector2i.ZERO, Vector2i.ONE, deep)), key)
+		var at := Vector2(x - relief.x0, z - relief.z0)
+		var down := mini(mini(deep, wet), ReliefMesh.VERSANT)
+		for k in range(0, relief.wpos.size(), 3):
+			var n := (relief.wpos[k + 1] - relief.wpos[k]).cross(relief.wpos[k + 2] - relief.wpos[k]).normalized()
+			var middle := (relief.wpos[k] + relief.wpos[k + 1] + relief.wpos[k + 2]) / 3.0
+			standing += int(absf(n.y) < 0.05 and middle.y > WS.SEA_LEVEL - down)
+			over += int(n.y > 0.5 and Rect2(at, Vector2.ONE).grow(-0.01).has_point(Vector2(middle.x, middle.z)) and middle.y > WS.SEA_LEVEL - down + 0.01)
+		for k in 9:
+			var foot := _water_at(relief, at.x + 1.004, at.y + 0.06 + k * 0.11)
+			high += int(is_nan(foot) or foot > WS.SEA_LEVEL - down + 0.05)
+			var far := _water_at(relief, at.x + 1.996, at.y + 0.06 + k * 0.11)
+			gaps += int(is_nan(far) or absf(far - WS.SEA_LEVEL) > 0.02)
+	ReliefMesh._nappe = before
+	t.check(tried.min() >= 6, "des trous d'un à quatre blocs contre la mer (%s)" % [tried])
+	t.check(standing == 0 and over == 0, "ni mur d'eau, ni eau sur le trou (%d, %d)" % [standing, over])
+	# Un pieu planté dans la mer n'est pas un trou : l'eau passe autour, à plat.
+	var post := ChunkEdits.new()
+	var sea := Vector3i.ZERO
+	for i in 4000:
+		var c := Vector2i(i * 37 % (WS.WORLD_SIZE / 16), i / 7 % (WS.WORLD_SIZE / 16)) * 16 + Vector2i(8, 8)
+		if range(9).all(func(k: int) -> bool: return shape.surface_height(c.x - 1 + k % 3, c.y - 1 + k / 3) < WS.SEA_LEVEL - 3):
+			sea = Vector3i(c.x, WS.SEA_LEVEL - 1, c.y)
+			break
+	for y in 3:
+		post.set_block(sea - Vector3i(0, y, 0), Blocks.LOG, Blocks.WATER)
+	var round_it := ReliefMesh.new()
+	ReliefMesh._nappe = true
+	round_it.build(shape, post, Vector2i(sea.x, sea.z) / ReliefMesh.SIZE)
+	ReliefMesh._nappe = before
+	t.check(sea != Vector3i.ZERO and Array(round_it.wpos).all(func(p: Vector3) -> bool: return p.y == WS.SEA_LEVEL)
+		and _under_water(round_it, sea.x - round_it.x0 + 0.13, sea.z - round_it.z0 + 0.42), "autour d'un pieu planté dans la mer, elle reste à plat")
+	t.check(high == 0 and gaps == 0, "elle part de la mer et touche le pied du trou (%d, %d points)" % [gaps, high])
+
+
+## Hauteur de la nappe à la verticale de (x, z), NAN s'il n'y en a pas.
+func _water_at(relief: ReliefMesh, x: float, z: float) -> float:
+	for i in range(0, relief.wpos.size(), 3):
+		var a := relief.wpos[i]
+		var b := relief.wpos[i + 1]
+		var c := relief.wpos[i + 2]
+		if absf((b - a).cross(c - a).normalized().y) > 0.01 and Geometry2D.point_is_inside_triangle(Vector2(x, z), Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(c.x, c.z)):
+			return Plane(a, b, c).intersects_ray(Vector3(x, 200.0, z), Vector3.DOWN).y
+	return NAN
 
 
 ## Du sable posé au ras de la mer, à cheval sur la rive : autour de sa butte, dont les flancs

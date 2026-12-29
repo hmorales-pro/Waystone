@@ -775,6 +775,11 @@ func settle_riddles() -> void:
 		_assign(StoneRiddles.DEER_FOLLOWS, Biomes.FOREST, _deer_rank)
 
 
+## Place d'une pierre -> [ancre des daguets, colonnes de leur chemin jusqu'à elle] : le
+## dernier trouvé (_walkable).
+var _deer_ways := {}
+
+
 func _review_riddles() -> void:
 	for key: String in state.stones:
 		_review_riddle(state.stones[key])
@@ -802,8 +807,23 @@ func _is_feasible(s: Waystones.Stone) -> bool:
 		StoneRiddles.MOSS_PATH:
 			return StoneRiddles.has_way(_can_hold_moss, _is_water, Vector2i(s.pos.x, s.pos.z))
 		StoneRiddles.DEER_FOLLOWS:
-			return not deer_herd(s.pos).is_empty()
+			return _has_deer(s.pos)
 	return true
+
+
+## Vrai si des daguets peuvent venir jusqu'à la pierre en `pos`. Une base se fonde en
+## pleine partie : tant que le dernier chemin trouvé reste ouvert, on n'en cherche pas
+## un autre (de quinze à quatre-vingts millisecondes).
+func _has_deer(pos: Vector3i) -> bool:
+	var near := _deer_near(pos)
+	if near.any(func(herd: Dictionary) -> bool: return _is_straight(herd["anchor"], pos)):
+		return true
+	var ground := server.animal_keeper.ground
+	var way: Array = _deer_ways.get(pos, [])
+	if not way.is_empty() and near.any(func(herd: Dictionary) -> bool: return herd["anchor"] == way[0]) \
+			and (way[1] as Array).all(func(c: Vector2i) -> bool: return not ground.forbidden(c, _world().shape.surface_height(c.x, c.y))):
+		return true
+	return not deer_herd(pos).is_empty()
 
 
 ## Colonne où n'importe qui peut poser de la mousse : à terre, hors des bases, des
@@ -865,10 +885,34 @@ func _deer_rank(s: Waystones.Stone) -> float:
 		+ 0.25 * Waystones.horizontal_distance(server.spawn_point, s.pos)
 
 
-## Vrai si une bête peut aller tout droit de `from` jusqu'auprès de `to`, sur le
-## relief de la seed : les bêtes ne cherchent pas leur chemin, une marche trop
-## haute, de l'eau ou une base les arrête.
+## Vrai si une bête nourrie peut aller à pied de `from` (l'ancre de son troupeau)
+## jusqu'auprès de `to`, sur le relief de la seed : marches, eau, ce qui est interdit
+## aux bêtes (AnimalGround.forbidden) et la longueur de sa laisse (lure_reach). Ni les
+## arbres, qui se contournent, ni ce que l'on bâtit hors d'une base : cela s'enlève.
 func _walkable(from: Vector3i, to: Vector3i) -> bool:
+	var shape := _world().shape
+	var ground := server.animal_keeper.ground
+	var start := Vector2i(from.x, from.z)
+	var leash := lure_length(Vector2(start), Vector2(to.x, to.z))
+	var probe := func(c: Vector2i) -> int:
+		if not WorldShape.is_inside(c.x, c.y) or (c - start).length_squared() > leash * leash:
+			return AnimalGround.CLOSED
+		var h := shape.surface_height(c.x, c.y)
+		return h if h >= WS.SEA_LEVEL and not ground.forbidden(c, h) else AnimalGround.CLOSED
+	# Dans un coin du carré des colonnes d'arrivée, elle est encore assez près.
+	var found := AnimalPath.find(start, shape.surface_height(from.x, from.z), Vector2i(to.x, to.z), probe,
+		WS.RIDDLE_PATH_NODES, floori(WS.RIDDLE_BEAST_NEAR / sqrt(2.0)))
+	if found["reached"]:
+		_deer_ways[to] = [from, found["path"]]
+	return found["reached"]
+
+
+## La règle d'avant la 0.16 : à WS.RIDDLE_HERD_STRAIGHT blocs ou moins, et tout droit
+## (une marche trop haute, de l'eau ou une base l'arrêtent). Une énigme donnée d'après
+## elle reste à sa pierre (_is_feasible).
+func _is_straight(from: Vector3i, to: Vector3i) -> bool:
+	if Waystones.horizontal_distance(Vector3(from), to) > WS.RIDDLE_HERD_STRAIGHT:
+		return false
 	var shape := _world().shape
 	var a := Vector2(from.x + 0.5, from.z + 0.5)
 	var b := Vector2(to.x + 0.5, to.z + 0.5)
@@ -885,24 +929,57 @@ func _walkable(from: Vector3i, to: Vector3i) -> bool:
 	return true
 
 
-## Le troupeau de daguets le plus proche de `pos`, à WS.RIDDLE_HERD_MAX blocs ou
-## moins, tel que ce monde le réveille (AnimalKeeper.herd_in), et dont une bête nourrie
-## peut venir jusqu'auprès de `pos` ; {} sans.
+## Le troupeau de daguets le plus proche de `pos` d'où une bête nourrie peut venir
+## jusqu'auprès de `pos` (_deer_near) ; {} sans.
 func deer_herd(pos: Vector3i) -> Dictionary:
-	var best := {}
-	var best_d := WS.RIDDLE_HERD_MAX
+	for herd in _deer_near(pos):
+		if _walkable(herd["anchor"], pos):
+			return herd
+	return {}
+
+
+## Les troupeaux de daguets à WS.RIDDLE_HERD_MAX blocs ou moins de `pos`, tels que ce
+## monde les réveille (AnimalKeeper.herd_in), du plus proche au plus loin.
+func _deer_near(pos: Vector3i) -> Array[Dictionary]:
+	var near: Array = [] # [distance, x, z, troupeau]
 	var home := HerdSites.cell_of(pos.x, pos.z)
-	for x in range(-1, 2):
-		for z in range(-1, 2):
+	var span := ceili(WS.RIDDLE_HERD_MAX / WS.ANIMAL_CELL)
+	for x in range(-span, span + 1):
+		for z in range(-span, span + 1):
 			var herd := server.animal_keeper.herd_in(home + Vector2i(x, z))
 			if herd.is_empty() or herd["species"] != StoneRiddles.DEER:
 				continue
 			var d := Waystones.horizontal_distance(Vector3(herd["anchor"]), pos)
-			if d <= best_d and d - WS.RIDDLE_BEAST_NEAR < herd["leash"] * WS.ANIMAL_FOLLOW_LEASH_FACTOR \
-					and _walkable(herd["anchor"], pos):
-				best = herd
-				best_d = d
-	return best
+			if d <= WS.RIDDLE_HERD_MAX:
+				near.append([d, x, z, herd])
+	near.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
+	var out: Array[Dictionary] = []
+	for e: Array in near:
+		out.append(e[3])
+	return out
+
+
+## Jusqu'où une bête nourrie de l'espèce `species`, dont le troupeau vit en `center`,
+## peut s'éloigner pour rejoindre une pierre qui l'attend ; 0 sinon.
+func lure_reach(center: Vector2, species: String) -> float:
+	var reach := 0.0
+	if species != StoneRiddles.DEER or not is_active():
+		return reach
+	for key: String in state.stones:
+		var s: Waystones.Stone = state.stones[key]
+		if s.riddle != StoneRiddles.DEER_FOLLOWS or s.lit or not Waystones.has_riddle(s):
+			continue
+		var at := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
+		if center.distance_to(at) <= WS.RIDDLE_HERD_MAX + 1.0:
+			reach = maxf(reach, lure_length(center, at))
+	return reach
+
+
+## Laisse d'une bête du troupeau en `center` qu'attend une pierre en `at` : de quoi
+## la rejoindre en contournant.
+static func lure_length(center: Vector2, at: Vector2) -> float:
+	return center.distance_to(at) + WS.RIDDLE_DETOUR
 
 
 ## Vrai si l'eau la plus proche de `pos` (celle de la seed) est ni trop près, ni

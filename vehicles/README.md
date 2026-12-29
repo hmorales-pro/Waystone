@@ -40,10 +40,11 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
   autres radeaux et les nageurs, puis diffuse `receive_vehicle_placed(état, {kind, owner_name,
   structure, revision})`. Pas la place, ou visé trop loin : posé au plus près.
   Refusé si un ami de l'équipage est à bord.
-- `request_drive(id)` / `request_stop_driving()` : prendre ou lâcher la barre
+- `request_drive(id)` / `request_stop_driving(porté)` : prendre ou lâcher la barre
   (un seul barreur, qui doit être près du radeau, et le lâche s'il s'en éloigne
   de plus de `WS.RAFT_HELM_RELEASE_DISTANCE`). Le propriétaire peut reprendre
-  la barre, ou rappeler son radeau : l'ancien barreur est prévenu.
+  la barre, ou rappeler son radeau : l'ancien barreur est prévenu. `porté` : ce que
+  l'aide disait à l'instant (voir « L'ancre, le courant et la houle »).
 - `request_raft_input(gaz, barre)` : consignes du barreur (valeurs entre -1 et 1),
   répétées 10 fois par seconde ; sans consigne pendant `WS.RAFT_INPUT_TIMEOUT`,
   le radeau ralentit jusqu'à l'arrêt.
@@ -91,6 +92,25 @@ Structures mobiles : des blocs qui ne font pas partie du terrain et se déplacen
   nœud par voile, que `Raft.blow` gonfle et tourne par quatre valeurs de shader. Deux murs la
   bornent (`VoileMesh.largeurs`). Trois cases restent libres au-dessus de son pied.
 - `client/wind_vane.gd` : ce que lit le barreur, « vent d'ouest, dans le dos ».
+
+## L'ancre, le courant et la houle
+
+- Un radeau que personne ne barre est à l'ancre, ou à la dérive (`Raft.Pace.DRIFT`), et
+  sans personne à bord il ne bouge jamais. En avançant, lâcher la barre, c'est se laisser
+  porter ; sinon, c'est jeter l'ancre. Le joueur envoie ce que l'aide lui disait
+  (`Player.lets_drift`) ; le serveur l'accepte, ou jette l'ancre et dit pourquoi
+  (`VehicleManager.stop_driving`, `_moor`, puis `GameServer._tell_moored`).
+- `core/current.gd` (`Current`) : le courant, fonction de la seed, du lieu et de l'heure ; il
+  longe les rives, 0,6 bloc/s au plus, et rien ne l'envoie. `VehicleManager._drift` y mène le
+  radeau, l'écarte de ce qui le gêne, et mouille s'il n'a plus de place, plus personne à bord
+  (`WS.DRIFT_ALONE`), si quelqu'un tombe à l'eau (`GameServer._see_overboard`) ou si la nuit
+  passe en dormant (`moor_all`). Rien de cela ne se sauvegarde : un monde rouvre à l'ancre.
+- `core/swell.gd` (`Swell`) : la houle, la même pour l'eau et pour ce qui flotte dessus.
+  **Affichage seul** : `MobileStructure.sway` ne touche que le nœud `afloat` ; corps, visée et
+  serveur restent à plat. `shown_at` : où se voit une place du bord.
+- Son écume (`ra_ecume`, `peint/radeau.gdshaderinc`) se range selon sa vitesse, jamais selon
+  sa proue ni le vent : à la dérive, c'est elle qui dit où il va.
+- `tools/courant.gd` : où le courant mène quarante radeaux ; `tools/houle.gd` : images et films.
 
 ## Sauvegarde
 

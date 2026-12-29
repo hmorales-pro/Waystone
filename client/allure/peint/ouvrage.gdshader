@@ -8,6 +8,7 @@ shader_type spatial;
 render_mode specular_disabled, cull_disabled;
 #define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec3 mousse : source_color = vec3(0.46, 0.58, 0.28);
 uniform sampler2D carte : filter_linear, repeat_disable;
 uniform bool mobile = false; // sur un radeau : les motifs suivent son repère, pas le monde
@@ -180,4 +181,10 @@ void fragment() {
 		EMISSION = COLOR.rgb * COLOR.a * mix(0.75, 1.5, allure_heure.z);
 	}
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
+	// Bâti dans la mer, vu d'en haut : la couleur de l'eau, comme le fond autour ; jamais
+	// une cave.
+	if (monde.y < PE_MER && peint_eau.a <= 0.0 && CAMERA_POSITION_WORLD.y > PE_MER) {
+		vec4 k = textureLod(carte, (monde.xz + n.xz * 0.6 - peint_carte.xy) / peint_carte.z, 0.0);
+		FOG = mix(FOG, pe_a_travers(monde, CAMERA_POSITION_WORLD, FOG), ca_noye(k) * peint_carte.w);
+	}
 }

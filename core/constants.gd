@@ -93,8 +93,10 @@ const WORLDGEN_VERSION := 2
 ## core/stone_riddles.gd) ;
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
 ## receive_tree_fell, et world_info["stumps"] ;
-## 46 : provisoire (45 est gardé pour la mer), les grandes créatures : receive_great,
-## request_great et world_info["great"]).
+## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
+## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift) ;
+## 46 : provisoire, les grandes créatures : receive_great, request_great et
+## world_info["great"]).
 const PROTOCOL_VERSION := 46
 
 # --- Ids de blocs -------------------------------------------------------------
@@ -131,6 +133,8 @@ const FEATURE_SALT := 17
 ## grandes créatures (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
 ## de quelques dixièmes de bloc le sol sous les pieds.
 const SHOWN_SALT := 20
+## Le courant qui emmène un radeau à la dérive (Current). Le changer ne touche aucun bloc.
+const CURRENT_SALT := 21
 
 # --- Monde ------------------------------------------------------------------
 
@@ -579,6 +583,64 @@ const SAIL_BRACE_MAX := 0.7
 const SAIL_FILL_SECONDS := 0.9
 ## Changement sous lequel une voile ne le redit pas à la carte graphique.
 const SAIL_STILL := 0.002
+## Houle (Swell, affichage seul) : hauteur des vagues (blocs, la mer au repos étant à 0) ;
+## secondes au bout desquelles elle recommence ; part de seconde qu'elle rattrape par
+## seconde ; ce qu'un coin de radeau s'écarte au plus de sa place (il cale de RAFT_DRAFT) ;
+## part qui en reste là où le fond est tout près ; vitesse (1/s) à laquelle on la suit en
+## montant à bord ou en en descendant.
+const SWELL_HEIGHT := 0.11
+const SWELL_CYCLE := 180.0
+const SWELL_CATCHUP := 0.2
+const SWELL_HULL_MAX := 0.20
+const SWELL_SHALLOW := 0.35
+const SWELL_FOLLOW := 9.0
+## « Balancement du radeau », dans la pause : l'affichage de chacun, chez soi. Une clé du profil
+## ([options] swell), dans l'ordre du bouton -> le mot qu'il montre, la hauteur des vagues
+## (blocs), la part qu'en prend ce qui flotte. Sans choix : le premier. Et le temps (s) que la
+## mer met à passer d'un choix à l'autre.
+const SWELL_SOFT := "doux"
+const SWELL_STRONG := "fort"
+const SWELL_NONE := "aucun"
+const SWELL_CHOICES := {
+	SWELL_SOFT: {"word": "doux", "height": SWELL_HEIGHT, "part": 1.0},
+	SWELL_STRONG: {"word": "plus fort", "height": 0.16, "part": 1.0},
+	SWELL_NONE: {"word": "aucun", "height": SWELL_HEIGHT, "part": 0.0},
+}
+const SWELL_CHANGE_SECONDS := 1.5
+## Part de cette houle que prend ce qui flotte sans être un radeau, vu d'ici : un nageur,
+## un nénuphar (affichage seul).
+const SWIMMER_BOB := 0.5
+## À l'ancre, il pivote un peu autour d'elle : jusqu'à cet angle (rad), tant de fois par
+## SWELL_CYCLE ; et le temps (s) qu'il met à s'y prendre.
+const SWELL_SWING := 0.022
+const SWELL_SWINGS := 5
+const SWELL_SWING_SECONDS := 4.0
+## Courant (Current) : taille de ses boucles (blocs), jours qu'elles mettent à changer,
+## vitesse (blocs/s : à la nage, 2,7), profondeurs où il n'est rien et où il est tout,
+## écart entre deux lectures.
+const CURRENT_SPAN := 260.0
+const CURRENT_TURN_DAYS := 8.0
+const CURRENT_SPEED := 0.6
+const CURRENT_LEAST_DEPTH := 2.0
+const CURRENT_FULL_DEPTH := 16.0
+const CURRENT_STEP := 3.0
+## Distances (blocs) au bord du monde : plus près que la première, dans la brume du large,
+## il ramène vers les terres ; au-delà de la seconde, il est tout entier.
+const CURRENT_EDGE := Vector2(90.0, 220.0)
+## À la dérive : au moins cette vitesse (blocs/s) en lâchant la barre, sinon il mouille ;
+## ce qu'il met à prendre le courant (blocs/s²) et à s'y tourner (rad/s) ; relu et gardé
+## tous les tant de secondes ; ce qu'il lui faut de large devant lui (blocs) ; secondes sans
+## personne à bord avant que l'ancre ne tombe. Le serveur se contente de DRIFT_LEAST_SPEED :
+## ce que l'on voit du radeau est un peu en retard sur lui. Descendu depuis moins de
+## DRIFT_OVERBOARD secondes et les pieds dans l'eau, on est tombé de ce radeau-là.
+const DRIFT_LEAVE_SPEED := 0.5
+const DRIFT_LEAST_SPEED := 0.1
+const DRIFT_ACCELERATION := 1.5
+const DRIFT_TURN := 0.02
+const DRIFT_LOOK := 0.5
+const DRIFT_CLEARANCE := 3.0
+const DRIFT_ALONE := 1.5
+const DRIFT_OVERBOARD := 3.0
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
 ## Prises, poses et appels de radeau que le serveur accepte d'un joueur : tant d'un
@@ -1263,10 +1325,16 @@ const RIDDLE_REACH := 24
 const RIDDLE_WATER_MIN := 6
 const RIDDLE_WATER_MAX := 16
 ## Le compagnon (forêt) : la pierre choisie a un troupeau de daguets à
-## RIDDLE_HERD_MAX blocs ou moins de son ancre (un daguet nourri va jusqu'à
-## deux fois sa laisse : 28 ; au-delà d'une trentaine de blocs, le relief
-## l'arrête souvent) ; il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
-const RIDDLE_HERD_MAX := 32.0
+## RIDDLE_HERD_MAX blocs ou moins de son ancre, avec un chemin jusqu'à elle
+## (cherché sur RIDDLE_PATH_NODES colonnes au plus) ; un daguet nourri peut
+## s'éloigner de son troupeau jusqu'à elle, avec RIDDLE_DETOUR blocs de marge
+## pour contourner. Il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
+## RIDDLE_HERD_STRAIGHT : la règle d'avant la 0.16 (à tant de blocs, tout droit) ;
+## une énigme donnée d'après elle le reste.
+const RIDDLE_HERD_MAX := 64.0
+const RIDDLE_HERD_STRAIGHT := 32.0
+const RIDDLE_PATH_NODES := 6000
+const RIDDLE_DETOUR := 12.0
 const RIDDLE_BEAST_NEAR := 8.0
 ## Relire une gravure n'en dit plus que si l'on s'est éloigné de plus de tant de blocs, ou si
 ## la nuit est tombée, ou le jour levé, depuis.
@@ -1633,6 +1701,17 @@ const ANIMAL_FOLLOW_GAP := 2.5
 const ANIMAL_FOLLOW_LEASH_FACTOR := 2.0
 const ANIMAL_FOLLOW_MAX := 28.0
 const ANIMAL_FOLLOW_NOTED := 5.0
+## Une bête nourrie cherche son chemin (AnimalPath) : au plus ANIMAL_PATH_NODES
+## colonnes dépliées, dont ANIMAL_PATH_PER_FRAME par image physique pour toutes les
+## bêtes ensemble (la suite aux images d'après) ; elle le refait quand son but s'est
+## écarté de plus d'ANIMAL_PATH_STALE colonnes, et attend ANIMAL_PATH_REST secondes
+## après une recherche sans issue. En rentrant, elle peut s'éloigner de
+## ANIMAL_PATH_DETOUR blocs de plus de son ancre, pour contourner.
+const ANIMAL_PATH_NODES := 900
+const ANIMAL_PATH_PER_FRAME := 96
+const ANIMAL_PATH_STALE := 2
+const ANIMAL_PATH_REST := 1.0
+const ANIMAL_PATH_DETOUR := 12.0
 
 ## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
 ## secondes ; distances à l'horizontale, et autant au plus en hauteur ; jamais
@@ -2150,16 +2229,19 @@ const PEINT_PRESETS := {
 		"herbe": [[1240, 6, 1, 0.0, 17.0, 0.040], [640, 4, 1, 17.0, 33.0, 0.062], [220, 3, 1, 33.0, 58.0, 0.135]],
 		"portee": Vector2(44.0, 56.0), "fleurs": 90, "fleurs_loin": 22.0, "grandes": 12,
 		"arbres": Vector2(18.0, 54.0), "touches": 0.55, "ombres": 44.0, "portee_ombres": 64.0, "finesse": 0.30, "mousse": 3, "nuit": false, "halte": 0.45, "copeaux": 5, "detail": false,
+		"herbier": [[1120, 5, 2, 0.0, 11.0, 0.085], [1000, 3, 1, 11.0, 17.0, 0.150]], "laminaires": 6, "massifs": 7, "fonds": Vector2(11.0, 17.0), "bancs": 20.0, "poissons": 0.6, "grains": 0, "rayons": 0,
 	},
 	QUALITY_MEDIUM: {
 		"herbe": [[1250, 6, 2, 0.0, 14.0, 0.030], [960, 5, 1, 14.0, 30.0, 0.046], [520, 4, 1, 30.0, 54.0, 0.082], [240, 3, 1, 54.0, 88.0, 0.17]],
 		"portee": Vector2(70.0, 86.0), "fleurs": 160, "fleurs_loin": 30.0, "grandes": 18,
 		"arbres": Vector2(34.0, 88.0), "touches": 0.75, "ombres": 88.0, "portee_ombres": 112.0, "finesse": 0.50, "mousse": 4, "nuit": true, "halte": 0.7, "copeaux": CHIPS, "detail": true,
+		"herbier": [[1000, 6, 3, 0.0, 12.0, 0.048], [600, 5, 2, 12.0, 24.0, 0.068], [260, 4, 1, 24.0, 36.0, 0.115]], "laminaires": 8, "massifs": 8, "fonds": Vector2(26.0, 36.0), "bancs": 34.0, "poissons": 0.8, "grains": 60, "rayons": 12,
 	},
 	QUALITY_HIGH: {
 		"herbe": [[1560, 7, 2, 0.0, 18.0, 0.026], [1350, 6, 1, 18.0, 35.0, 0.037], [710, 4, 1, 35.0, 62.0, 0.077], [320, 4, 1, 62.0, 100.0, 0.150]],
 		"portee": Vector2(82.0, 98.0), "fleurs": 270, "fleurs_loin": 42.0, "grandes": 30,
 		"arbres": Vector2(48.0, 114.0), "touches": 1.0, "ombres": 116.0, "portee_ombres": 152.0, "finesse": 0.70, "mousse": 6, "nuit": true, "halte": 1.0, "copeaux": CHIPS, "detail": true,
+		"herbier": [[1300, 6, 3, 0.0, 15.0, 0.044], [780, 5, 2, 15.0, 28.0, 0.062], [340, 4, 1, 28.0, 44.0, 0.105]], "laminaires": 12, "massifs": 11, "fonds": Vector2(34.0, 44.0), "bancs": 40.0, "poissons": 1.0, "grains": 100, "rayons": 18,
 	},
 }
 ## « Moyenne » allégée (VisualSettings.is_light) : le pays de « moyenne », moins ce
@@ -2321,6 +2403,13 @@ const LODE_SALT := 7207
 const HALT_DECOR_SALT := 7211
 const BIRDS_SALT := 7213
 const SHORE_DECOR_SALT := 7219
+## Ce qui pousse sous la mer, et les bancs de poissons (affichage seulement).
+const SEABED_SALT := 7229
+const FISH_SALT := 7237
+## Les poissons se placent d'après l'heure du monde, la même pour tous, repliée à ce nombre
+## de secondes (un shader compte mal les grands nombres) : une boucle y tient un nombre
+## entier de fois, sinon le pli ferait sauter les bancs.
+const FISH_CYCLE := 21600.0
 ## Densités (pour mille colonnes) par sol.
 const PROPS_GRASS_TUFT_PER_MILLE := 420
 const PROPS_FLOWER_PER_MILLE := 45
@@ -2855,7 +2944,7 @@ const ARRIVAL_PER_FRAME := 24
 const IMAGE_REPORT_ARG := "--mesure"
 ## Version de l'essai : à augmenter quand sa scène, ses réglages ou son choix
 ## changent ; chacun le refait alors une fois.
-const IMAGE_TRIAL_VERSION := 2
+const IMAGE_TRIAL_VERSION := 3
 ## Essais gardés dans le profil, un par couple carte graphique et écran.
 const IMAGE_TRIALS_KEPT := 4
 ## Fois où un essai se fait de lui-même, chacune à un lancement différent, quand

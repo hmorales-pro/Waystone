@@ -126,8 +126,9 @@ static func parse(text: String) -> Dictionary:
 				})
 				if p.get("at") is String:
 					pistes[-1]["at"] = p["at"]
-				if p.get("ashore") == true:
-					pistes[-1]["ashore"] = true
+				for only: String in ["ashore", "only_at"]:
+					if p.get(only) == true:
+						pistes[-1][only] = true
 				if p.get("night") is String:
 					pistes[-1]["night"] = p["night"]
 	out["pistes"] = pistes

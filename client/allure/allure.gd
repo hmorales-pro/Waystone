@@ -72,6 +72,16 @@ func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())
 
 
+## La teinte de l'image quand la caméra est sous l'eau (UnderwaterTint) : elle multiplie.
+func teinte_sous_l_eau() -> Color:
+	return WS.UNDERWATER_TINT
+
+
+## Un exemplaire de ce que cette allure ne montre pas à l'arrivée, pour Prechauffe.
+func a_prechauffer() -> Array[Node3D]:
+	return []
+
+
 ## Vrai : le terrain voxel n'est plus dessiné du tout (il garde collisions et
 ## visée). ReliefView montre alors aussi l'eau, en grandes nappes, et les blocs
 ## qui restent des cubes. Bien moins de triangles ; l'eau ne peut plus bouger

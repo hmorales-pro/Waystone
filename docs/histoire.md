@@ -40,7 +40,7 @@ bois près des daguets ne les fait pas partir ; bâtir ou creuser parmi eux, si.
 | Contrée | Énigme | État |
 |---|---|---|
 | Marais | La nuit, un chemin de mousse luisante de l'eau jusqu'au pied de la pierre | faite (`core/stone_riddles.gd`) |
-| Forêt | Un daguet moussu nourri (des baies) vous suit jusqu'à la pierre | faite ; seulement si des daguets vivent à 32 blocs ou moins, d'où l'on peut marcher jusqu'à elle (24 mondes sur 30 au contrôle) |
+| Forêt | Un daguet moussu nourri (des baies) vous suit jusqu'à la pierre | faite ; daguets à 64 blocs ou moins, avec un chemin (un daguet nourri contourne les obstacles ; 20 mondes sur 20 à `tools/riddles_check.gd`) ; sans bêtes, offrande |
 | Plaine | Orienter des pierres dressées selon le vent | à faire |
 | Montagne | À l'aube, poser un bloc là où tombe l'ombre | à faire |
 | Plage | Accoster en radeau avec un feu à bord | à faire |

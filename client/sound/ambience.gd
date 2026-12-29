@@ -22,6 +22,8 @@ const VISITS := [
 	["air.bough", ["forest"], "any", 0.8], ["air.pebble", ["mountains"], "any", 0.8],
 	["air.drip", [], "deep", 3.0], ["air.pebble", [], "deep", 0.6]]
 const VISIT_EVERY := Vector2(6.0, 17.0)
+## L'ancre qui tombe : la chute d'un corps à l'eau, en bien plus petit (dB).
+const ANCHOR_DB := -7.0
 ## Le petit matin, les oiseaux se répondent.
 const DAWN_HASTE := 0.6
 
@@ -166,8 +168,12 @@ func _follow_rafts(delta: float, ear: Vector3, player: Player) -> void:
 		if not is_instance_valid(raft):
 			continue
 		if not _rafts.has(id):
-			_rafts[id] = [field.add_bed(SoundCatalog.PREFIX + "bed.raft", true), randf_range(3.0, 9.0), 0.0, raft.global_position]
+			_rafts[id] = [field.add_bed(SoundCatalog.PREFIX + "bed.raft", true), randf_range(3.0, 9.0), 0.0, raft.global_position, raft.is_moored()]
 		var row: Array = _rafts[id]
+		# L'ancre : une pierre qui tombe à l'eau, devant la proue.
+		if raft.is_moored() and not row[4] and not under:
+			field.play(SoundCatalog.PREFIX + "water.splash", raft.anchor_place(), ANCHOR_DB)
+		row[4] = raft.is_moored()
 		var speed: float = minf((raft.global_position - row[3]).length() / maxf(delta, 0.001), 12.0)
 		row[3] = raft.global_position
 		var near := raft.global_position.distance_to(ear) < 28.0

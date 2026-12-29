@@ -1,8 +1,9 @@
 # Plan du jalon 11 — transports avancés
 
 Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage aussi (§4.2, étapes
-b1.1 à b1.7, protocole 38), et deux livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
-qui touche un arbre, 41 pour la terre remuée, 44 pour l'arbre qui repousse). Le voyage entre pierres de
+b1.1 à b1.7, protocole 38), et trois livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
+qui touche un arbre, 41 pour la terre remuée, 44 pour l'arbre qui repousse ; §4.9, protocole 45, la mer
+vivante). Le voyage entre pierres de
 chemin l'est aussi (b2.1 et b2.2, protocole 43). Restent les lots 11c à
 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
@@ -1327,7 +1328,80 @@ réglage « moyenne ») : 4,3 à 4,7 ms au milieu, 5,4 à 6,2 au pire, une fois 
 filons, la grève et les repousses relisaient tout à chacun de ses blocs. C'est encore un peu plus que les
 4 ms que l'on vise : ce qui reste est la pose des cinquante blocs elle-même et la forêt.
 
-Pas faits, pour des livraisons à part : la houle, le fond de la mer et ses poissons.
+### 4.9 Retours de jeu : la mer vivante (fait, protocole 45)
+
+Demandé après avoir joué : rien ne vivait sous l'eau, et le radeau restait immobile sur une mer qui bouge.
+
+**Le fond de la mer** (`client/allure/peint/fonds.gd`, `carte.gd`). Des jardins, et du sable nu entre eux :
+herbiers de 1,5 à 14 blocs d'eau, grandes algues dès 4, coraux de 2 à 22 ; dans les mares, herbes rares,
+galets, nénuphars. Du décor : ni bloc, ni collision, ni visée, ni message, ni sauvegarde, et rien à deux
+cases de ce qu'on bâtit ou creuse. Debout sur un pont, on devine le jardin par 3 à 6 blocs d'eau, à
+l'endroit même où sont ses brins : la surface lit le jardin au point du fond que l'on voit (`au_fond`,
+`eau.gdshader`), pas à sa verticale ; en rasant, où l'on ne voit plus au travers, sa nappe se fond
+dans l'eau (`raide`) : découpée net, elle tachait la mer. Le soir et au petit jour, le sable vu sous l'eau se teinte de mer
+(`braise`, `relief.gdshader`) : sa lumière rousse sous une eau verte ferait du gris.
+
+« L'œil est-il sous l'eau ? » n'a qu'une réponse, `UnderwaterTint.is_under` : une case d'eau, ou celle d'un
+bloc du fond là où le fond montré passe plus bas (la caméra de dos s'y pose).
+
+**Les poissons** (`bancs.gd`, `poisson.gdshader`). Argentins au large, dorés et rayés dans les jardins ; chaque
+jardin d'au moins 2,6 blocs d'eau a son banc, cinq poissons au moins, en « basse » aussi. Leur place ne
+dépend que de la seed et de l'heure du monde : tous voient le même banc au même endroit. Pas de pêche.
+
+| Le nageur | Ils s'écartent de |
+|---|---|
+| immobile depuis 3 s | 0,6 bloc |
+| à la nage ordinaire (2,7 blocs/s) | 1,5 bloc |
+| qui plonge ou remonte vite (3 et plus) | 3 blocs |
+
+**La houle** (`core/swell.gd`). L'eau et le radeau lisent la même fonction ; affichage seul, tout ce qui se
+joue reste plat. Le pont d'origine monte et descend de 11 cm et penche de 2,4° au plus, une maison de 5 cm et
+1,1° (en plus fort : 16 cm et 3,5°, 7 cm et 1,6°) ; aucun coin ne s'écarte de plus de 20 cm. L'œil suit le
+pont sans pencher. Près d'une rive, un tiers ; échoué, rien.
+
+Combien elle balance, chacun le choisit chez soi. Deux films côte à côte, une houle de 0,11 bloc et une de
+0,16, devaient servir à n'en garder qu'une ; la personne qui fait le jeu a répondu : « Je ne sais pas, on peut
+avoir les deux types ? » Oui : dans la pause, « Balancement du radeau : doux », puis « plus fort », puis
+« aucun » (`WS.SWELL_CHOICES`, gardé au profil).
+
+| Le choix | Les vagues | Radeaux et nageurs |
+|---|---|---|
+| doux, sans rien choisir | 0,11 bloc | suivent |
+| plus fort | 0,16 | suivent, moitié plus |
+| aucun | 0,11 | à plat |
+
+La mer met une seconde environ à passer de l'un à l'autre, derrière la pause aussi. La borne de 20 cm se
+compte après le poids du radeau : comptée avant, elle retenait une grande maison d'un coup sec, un instant
+sur trois en plus fort. `tools/houle.gd --hauteur=0.11,0.16` montre d'autres forces sans rien changer au jeu.
+
+**L'ancre et le courant** (`core/current.gd`, `server/vehicle_manager.gd`). En avançant, lâcher la barre, c'est
+se laisser porter ; sinon, c'est jeter l'ancre. L'aide dit lequel des deux, et c'est ce qui est demandé.
+
+| On fait | L'aide, avant | Ce qui se passe | Le jeu dit |
+|---|---|---|---|
+| lâcher la barre sans avancer | « jeter l'ancre » | l'ancre | rien, le flotteur se voit |
+| la lâcher en avançant (0,5 bloc/s et plus) | « te laisser porter » | le courant l'emmène | « Le radeau file avec le courant. » |
+| pareil, sans place devant | « te laisser porter » | l'ancre | « L'ancre est jetée : la rive est tout près. » |
+| quelqu'un tombe à l'eau pendant qu'il file | | l'ancre | « L'ancre est jetée : Lina est à l'eau. » |
+| la rive, une base d'un autre, un autre radeau approchent | | il s'écarte, sinon l'ancre | « L'ancre est jetée : la rive est tout près. » |
+| plus personne à bord depuis 1,5 s | | l'ancre | rien |
+| la nuit passe en dormant | | l'ancre | « L'ancre est jetée : tu dormais. » |
+| le barreur perd la connexion, H, passage, évanouissement | | l'ancre | rien |
+| on rouvre le monde, on l'appelle | | à l'ancre | rien |
+| la touche avancer encore tenue en se levant de la barre | | on reste debout ; la relâcher, puis marcher | rien |
+
+La base d'un autre se compte par la coque entière : ni un coin du radeau, ni un coin de la base ne se
+touchent. Lâché chez quelqu'un, il a le droit d'en sortir, plus d'y revenir. La corde de l'ancre descend
+jusqu'au fond, et se voit aussi sans le relief.
+
+Fermer le jeu : le moteur ne se ferme plus s'il reste des calculs peu pressés en file, les nôtres ou les
+siens (il prépare ainsi ses matières pendant l'arrivée). `Session.finish_tasks` les attend.
+
+Le courant fait 0,6 bloc/s, longe les côtes, et ne s'envoie ni ne se sauvegarde (sel 21). L'écume du radeau
+se range selon sa vitesse vraie : c'est elle qui dit où il va, même contre le vent.
+
+Le vocabulaire des versions d'avant est gardé : `rafts.json` et `vehicles.json` ne changent pas, et la 0.15.0
+rouvre un monde quitté en pleine dérive, à l'ancre (essayé).
 
 ## 5. Performances
 

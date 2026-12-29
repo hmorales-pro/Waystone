@@ -154,6 +154,15 @@ var _report_timer := 0.0
 var _sent_throttle := 0.0
 var _sent_turn := 0.0
 var _input_resend_timer := 0.0
+## À la barre : la lâcher maintenant, c'est se laisser porter (il avance, la touche tenue),
+## sinon jeter l'ancre. L'aide le dit, E l'envoie : une seule réponse pour les deux.
+var lets_drift := false
+var _headway := 0.0 # vitesse vue vers l'avant, lissée : un état en retard ne la coupe pas
+const HEADWAY_FOLLOW := 6.0
+const WALK_KEYS: Array[StringName] = [&"move_left", &"move_right", &"move_forward", &"move_back"]
+## Les touches de déplacement tenues à la barre. Lâcher la barre en avançant, c'est garder le
+## doigt sur l'une d'elles : si elle le faisait marcher aussitôt, il irait droit à l'eau.
+var _helm_keys: Array[StringName] = []
 ## Cap du radeau à la barre à l'image précédente, et virage lissé (avatar).
 var _helm_last_yaw := 0.0
 var _helm_turn := 0.0
@@ -255,6 +264,7 @@ func _process(delta: float) -> void:
 	else:
 		_helm_turn = 0.0
 	_was_at_helm = at_helm
+	_ride(delta)
 	avatar.set_held(interaction.held_block())
 	var edge := hoist.hands() if hoist != null else PackedVector3Array()
 	avatar.update_motion(delta, {
@@ -287,6 +297,35 @@ func _process(delta: float) -> void:
 			"sun_visible": _exposure["sun_visible"],
 			"covered": _exposure["covered"],
 		})
+
+
+## Ce dont la houle écarte de sa place le radeau où l'on est (MobileStructure.lift_at),
+## suivi en douceur : on ne saute pas en montant à bord. L'œil monte et descend avec le
+## pont mais ne penche JAMAIS : l'horizon reste droit, c'est le radeau qui bouge dessous.
+## La caméra de troisième personne, elle, ne suit pas (CameraRig._follow part de head).
+var _lift := Vector3.ZERO
+
+func _ride(delta: float) -> void:
+	var raft: Raft = driving_raft if driving_raft != null and is_instance_valid(driving_raft) \
+		else (rafts.get(_bed[0]) if is_resting() else raft_under())
+	var wanted := Vector3.ZERO
+	var lying := false
+	var follow := 1.0 - exp(-WS.SWELL_FOLLOW * delta)
+	if hoist != null and hoist.aboard and is_instance_valid(hoist.raft):
+		# Il se hisse : à la fin du geste, ses pieds sont sur le bois tel qu'il se voit.
+		wanted = hoist.raft.lift_at(hoist.landing())
+		follow = maxf(follow, hoist.part())
+	elif raft != null and is_instance_valid(raft):
+		wanted = raft.lift_at(raft.global_transform.affine_inverse() * global_position)
+		lying = is_resting() or driving_raft != null
+	_lift = _lift.lerp(wanted, follow)
+	if _lift.length_squared() < 1e-8 and wanted == Vector3.ZERO:
+		_lift = Vector3.ZERO
+	var here := global_basis.inverse()
+	avatar.position = here * _lift
+	camera.position = head.basis.inverse() * (here * _lift)
+	# Couché ou assis à la barre, il penche avec son lit ou son banc ; debout, il se tient droit.
+	avatar.lean(here * (raft.global_basis * raft.sway.basis * raft.global_basis.inverse()) * global_basis if lying else Basis.IDENTITY)
 
 
 ## La barre prise, souvent en regardant la poupe : le regard se tourne vers la proue, une
@@ -1016,12 +1055,12 @@ const BOARDING_REACH := 2.0
 const HELM_ELSEWHERE := "La barre est à l'arrière du pont : mets-toi à sa place, ou tourne-toi vers elle."
 
 
-## E : prendre la barre que l'on a sous la main, ou la lâcher.
+## E : prendre la barre que l'on a sous la main, ou la lâcher, comme le dit l'aide.
 func toggle_helm() -> void:
 	if server == null:
 		return
 	if driving_raft != null:
-		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
+		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID, lets_drift)
 		return
 	var raft := nearest_raft()
 	var full := raft_to_board() if raft == null else null
@@ -1196,7 +1235,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		_report_position(delta)
 		return
-	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if captured else Vector2.ZERO
+	var input_dir := _walk_input() if captured else Vector2.ZERO
 	var dir := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	# Un appui plus court qu'une image compte aussi : l'ordinateur peut peiner.
 	var jump := captured and (Input.is_action_pressed("jump") or Input.is_action_just_pressed("jump"))
@@ -1566,6 +1605,16 @@ func _keep_inside_world() -> void:
 		global_position = p
 
 
+## Où les touches le mènent (x : à droite, y : en arrière) : sans celles qui menaient encore
+## le radeau quand il a lâché la barre (_helm_keys), tant qu'il ne les a pas relâchées.
+func _walk_input() -> Vector2:
+	if _helm_keys.is_empty():
+		return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	_helm_keys = _helm_keys.filter(func(key: StringName) -> bool: return Input.is_action_pressed(key))
+	var pull := func(key: StringName) -> float: return 0.0 if _helm_keys.has(key) else Input.get_action_strength(key)
+	return Vector2(pull.call(&"move_right") - pull.call(&"move_left"), pull.call(&"move_back") - pull.call(&"move_forward")).limit_length()
+
+
 ## À la barre : le joueur reste à sa place à l'arrière du radeau, et ses
 ## touches de déplacement deviennent les consignes envoyées au serveur.
 func _drive(captured: bool, delta: float) -> void:
@@ -1574,6 +1623,9 @@ func _drive(captured: bool, delta: float) -> void:
 		return
 	velocity = Vector3.ZERO
 	global_position = driving_raft.seat_global_position()
+	_helm_keys = WALK_KEYS.filter(func(key: StringName) -> bool: return Input.is_action_pressed(key))
+	_headway = lerpf(_headway, driving_raft.headway_seen(), 1.0 - exp(-HEADWAY_FOLLOW * delta))
+	lets_drift = captured and Input.is_action_pressed("move_forward") and _headway >= WS.DRIFT_LEAVE_SPEED
 	var throttle := Input.get_axis("move_back", "move_forward") if captured else 0.0
 	var turn := Input.get_axis("move_right", "move_left") if captured else 0.0
 	# Envoyées à chaque changement, et répétées régulièrement : sans nouvelle

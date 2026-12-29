@@ -18,6 +18,7 @@ uniform vec3 argile_remuee : source_color = vec3(0.678, 0.561, 0.502); // Allure
 uniform vec3 roche : source_color = vec3(0.790, 0.712, 0.650);
 uniform vec3 roche_sombre : source_color = vec3(0.510, 0.442, 0.448);
 uniform sampler2D carte : filter_linear, repeat_disable;
+#include "res://client/allure/peint/carte.gdshaderinc"
 uniform vec4 presences[12]; // qui se tient là : xyz, rayon
 uniform int nombre_presences = 0;
 uniform vec4 foulees[8]; // terre foulée : du feu à l'entrée (x, z, x, z)
@@ -26,6 +27,7 @@ uniform float roche_pente = 0.20;
 uniform float roche_fondu = 0.14;
 const float RECUL = 0.25; // en blocs, vers l'astre : de quoi ne plus s'ombrer soi-même
 
+uniform vec2 herbier_loin = vec2(26.0, 36.0); // où l'herbe du fond ne se dessine plus (fonds.gd)
 varying vec3 monde;
 varying vec3 normale;
 varying vec4 matiere; // herbe, sable, neige, boue
@@ -79,7 +81,9 @@ void fragment() {
 	float r0 = clamp(1.0 - dot(m, vec4(1.0)) - divers.x - divers.y, 0.0, 1.0);
 	// L'argile affleure à peine : un pré plus ras et plus blond, pas une tache.
 	// Sur la boue, elle verdit là où la carte sème des laîches.
-	float dense = clamp(texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z).g, 0.0, 1.0) * peint_carte.w;
+	vec4 lu = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z) * peint_carte.w;
+	float dense = ca_pre(lu);
+	float noye = clamp((PE_MER - monde.y) * 2.0, 0.0, 1.0) * ca_noye(lu); // sous la mer, jamais dans un trou à sec
 	float fh = smoothstep(0.38, 0.62, m.x + divers.y + divers.x * 0.95 + m.w * dense * 1.15 + br * 0.65);
 	// Terre remuée (0 dans le pré, 1 au fond d'un trou ou sur une butte) : l'herbe
 	// s'arrête net sur la lèvre, en festons inégaux ; dessous, sa part est de la terre.
@@ -171,7 +175,7 @@ void fragment() {
 	if (m.y > 0.004) {
 		// Sable : mouillé au bord, rides de marée, laisses fines.
 		float onde = br * 0.22 + (grand - 0.5) * 0.35;
-		mouille = (1.0 - smoothstep(0.16, 0.62, haut + onde)) * (1.0 - 0.25 * dedans);
+		mouille = (1.0 - smoothstep(0.16, 0.62, haut + onde)) * (1.0 - 0.25 * dedans) * mix(1.0, smoothstep(-1.5, -0.2, haut), noye); // au fond, le sable redevient clair
 		clair = sable * (0.94 + (t1.g - 0.5) * 0.16 + (t2.a - 0.5) * 0.07);
 		clair = mix(clair, clair * vec3(1.02, 0.965, 0.90), smoothstep(0.45, 0.75, grand));
 		float ride = texture(pinceau, vec2(haut * 1.9 + onde * 1.2, dot(monde.xz, vec2(0.02, 0.013)))).g;
@@ -188,6 +192,18 @@ void fragment() {
 		// Sous la surface, le sable est humide : un trou se voit de loin.
 		mouille = max(mouille, 0.42 * remue * (1.0 - posee) * smoothstep(0.45, 0.85, dedans));
 		clair = mix(clair, sable_mouille * (0.95 + (t1.g - 0.5) * 0.12), mouille);
+	}
+	if (noye > 0.0) {
+		// Sous un herbier, le sol prend sa couleur, à bords mangés ; et plus c'est
+		// profond, plus les tons chauds se perdent.
+		float pousse = ca_herbier(ca_net(carte, (monde.xz - peint_carte.xy) / peint_carte.z, lu));
+		float nappe = smoothstep(0.20, 0.46, pousse + ((t1.g - 0.5) * 0.5 + (t2.a - 0.5) * 0.55) * step(0.01, pousse));
+		// De près, l'ombre au pied des brins ; là où l'herbe ne se dessine plus, sa
+		// couleur, par touches : jamais une tache d'ombre sans rien dessus.
+		float loin = smoothstep(herbier_loin.x * 0.7, herbier_loin.y, distance(monde.xz, CAMERA_POSITION_WORLD.xz));
+		vec3 vert = mix(vec3(0.045, 0.165, 0.075) * (0.8 + t2.g * 0.4), mix(vec3(0.060, 0.235, 0.105), vec3(0.200, 0.385, 0.125), smoothstep(0.42, 0.62, t2.g)), loin);
+		clair = mix(clair * mix(vec3(1.0), vec3(1.07, 1.00, 0.86), noye), vert, noye * nappe * mix(0.86, 0.76, loin));
+		clair *= mix(vec3(1.0), vec3(exp(min(haut, 0.0) * 0.040), exp(min(haut, 0.0) * 0.012), 1.0), noye);
 	}
 
 	// Roche : seulement les vraies pentes ; dans un pré, il en faut davantage.
@@ -411,6 +427,7 @@ void fragment() {
 		float dessous = ra_coque(i, ra_local(v0, cs), vec2(0.0));
 		float couche = ra_coque(i, ra_local(v0 + allure_soleil.xz / max(allure_soleil.y, 0.45) * 0.55, cs), vec2(0.0));
 		float o = 1.0 - smoothstep(-0.10, 0.55, dessous + (t2.g - 0.5) * 0.3);
+		sous *= smoothstep(-2.6, -0.9, haut); // à flot, son ombre est celle du soleil
 		pose = max(pose, sous * max(o, 0.86 * (1.0 - smoothstep(-0.12, 0.30, couche + (t2.g - 0.5) * 0.3))));
 	}
 	ALBEDO *= mix(vec3(1.0), vec3(0.50, 0.42, 0.38), pose * pose);
@@ -432,4 +449,19 @@ void fragment() {
 	EMISSION = mix(peint_bas.rgb, peint_haut.rgb, 0.35) * mouille * (1.0 - fh) * (1.0 - pierre) * (0.03 + 0.26 * rasant);
 	EMISSION += COLOR.rgb * max(COLOR.a - 0.06, 0.0) * mix(0.12, 0.45, allure_heure.z) + lueur_filon;
 	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
+	if (noye > 0.0) {
+		// Du sable clair ridé par la houle, et le soleil qui y danse, de moins en moins
+		// vers le fond.
+		float clarte = noye * exp(min(haut, 0.0) * 0.085) * (1.0 - allure_heure.z * 0.72) * smoothstep(0.15, 0.7, normalize(normale).y);
+		EMISSION += ALBEDO * vec3(1.0, 0.97, 0.80) * pe_danse(monde.xz + vec2(monde.y * 0.4, 0.0)) * 0.55 * clarte;
+		if (peint_eau.a <= 0.0 && CAMERA_POSITION_WORLD.y > PE_MER) {
+			vec4 dessus = pe_a_travers(monde, CAMERA_POSITION_WORLD, FOG);
+			FOG = mix(FOG, dessus, noye);
+			// Doré en plein jour. Au soleil rouge du couchant et du levant, ce même sable, mêlé
+			// au turquoise de l'eau, ne ferait que du gris : l'eau lui prend son rouge.
+			float h = allure_heure.x;
+			float braise = smoothstep(0.66, 0.73, h) * (1.0 - smoothstep(0.80, 0.87, h)) + smoothstep(0.19, 0.24, h) * (1.0 - smoothstep(0.255, 0.30, h));
+			ALBEDO *= mix(vec3(1.0), mix(vec3(1.14, 1.03, 0.80), vec3(0.36, 0.92, 0.95), braise), noye * smoothstep(0.3, 1.8, -haut));
+		}
+	}
 }

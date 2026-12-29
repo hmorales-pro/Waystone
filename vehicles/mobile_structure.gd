@@ -35,6 +35,13 @@ var _late_velocity := Vector3.ZERO
 var _late_spin := 0.0
 ## Ce qui arrête et ce qui montre : refait quand un bloc change.
 var _solid: Array[Node] = []
+## Tout ce qu'on en voit, et ce que la houle lui fait (Swell.under), dans son repère :
+## affichage seul. Ce qui arrête, ce qui porte et ce que dit le serveur restent à plat.
+var afloat := Node3D.new()
+var sway := Transform3D.IDENTITY:
+	set(value):
+		sway = value
+		afloat.transform = value
 var _seen: Array[Node] = []
 ## Dessin que calcule un thread (numéro de sa tâche), et celui d'après, ou null.
 var _task := -1
@@ -45,6 +52,8 @@ var _next: BlockStructure.Drawing
 func _init() -> void:
 	sync_to_physics = true
 	process_physics_priority = -1 # avant ses passagers : ils la suivent au même pas
+	afloat.name = "Flottant"
+	add_child(afloat)
 
 
 func _exit_tree() -> void:
@@ -58,9 +67,19 @@ func cell_offset() -> Vector3:
 	return Vector3.ZERO
 
 
-## Repère de ses cases, là où elle sera à la fin de ce pas de physique.
+## Repère de ses cases, là où elle se verra à la fin de ce pas de physique.
 func cells_transform() -> Transform3D:
-	return next_transform * Transform3D(Basis.IDENTITY, cell_offset())
+	return next_transform * sway * Transform3D(Basis.IDENTITY, cell_offset())
+
+
+## Où se voit, dans le monde, ce qui est en `local` de son repère.
+func shown_at(local: Vector3) -> Vector3:
+	return global_transform * (sway * local)
+
+
+## Ce dont la houle écarte de sa place ce qui est en `local` de son repère (monde).
+func lift_at(local: Vector3) -> Vector3:
+	return global_basis * (sway * local - local)
 
 
 ## Vrai si les collisions se fusionnent en grandes boîtes.
@@ -83,7 +102,7 @@ func set_structure(p_structure: BlockStructure, p_revision := 0) -> void:
 	for cs in structure.build_collision_shapes(_merges_boxes()):
 		cs.position += cell_offset()
 		shapes.append(cs)
-	_replace(_solid, shapes)
+	_replace(_solid, shapes, self)
 	_next = structure.drawing()
 	if _draws_at_once() and _task < 0:
 		_next.prepare()
@@ -119,22 +138,27 @@ func _show(drawing: BlockStructure.Drawing) -> void:
 		var smoke := VisualSettings.allure().fumee(at + cell_offset())
 		if smoke != null:
 			nodes.append(smoke)
-	_replace(_seen, nodes)
+	_replace(_seen, nodes, afloat)
 
 
-## Met les nœuds `fresh` à la place de ceux de `list`.
-func _replace(list: Array[Node], fresh: Array[Node]) -> void:
+## Met les nœuds `fresh`, sous `parent`, à la place de ceux de `list`.
+func _replace(list: Array[Node], fresh: Array[Node], parent: Node) -> void:
 	for node in list:
-		remove_child(node)
+		parent.remove_child(node)
 		node.queue_free()
 	list.assign(fresh)
 	for node in fresh:
-		add_child(node)
+		parent.add_child(node)
 
 
 ## Transformation d'une structure placée en `pos` avec le cap `yaw`.
 static func transform_at(pos: Vector3, yaw: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, yaw), pos)
+
+
+## Vitesse (blocs/s) à laquelle on la voit aller de l'avant ; négative : elle recule.
+func headway_seen() -> float:
+	return -_velocity.dot(global_basis.z)
 
 
 ## Vitesse (monde, blocs/s) à ce pas du point `at` de la structure : ce que garde
