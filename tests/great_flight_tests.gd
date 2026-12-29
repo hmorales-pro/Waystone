@@ -179,17 +179,22 @@ func _end(server: GameServer) -> void:
 
 
 ## Le temps passe, pour les créatures et pour le monde ; `each` : à chaque quart de seconde.
+## L'horloge n'avance qu'ici, à pas fixe, et s'arrête pendant qu'un vol se prépare dans son
+## fil : sinon ce que l'on mesure dépendrait de la machine.
 func _live(server: GameServer, until: Callable, most: float, each := Callable()) -> bool:
 	var keeper := server.great_keeper
+	keeper.set_physics_process(false)
 	var end := keeper.clock + most
 	while keeper.clock < end and not until.call():
-		if keeper._planning < 0 and keeper._composing < 0: # un vol se prépare en temps réel
-			keeper.clock += 0.25
-			server.world_time += 0.25 / WS.DAY_LENGTH
+		var step := 0.25 if keeper._planning < 0 and keeper._composing < 0 else 0.0
+		if step > 0.0:
+			server.world_time += step / WS.DAY_LENGTH
 			if each.is_valid():
 				each.call()
 		keeper._since_check = 1.0
+		keeper._physics_process(step)
 		await t.process_frame
+	keeper.set_physics_process(true)
 	return until.call()
 
 
