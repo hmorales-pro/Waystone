@@ -87,7 +87,11 @@ void fragment() {
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Un jardin au fond : une nappe plus sombre, qui se lit de loin.
 	vec4 fonds = ca_net(carte, clamp(uv, 0.002, 0.998), lu);
-	c *= mix(vec3(1.0), vec3(0.46, 0.74, 0.74), max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.6) * dans * (1.0 - smoothstep(4.0, 9.0, prof)) * 0.75);
+	float vu = dans * (1.0 - smoothstep(5.0, 10.0, prof)); // assez peu d'eau pour y voir
+	float jardin = smoothstep(0.30, 0.46, max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.8) + (fin - 0.5) * 0.45 + (a - 0.5) * 0.25) * vu;
+	c = mix(c, vec3(0.030, 0.250, 0.215), jardin * 0.72);
+	// Le sable nu, lui, réchauffe l'eau qui le couvre.
+	c = mix(c, vec3(0.640, 0.800, 0.560), (1.0 - jardin) * vu * smoothstep(0.6, 2.2, prof) * (1.0 - ca_douce(fonds)) * 0.30);
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
 	c = mix(c, mix(milieu, bord, 0.45), crete * 0.20);
@@ -224,6 +228,7 @@ void fragment() {
 	float voile = 1.0 - exp(-prof * mix(1.35, 0.10, clair_));
 	voile = min(voile, mix(1.0, 0.24, clair_));
 	float al = mix(mix(0.34, 0.19, clair_), 0.97, voile);
+	al = mix(al, max(al, 0.50), jardin * clair_);
 	al = mix(al, 0.98, f);
 	// Le dessus d'une poche creusée au fond de la mer, vu d'en haut : rien qu'un reflet.
 	al *= 1.0 - 0.90 * step(0.5, versant) * step(0.985, pan) * step(PE_MER, CAMERA_POSITION_WORLD.y);

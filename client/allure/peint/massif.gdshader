@@ -9,6 +9,8 @@ uniform sampler2D carte : filter_linear, repeat_disable;
 uniform vec2 portee = vec2(26.0, 36.0);
 uniform float partout = 0.0; // 1 : aussi en eau douce (les galets)
 uniform float flotte = 0.0; // 1 : nénuphars, posés sur l'eau douce
+uniform float berce = 0.0; // la part de la houle qu'ils prennent (WS.SWIMMER_BOB)
+uniform vec4 houle[4]; // les vagues du moment (Swell.waves) : kx, kz, phase, hauteur
 varying vec3 monde;
 varying float haut;
 
@@ -31,7 +33,12 @@ void vertex() {
 	p.xz += vec2(sin(t * 0.80 - dot(o.xz, vec2(0.23, 0.17))), 0.55 * sin(t * 0.61 + o.x)) * COLOR.a * r.y * 0.14 * s;
 	if (flotte > 0.5) { // sur l'eau : jamais dans la berge, et l'onde les berce
 		s *= step(k1.r, -0.12);
-		p = vec3(o.x + r.x * s + 0.05 * sin(t * 0.5 + o.z), PE_MER + (0.012 + 0.010 * sin(t * 0.9 + o.x * 2.0) + r.y) * s - (1.0 - s) * 0.4, o.z + r.z * s + 0.05 * cos(t * 0.43 + o.x));
+		float monte = 0.0;
+		for (int i = 0; i < 4; i++) {
+			monte += sin(dot(o.xz, houle[i].xy) + houle[i].z) * houle[i].w;
+		}
+		// La nappe est plate : dans un creux, ils restent dessus.
+		p = vec3(o.x + r.x * s + 0.05 * sin(t * 0.5 + o.z), PE_MER + (0.022 + max(monte * berce, 0.0) + 0.010 * sin(t * 0.9 + o.x * 2.0) + r.y) * s - (1.0 - s) * 0.4, o.z + r.z * s + 0.05 * cos(t * 0.43 + o.x));
 	}
 	VERTEX = p;
 	monde = p;

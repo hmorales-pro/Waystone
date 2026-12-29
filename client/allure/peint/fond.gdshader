@@ -8,7 +8,7 @@ render_mode cull_disabled, specular_disabled, world_vertex_coords;
 #include "res://client/allure/peint/peint.gdshaderinc"
 uniform sampler2D carte : filter_linear, repeat_disable;
 #include "res://client/allure/peint/carte.gdshaderinc"
-uniform vec4 nageurs[4]; // xyz du milieu du corps, rayon (bancs.gd)
+uniform vec4 nageurs[4]; // les pieds, rayon de fuite des poissons (bancs.gd)
 uniform vec2 portee = vec2(26.0, 36.0);
 uniform float grande = 0.0; // 1 : laminaires
 
@@ -54,7 +54,8 @@ void vertex() {
 	// Qui nage au travers l'écarte.
 	for (int i = 0; i < 4; i++) {
 		vec3 e = p - nageurs[i].xyz;
-		float l = length(e * vec3(1.0, 0.7, 1.0));
+		e.y -= clamp(e.y, 0.0, 1.5); // des pieds à la tête (Bancs.CORPS)
+		float l = length(e);
 		couche += e.xz / max(length(e.xz), 0.1) * (1.0 - smoothstep(0.35, 1.5, l)) * 0.75 * y * step(0.01, nageurs[i].w);
 	}
 	p.xz += couche;
@@ -66,7 +67,7 @@ void vertex() {
 	float ton = textureLod(pinceau, pied.xz * 0.013 + 0.55, 0.0).r;
 	vec3 c0 = vec3(0.020, 0.115, 0.085);
 	vec3 c1 = mix(vec3(0.115, 0.430, 0.150), vec3(0.420, 0.560, 0.130), smoothstep(0.38, 0.66, ton + (h.z - 0.5) * 0.22));
-	c1 = mix(c1, vec3(0.56, 0.33, 0.13), smoothstep(0.60, 0.72, ton) * 0.8);
+	c1 = mix(c1, vec3(0.52, 0.42, 0.11), smoothstep(0.60, 0.72, ton) * 0.75);
 	if (grande > 0.5) {
 		c0 = vec3(0.075, 0.090, 0.030);
 		c1 = mix(vec3(0.42, 0.34, 0.075), vec3(0.26, 0.42, 0.10), h.w);
