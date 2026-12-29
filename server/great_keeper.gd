@@ -650,11 +650,13 @@ func _take_off() -> void:
 	_tell(GreatBeasts.DRAGON)
 
 
-## Le chemin refait remplace la suite de celui qu'il suit, à l'instant prévu pour cela.
+## Le chemin refait remplace la suite de celui qu'il suit, à l'instant prévu pour cela, chez
+## les joueurs comme ici : ils le reçoivent avant (GreatField.receive).
 func _bend() -> void:
 	if not _planned.has("flight") or clock > (_planned["flight"] as DragonFlight).start:
 		return # trop tard : il garde son chemin, et l'on recommence
 	_next = _planned
+	_tell(GreatBeasts.DRAGON)
 
 
 var _next := {}
@@ -663,11 +665,9 @@ var _next := {}
 ## Où en est son ombre : qui la reçoit, qui la manque, vers qui il se tourne.
 func _watch_shadow() -> void:
 	if not _next.is_empty() and clock >= (_next["flight"] as DragonFlight).start:
-		var ends: Transform3D = _next["to"]
 		flight = _next["flight"]
 		_passes = _next["passes"]
 		_stops = _next["stops"]
-		flight.to_yaw = ends.basis.get_euler().y
 		_next = {}
 	var t := clock - flight.start
 	if t < flight.leaves():
@@ -841,7 +841,8 @@ func _send(state: Dictionary) -> void:
 func entry(key: String) -> Dictionary:
 	var d: Dictionary = doing[key]
 	var scene: Variant = waking.to_network() if key == GreatBeasts.DRAGON and waking != null else null
-	var way: Variant = flight.to_network() if key == GreatBeasts.DRAGON and flight != null else null
+	var follows: DragonFlight = _next.get("flight", flight)
+	var way: Variant = follows.to_network() if key == GreatBeasts.DRAGON and follows != null else null
 	return {"scene": scene, "flight": way, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
 		"passengers": d["passengers"]}
 

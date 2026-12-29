@@ -16,6 +16,7 @@ func run() -> void:
 	t._test("grandes créatures, vol : à l'abri, puis un jour sur deux", _test_sheltered)
 	t._test("grandes créatures, vol : le soir près d'une pierre, le matin au nid", _test_perch)
 	t._test("grandes créatures, vol : une base trop près, il change de nid", _test_moves)
+	t._test("grandes créatures, vol : son chemin plié, le même chez les joueurs", _test_bent_seen)
 	t._test("grandes créatures, vol : son ombre sur l'eau", _test_water_shade)
 	t._test("grandes créatures, vol : le dragon en vol à l'écran", _test_actor_flight)
 
@@ -358,6 +359,54 @@ func _test_perch() -> void:
 	t.check(keeper.flight != null, "au matin, il rentre")
 	await _live(server, func() -> bool: return keeper.flight == null, 250.0)
 	t.check(keeper.nest.place.origin.distance_to(nest) < 0.01, "à son nid")
+	_end(server)
+
+
+## Chez un joueur, comme dans GreatField : il reçoit ce qui part, et suit à son heure.
+func _follow(server: GameServer, field: GreatField, read: Array, id: int) -> Vector3:
+	var calls: Array = (server.game.multiplayer as Object).calls
+	while read[0] < calls.size():
+		var c: Dictionary = calls[read[0]]
+		read[0] += 1
+		if c["peer"] == id and c["method"] == "receive_great":
+			field.receive(bytes_to_var(var_to_bytes(c["args"][0])))
+	field.clock.time = server.great_keeper.clock
+	var d: Dictionary = field.beasts[GreatBeasts.DRAGON]
+	if d["next"] != null and field.clock.time >= (d["next"] as DragonFlight).start:
+		d["flight"] = d["next"]
+		d["next"] = null
+	return (field.place(GreatBeasts.DRAGON) as Transform3D).origin
+
+
+## Quelqu'un marche : le serveur plie le chemin, et ceux qui regardent voient le même.
+func _test_bent_seen() -> void:
+	var server := await _awake(0.45, [])
+	var keeper := server.great_keeper
+	var p := ServerPlayer.new(20, "Joueur", "")
+	p.arrived = true
+	p.position = _meadows(server, [260.0])[0]
+	server.players[20] = p
+	var field := GreatField.new()
+	field.set_process(false)
+	field.setup(bytes_to_var(var_to_bytes(keeper.network_state())))
+	var read := [((server.game.multiplayer as Object).calls as Array).size()]
+	server.set_world_time(WS.GREAT_ROUND_FROM + 0.0005)
+	await _live(server, func() -> bool: return keeper.flight != null, 10.0)
+	var way := Vector3(WS.WORLD_SIZE * 0.5 - p.position.x, 0, WS.WORLD_SIZE * 0.5 - p.position.z).normalized()
+	var seen := {"gap": 0.0, "bends": 0, "last": keeper.flight}
+	var each := func() -> void:
+		if keeper.flight == null:
+			return
+		seen["bends"] += int(keeper.flight != seen["last"])
+		seen["last"] = keeper.flight
+		var off := _follow(server, field, read, 20).distance_to(keeper.flight.transform_at(keeper.clock).origin)
+		seen["gap"] = maxf(seen["gap"], off)
+		p.position += way * 1.1
+		p.position.y = maxi(server.world.shape.surface_height(floori(p.position.x), floori(p.position.z)), WS.SEA_LEVEL)
+	await _live(server, func() -> bool: return keeper.flight == null, 330.0, each)
+	t.check(seen["bends"] > 2 and keeper.flight == null, "elle marche : %d chemins refaits, puis il rentre" % seen["bends"])
+	t.check(seen["gap"] < 0.5, "le dragon qu'elle voit est celui du serveur, à %.2f bloc près" % seen["gap"])
+	field.free()
 	_end(server)
 
 

@@ -56,6 +56,9 @@ func receive(state: Dictionary) -> void:
 		"scene": DragonWaking.from_network(state.get("scene")), "flight": null, "next": null}
 	var way := DragonFlight.from_network(state.get("flight"))
 	var old: DragonFlight = before.get("flight")
+	var due: DragonFlight = before.get("next")
+	if way != null and due != null and way.start > due.start:
+		old = due # refait encore une fois : le serveur suit déjà celui-là
 	# Un chemin refait en plein vol prend la suite à son heure, pas avant.
 	if way != null and way.rolling and old != null and clock.time < way.start:
 		beasts[key]["flight"] = old
