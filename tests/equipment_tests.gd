@@ -212,6 +212,22 @@ func _test_tool_in_bag() -> void:
 	t.check(ToolEffects.tool_for(inv, Blocks.LOG) == AXE and ToolEffects.tool_for(inv, Blocks.DIRT) == "", "la hache pour le tronc, la main pour la terre")
 
 
+## Un vrai clic au milieu de `on`, la souris venue de sa gauche (la case qui le porte).
+func _click(on: Control) -> void:
+	var at := on.get_global_rect().get_center()
+	t.root.notify_mouse_entered()
+	for from_left: float in [on.size.x, 0.0]:
+		var move := InputEventMouseMotion.new()
+		move.position = at + Vector2.LEFT * from_left
+		t.root.push_input(move, true)
+	for down: bool in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		press.position = at
+		t.root.push_input(press, true)
+
+
 func _test_play() -> void:
 	for preset: String in [WS.RULES_DEFAULT, WS.RULES_VOYAGE]:
 		var world: String = t.TEST_WORLD if preset == WS.RULES_DEFAULT else t.TEST_WORLD_VOYAGE
@@ -238,6 +254,21 @@ func _test_play() -> void:
 		await t._frames(1)
 		t.check("touche 5" in t._label_texts(bag) and "2\ntouche 6" in t._label_texts(bag) and bag._clear_button.text == "Ôter « Baies » de la barre",
 			"le sac dit leur touche (%s)" % [t._label_texts(bag)])
+		if preset == WS.RULES_VOYAGE: # le ventre plein, une bouchée refusée ne range rien
+			var headless_size: Vector2i = t.root.size
+			t.root.size = Vector2i(1280, 720) # sans affichage, 64 pixels : aucun clic n'atteindrait le bouton
+			hand.select_slot(4)
+			await t._frames(3)
+			var bar := hand.hotbar.slots.duplicate()
+			var eaten := []
+			var on_eat := func(_peer: int, key: String, refusal: String) -> void: eaten.append([key, refusal])
+			game.server.eat_action.connect(on_eat)
+			_click(bag.get_eat_button(BERRIES))
+			t.check(eaten == [[BERRIES, GameServer.EAT_REFUSAL_FULL]] and hand.hotbar.slots == bar, "« Manger » ne touche pas à la barre (%s, %s)" % [eaten, hand.hotbar.slots])
+			t.check(Items.same_entry(bag._hovered, BERRIES), "la case reste survolée sous le bouton (%s)" % [bag._hovered])
+			game.server.eat_action.disconnect(on_eat)
+			hand.hotbar.slots = bar
+			t.root.size = headless_size
 		bag.close_bag()
 		await t._frames(2)
 		hand.flush_hotbar_sync()
