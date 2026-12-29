@@ -77,6 +77,11 @@ func _show_anchor() -> void:
 	_anchor.position = _bow
 
 
+## Où elle est tombée, dans le monde : là où l'on voit son flotteur.
+func anchor_place() -> Vector3:
+	return shown_at(_bow + Vector3.FORWARD * AncreMesh.LOIN)
+
+
 ## À l'ancre : personne à la barre, et il ne file pas.
 func is_moored() -> bool:
 	return pace == Pace.REST and driver_peer == 0

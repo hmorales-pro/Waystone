@@ -45,15 +45,21 @@ func _test_pistes_place() -> void:
 	j.note(Journal.SAVOIR_FAIRE, Journal.TAKE_HELM)
 	t.check(key.call(Journal.PLACE_ABOARD) == "extend_raft", "puis bâtir")
 	j.note(Journal.SAVOIR_FAIRE, Journal.EXTEND_RAFT)
+	t.check(key.call(Journal.PLACE_ABOARD) == "drift" and key.call("") != "drift" and key.call(Journal.PLACE_SHORE) != "drift", "puis se laisser porter, à bord seulement (%s)" % key.call(""))
+	t.check(Journal.place_piste(j, CarnetContent.pistes(), Journal.PLACE_ABOARD)["key"] == "waystone:piste.drift" and Journal.place_piste(j, CarnetContent.pistes(), "").is_empty(), "les conseils du début finis, elle s'y dit encore")
+	j.note(Journal.SAVOIR_FAIRE, Journal.DRIFT)
+	t.check(Journal.place_piste(j, CarnetContent.pistes(), Journal.PLACE_ABOARD).is_empty(), "une fois faite, plus jamais")
 	t.check(key.call(Journal.PLACE_ABOARD) != "totem" and key.call("") == "totem", "puis la suite, sauf le totem, qui attend la terre (%s)" % key.call(Journal.PLACE_ABOARD))
 	t.check(key.call(Journal.PLACE_ABOARD, WS.PISTE_EVENING_PHASE + 0.01) == "evening", "le soir passe devant partout")
 	# Sans planche dans le carnet, on ne parle pas encore de bâtir à bord.
 	var bare := Journal.new()
 	for known: Array in [[Journal.MATIERES, "waystone:sand"], [Journal.SAVOIR_FAIRE, Journal.SUMMON_RAFT], [Journal.SAVOIR_FAIRE, Journal.TAKE_HELM]]:
 		bare.note(known[0], known[1])
+	t.check(Journal.next_piste(bare, day, CarnetContent.pistes(), Journal.PLACE_ABOARD)["key"] == "waystone:piste.drift", "à bord, la barre déjà tenue : le courant")
+	bare.note(Journal.SAVOIR_FAIRE, Journal.DRIFT)
 	t.check(Journal.next_piste(bare, day, CarnetContent.pistes(), Journal.PLACE_ABOARD)["key"] == "waystone:piste.wood", "à bord sans jamais avoir eu de planche : le bois d'abord")
 	var places := CarnetContent.pistes().map(func(p: Dictionary) -> String: return p.get("at", "")).filter(func(at: String) -> bool: return at != "")
-	t.check(places.size() == 3 and places.all(func(at: String) -> bool: return at in [Journal.PLACE_ABOARD, Journal.PLACE_SHORE]), "les endroits écrits dans les données sont connus (%s)" % [places])
+	t.check(places.size() == 4 and places.all(func(at: String) -> bool: return at in [Journal.PLACE_ABOARD, Journal.PLACE_SHORE]), "les endroits écrits dans les données sont connus (%s)" % [places])
 
 
 func _test_plank_and_hole() -> void:

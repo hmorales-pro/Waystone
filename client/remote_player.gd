@@ -76,6 +76,9 @@ var _foot_shift := 0.0
 var _foot := 0.0 # suivi en douceur
 ## Ce dont la houle écarte de sa place le radeau qui le porte, à ses pieds (monde).
 var _lift := Vector3.ZERO
+## La mer telle qu'elle se soulève (Swell.waves), vide : elle est plate. Il en prend une part
+## quand il nage (WS.SWIMMER_BOB) ; affichage seul, ses mains et son sac n'en savent rien.
+var sea := PackedVector4Array()
 var _water := false
 ## Il flottait ; le bord où on le voit se hisser (Hoist.seen), cherché une fois par sortie de
 ## l'eau, et ce qu'il lui reste de ce geste (s).
@@ -334,7 +337,11 @@ func _process(delta: float) -> void:
 	else:
 		_foot_shift = 0.0
 	var under := helm if helm != null else _carrier
-	var lift := Vector3.ZERO if under == null else under.lift_at(under.global_transform.affine_inverse() * position)
+	var lift := Vector3.ZERO
+	if under != null:
+		lift = under.lift_at(under.global_transform.affine_inverse() * position)
+	elif _water and position.y > WS.SEA_LEVEL - WS.PLAYER_HEIGHT: # la tête hors de l'eau : il flotte
+		lift = Vector3.UP * Swell.height(Vector2(position.x, position.z), sea) * WS.SWIMMER_BOB
 	_lift = _lift.lerp(lift, 1.0 - exp(-WS.SWELL_FOLLOW * delta))
 	_foot = lerpf(_foot, _foot_shift, t)
 	avatar.position = global_basis.inverse() * _lift + Vector3.UP * _foot

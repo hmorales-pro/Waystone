@@ -94,7 +94,7 @@ const WORLDGEN_VERSION := 2
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
 ## receive_tree_fell, et world_info["stumps"]) ;
 ## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
-## état, et lâcher la barre en route ne l'arrête plus).
+## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift)).
 const PROTOCOL_VERSION := 45
 
 # --- Ids de blocs -------------------------------------------------------------
@@ -615,13 +615,17 @@ const CURRENT_EDGE := Vector2(90.0, 220.0)
 ## À la dérive : au moins cette vitesse (blocs/s) en lâchant la barre, sinon il mouille ;
 ## ce qu'il met à prendre le courant (blocs/s²) et à s'y tourner (rad/s) ; relu et gardé
 ## tous les tant de secondes ; ce qu'il lui faut de large devant lui (blocs) ; secondes sans
-## personne à bord avant que l'ancre ne tombe.
+## personne à bord avant que l'ancre ne tombe. Le serveur se contente de DRIFT_LEAST_SPEED :
+## ce que l'on voit du radeau est un peu en retard sur lui. Descendu depuis moins de
+## DRIFT_OVERBOARD secondes et les pieds dans l'eau, on est tombé de ce radeau-là.
 const DRIFT_LEAVE_SPEED := 0.5
+const DRIFT_LEAST_SPEED := 0.1
 const DRIFT_ACCELERATION := 1.5
 const DRIFT_TURN := 0.02
 const DRIFT_LOOK := 0.5
 const DRIFT_CLEARANCE := 3.0
 const DRIFT_ALONE := 1.5
+const DRIFT_OVERBOARD := 3.0
 ## Étape « Une maison sur l'eau » du carnet : blocs de plus que le pont d'origine.
 const RAFT_HOUSE_BLOCKS := 30
 ## Prises, poses et appels de radeau que le serveur accepte d'un joueur : tant d'un

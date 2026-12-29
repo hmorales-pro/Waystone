@@ -152,6 +152,11 @@ var _report_timer := 0.0
 var _sent_throttle := 0.0
 var _sent_turn := 0.0
 var _input_resend_timer := 0.0
+## À la barre : la lâcher maintenant, c'est se laisser porter (il avance, la touche tenue),
+## sinon jeter l'ancre. L'aide le dit, E l'envoie : une seule réponse pour les deux.
+var lets_drift := false
+var _headway := 0.0 # vitesse vue vers l'avant, lissée : un état en retard ne la coupe pas
+const HEADWAY_FOLLOW := 6.0
 ## Cap du radeau à la barre à l'image précédente, et virage lissé (avatar).
 var _helm_last_yaw := 0.0
 var _helm_turn := 0.0
@@ -299,10 +304,15 @@ func _ride(delta: float) -> void:
 		else (rafts.get(_bed[0]) if is_resting() else raft_under())
 	var wanted := Vector3.ZERO
 	var lying := false
-	if raft != null and is_instance_valid(raft):
+	var follow := 1.0 - exp(-WS.SWELL_FOLLOW * delta)
+	if hoist != null and hoist.aboard and is_instance_valid(hoist.raft):
+		# Il se hisse : à la fin du geste, ses pieds sont sur le bois tel qu'il se voit.
+		wanted = hoist.raft.lift_at(hoist.landing())
+		follow = maxf(follow, hoist.part())
+	elif raft != null and is_instance_valid(raft):
 		wanted = raft.lift_at(raft.global_transform.affine_inverse() * global_position)
 		lying = is_resting() or driving_raft != null
-	_lift = _lift.lerp(wanted, 1.0 - exp(-WS.SWELL_FOLLOW * delta))
+	_lift = _lift.lerp(wanted, follow)
 	if _lift.length_squared() < 1e-8 and wanted == Vector3.ZERO:
 		_lift = Vector3.ZERO
 	var here := global_basis.inverse()
@@ -1037,12 +1047,12 @@ const BOARDING_REACH := 2.0
 const HELM_ELSEWHERE := "La barre est à l'arrière du pont : mets-toi à sa place, ou tourne-toi vers elle."
 
 
-## E : prendre la barre que l'on a sous la main, ou la lâcher.
+## E : prendre la barre que l'on a sous la main, ou la lâcher, comme le dit l'aide.
 func toggle_helm() -> void:
 	if server == null:
 		return
 	if driving_raft != null:
-		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID)
+		server.request_stop_driving.rpc_id(WS.SERVER_PEER_ID, lets_drift)
 		return
 	var raft := nearest_raft()
 	var full := raft_to_board() if raft == null else null
@@ -1595,6 +1605,8 @@ func _drive(captured: bool, delta: float) -> void:
 		return
 	velocity = Vector3.ZERO
 	global_position = driving_raft.seat_global_position()
+	_headway = lerpf(_headway, driving_raft.headway_seen(), 1.0 - exp(-HEADWAY_FOLLOW * delta))
+	lets_drift = captured and Input.is_action_pressed("move_forward") and _headway >= WS.DRIFT_LEAVE_SPEED
 	var throttle := Input.get_axis("move_back", "move_forward") if captured else 0.0
 	var turn := Input.get_axis("move_right", "move_left") if captured else 0.0
 	# Envoyées à chaque changement, et répétées régulièrement : sans nouvelle

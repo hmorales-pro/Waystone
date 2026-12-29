@@ -52,7 +52,7 @@ class RaftData:
 	## RaftWaters.version où l'on a vu qu'il tenait là où il est, -1 sinon (_can_free).
 	var fits_since := -1
 	## À l'ancre : il ne bouge pas d'un doigt. Il ne la lève qu'à la barre, et ne la garde
-	## levée que si on lâche la barre en route, le temps qu'il y a quelqu'un à bord. Rien de
+	## levée que si le barreur se laisse porter, le temps qu'il y a quelqu'un à bord. Rien de
 	## cela ne se sauvegarde : un monde s'ouvre toujours avec ses radeaux à l'ancre.
 	var anchored := true
 	## À la dérive : vers où il file (blocs/s), où le courant le veut, quand le relire, et
@@ -99,7 +99,8 @@ var wind := Vector2.ZERO
 ## De même : l'heure du monde (le courant), et qui a quelqu'un à bord (id -> nombre).
 var world_time := 0.0
 var aboard := {}
-## Ancres tombées d'elles-mêmes depuis la dernière lecture : [id, raison].
+## Ancres jetées depuis la dernière lecture : [id, raison ("" : rien à dire), qui est à
+## l'eau (peer_id, 0 : personne)].
 var moored: Array = []
 var current: Current
 ## Où une dérive n'entre pas : (radeau, x, z) -> bool, la base d'un autre (GameServer).
@@ -322,10 +323,11 @@ func start_driving(player: ServerPlayer, raft_id: int) -> String:
 	if not is_near(raft, player.position, WS.RAFT_BOARD_DISTANCE) \
 			and not Raft.hull_in_reach(Raft.transform_at(raft.position, raft.yaw), raft.shape, player.position):
 		return "trop loin du radeau"
-	stop_driving(player.peer_id)
+	if raft.driver_peer != player.peer_id:
+		stop_driving(player.peer_id)
+	if raft.driver_peer == 0 and not raft.anchored: # il filait : il garde son élan
+		raft.speed = _headway(raft)
 	raft.driver_peer = player.peer_id
-	if not raft.anchored: # il filait : il garde son élan
-		raft.speed = raft.flow.dot(Vector2(-sin(raft.yaw), -cos(raft.yaw)))
 	raft.driver_far_since_ms = 0
 	raft.throttle = 0.0
 	raft.turn = 0.0
@@ -333,8 +335,9 @@ func start_driving(player: ServerPlayer, raft_id: int) -> String:
 	return ""
 
 
-## Lâche la barre. Renvoie l'id du radeau lâché, ou 0.
-func stop_driving(peer_id: int) -> int:
+## Lâche la barre : l'ancre, toujours, sauf si le barreur se laisse porter (`drift`), qu'il
+## avance et qu'il a la place devant lui. Renvoie l'id du radeau lâché, ou 0.
+func stop_driving(peer_id: int, drift := false) -> int:
 	var raft := raft_driven_by(peer_id)
 	if raft == null:
 		return 0
@@ -342,13 +345,14 @@ func stop_driving(peer_id: int) -> int:
 	raft.driver_far_since_ms = 0
 	raft.throttle = 0.0
 	raft.turn = 0.0
-	# La règle tient en une ligne : arrêté, on mouille ; en route, on laisse filer.
-	raft.anchored = absf(raft.speed) < WS.DRIFT_LEAVE_SPEED
 	raft.flow = Vector2(-sin(raft.yaw), -cos(raft.yaw)) * raft.speed
 	raft.look = 0.0
 	raft.alone = 0.0
-	if not raft.anchored:
+	if drift and raft.speed > WS.DRIFT_LEAST_SPEED and _has_sea_room(raft, raft.flow):
+		raft.anchored = false
 		raft.speed = 0.0
+	else:
+		_moor(raft, MOORED_SHORE if drift else "")
 	return raft.id
 
 
@@ -453,6 +457,8 @@ func step(delta: float, now_ms: int) -> bool:
 		if r.driver_peer == 0 or now_ms - r.last_input_ms > int(WS.RAFT_INPUT_TIMEOUT * 1000.0):
 			r.throttle = 0.0
 			r.turn = 0.0
+		if r.driver_peer == 0 and not aboard.has(r.id): # sans personne à bord, pas même sur son élan
+			r.speed = 0.0
 		r.speed = move_toward(r.speed, r.wanted_speed(wind), WS.RAFT_ACCELERATION * delta)
 		var goes := absf(r.speed) > 0.001
 		if not goes and r.turn == 0.0:
@@ -484,8 +490,13 @@ func step(delta: float, now_ms: int) -> bool:
 const MOORED_SHORE := "la rive est tout près"
 const MOORED_ALONE := ""
 const MOORED_NIGHT := "tu dormais"
+const MOORED_OVERBOARD := "%s est à l'eau"
 ## Quand la place manque droit devant, de combien il s'écarte (rad), d'un côté puis de l'autre.
 const DRIFT_ASIDE: Array[float] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6]
+## S'écarter n'est jamais faire demi-tour (cosinus) : au fond d'une anse, il irait et viendrait.
+const ABOUT_TURN := -0.5
+## Il est sur son élan tant qu'il va plus vite que tant de fois le courant.
+const RUSH := 1.5
 
 
 ## Un pas d'un radeau à la dérive : il prend le courant, s'y tourne à peine, longe ce qui le
@@ -498,11 +509,17 @@ func _drift(r: RaftData, delta: float) -> bool:
 	r.look -= delta
 	if r.look <= 0.0:
 		r.look = WS.DRIFT_LOOK
+		# Encore sur son élan : c'est droit devant qu'il va, pas où va le courant.
+		if r.flow.length() > WS.CURRENT_SPEED * RUSH and not _has_sea_room(r, r.flow):
+			_moor(r, MOORED_SHORE)
+			return false
 		var way := current.at(r.position.x, r.position.z, world_time) if current != null else Vector2.ZERO
 		if way == Vector2.ZERO:
 			way = r.flow.limit_length(WS.CURRENT_SPEED)
 		var found := false
 		for aside in DRIFT_ASIDE:
+			if aside != 0.0 and way.rotated(aside).normalized().dot(r.flow.normalized()) < ABOUT_TURN:
+				continue
 			if _has_sea_room(r, way.rotated(aside)):
 				r.stream = way.rotated(aside)
 				found = true
@@ -522,11 +539,13 @@ func _drift(r: RaftData, delta: float) -> bool:
 	return true
 
 
-## Vrai si, allant vers `way`, il garde un peu de large devant lui, et de quoi s'arrêter.
+## Vrai si, allant à la vitesse `way` (blocs/s), il garde un peu de large devant lui, et de
+## quoi s'arrêter si l'ancre tombait.
 func _has_sea_room(r: RaftData, way: Vector2) -> bool:
-	var ahead := WS.DRIFT_CLEARANCE + r.flow.length_squared() / (2.0 * WS.DRIFT_ACCELERATION)
-	for part: float in [0.5, 1.0]:
-		var step := way.normalized() * ahead * part
+	var ahead := WS.DRIFT_CLEARANCE + way.length_squared() / (2.0 * WS.RAFT_ACCELERATION)
+	var looks := maxi(2, ceili(ahead / WS.DRIFT_CLEARANCE))
+	for i in looks:
+		var step := way.normalized() * ahead * (i + 1) / looks
 		var to := r.position + Vector3(step.x, 0.0, step.y)
 		if _too_close_to_another(to, r.yaw, r.shape, r.id) or not waters.fits(r.shape, to, r.yaw, false):
 			return false
@@ -543,11 +562,23 @@ func moor_all() -> void:
 			_moor(rafts[id], MOORED_NIGHT)
 
 
-func _moor(r: RaftData, why: String) -> void:
+## Quelqu'un (`who`) est tombé à l'eau de ce radeau qui file : il l'attend.
+func moor_for(r: RaftData, who: int) -> void:
+	_moor(r, MOORED_OVERBOARD, who)
+
+
+## L'ancre tombe : elle le freine sur ce qu'il lui reste d'élan (step), et il ne bouge plus.
+## `why` : ce qui se dit à bord, "" : rien.
+func _moor(r: RaftData, why: String, who := 0) -> void:
 	r.anchored = true
+	r.speed = _headway(r)
 	r.flow = Vector2.ZERO
-	r.speed = 0.0
-	moored.append([r.id, why])
+	moored.append([r.id, why, who])
+
+
+## Ce que `flow` lui donne de vitesse vers l'avant (blocs/s).
+func _headway(r: RaftData) -> float:
+	return r.flow.dot(Vector2(-sin(r.yaw), -cos(r.yaw)))
 
 
 ## Pour la sauvegarde (rafts.json) : les radeaux, avec leurs champs inconnus,

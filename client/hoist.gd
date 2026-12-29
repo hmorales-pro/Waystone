@@ -212,7 +212,16 @@ static func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3, m
 func hands() -> PackedVector3Array:
 	if not aboard:
 		return _hands
-	return raft.global_transform * _hands if is_instance_valid(raft) else PackedVector3Array()
+	var seen_at := PackedVector3Array()
+	if is_instance_valid(raft):
+		for hand in _hands:
+			seen_at.append(raft.shown_at(hand))
+	return seen_at
+
+
+## Où ses pieds se poseront : dans le repère du radeau, s'il monte à bord.
+func landing() -> Vector3:
+	return _to
 
 
 ## De `from`, par `over` (juste au-dessus du bord), jusqu'à `to` ; `raft_` : le radeau où

@@ -2,7 +2,9 @@ extends SceneTree
 ## Où le courant emmène un radeau à la dérive (Current, VehicleManager._drift), sur
 ## plusieurs seeds : distance faite, rives approchées, ancres tombées d'elles-mêmes.
 ##   godot --headless --path . -s tools/courant.gd -- --out=DOSSIER [--seeds=3] [--minutes=20]
-## Une image par seed : le pays, et le chemin de chaque radeau (point : départ).
+##     [--depuis=0] (la première seed) [--sur=simple|maison]
+## Une image par seed : le pays, et le chemin de chaque radeau (point : départ). Échoué : posé
+## dans une rive, ou sans plus aucune direction où repartir à la barre ; code 1 s'il y en a un.
 
 const Shapes := preload("res://tests/vehicle_tests.gd")
 const NOM := "__courant"
@@ -13,6 +15,9 @@ const MAP := 2 # blocs par pixel
 var _out := "/tmp"
 var _seeds := 3
 var _minutes := 20.0
+var _first := 0
+var _only := ""
+var _stuck := 0
 
 
 func _initialize() -> void:
@@ -23,15 +28,31 @@ func _initialize() -> void:
 			_seeds = int(arg.trim_prefix("--seeds="))
 		elif arg.begins_with("--minutes="):
 			_minutes = float(arg.trim_prefix("--minutes="))
+		elif arg.begins_with("--depuis="):
+			_first = int(arg.trim_prefix("--depuis="))
+		elif arg.begins_with("--sur="):
+			_only = arg.trim_prefix("--sur=")
 	_run.call_deferred()
 
 
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(_out)
-	for k in _seeds:
+	for k in range(_first, _first + _seeds):
 		for house: bool in [false, true]:
-			_one([123, 183137, 7, 99, 2024][k], house)
-	quit()
+			if _only == "" or house == (_only == "maison"):
+				_one([123, 183137, 7, 99, 2024][k], house)
+	print("%d échoué(s)" % _stuck)
+	quit(int(_stuck > 0))
+
+
+## Vrai si `r` ne peut plus repartir : dans la rive, ou aucun cap où avancer d'un bloc.
+func _is_stuck(vm: VehicleManager, r: VehicleManager.RaftData) -> bool:
+	if not vm.waters.fits(r.shape, r.position, r.yaw, false):
+		return true
+	for i in 16:
+		if vm._can_move(r, r.position + Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 16.0), r.yaw):
+			return false
+	return true
 
 
 func _one(world_seed: int, house: bool) -> void:
@@ -115,13 +136,16 @@ func _one(world_seed: int, house: bool) -> void:
 	var far := 0.0
 	var total := 0.0
 	var soon := 0
+	var stuck := 0
 	for id: int in vm.rafts:
+		stuck += int(_is_stuck(vm, vm.rafts[id]))
 		far += from[id].distance_to(vm.rafts[id].position) / n
 		total += gone[id] / n
 		_dot(img, vm.rafts[id].position, Color.WHITE if not ended.has(id) else Color.MAGENTA, 2)
 		soon += int(ended.has(id) and ended[id] < 60.0)
-	print("SEED %d %s : %d radeaux, %.0f min ; %.0f blocs faits, %.0f du départ en moyenne ; %d ancres tombées d'elles-mêmes (%d dans la première minute) ; plus près d'une rive : %.1f blocs, du bord du monde à la fin : %.0f ; %.1f µs par radeau et par pas ; %d octets/s et par radeau dans la première minute" % [
-		world_seed, "maison" if house else "simple", n, _minutes, total, far, ended.size(), soon, near.values().min(), edge, float(spent) / maxi(moving, 1), sent / 60 / n])
+	print("SEED %d %s : %d radeaux, %.0f min ; %.0f blocs faits, %.0f du départ en moyenne ; %d échoués ; %d ancres tombées d'elles-mêmes (%d dans la première minute) ; plus près d'une rive : %.1f blocs, du bord du monde à la fin : %.0f ; %.1f µs par radeau et par pas ; %d octets/s et par radeau dans la première minute" % [
+		world_seed, "maison" if house else "simple", n, _minutes, total, far, stuck, ended.size(), soon, near.values().min(), edge, float(spent) / maxi(moving, 1), sent / 60 / n])
+	_stuck += stuck
 	img.save_png(_out.path_join("courant_%d_%s.png" % [world_seed, "maison" if house else "simple"]))
 	server.shutdown()
 	server.free()

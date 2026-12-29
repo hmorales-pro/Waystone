@@ -42,6 +42,8 @@ const CATEGORIES: Array[String] = [CONTREES, MATIERES, SAVOIR_FAIRE, ETAPES, PIE
 const FOUND_BASE := "waystone:found_base"
 const SUMMON_RAFT := "waystone:summon_raft"
 const TAKE_HELM := "waystone:take_helm"
+## La barre lâchée en avançant : le courant l'a emmené (Current).
+const DRIFT := "waystone:drift"
 ## Un premier bloc posé à bord d'un radeau (jalon 11).
 const EXTEND_RAFT := "waystone:extend_raft"
 const GO_HOME := "waystone:go_home"
@@ -535,8 +537,9 @@ const PLACE_SHORE := "shore"
 ## piste du soir (un feu, puis un lit) passe devant les autres le soir (phase ≥
 ## WS.PISTE_EVENING_PHASE) et la nuit, jusqu'à l'aube, et attend le soir
 ## le reste du temps. `phase` : DayCycle.phase de l'heure du monde. `place` (PLACE_…) :
-## là où est le joueur ; une piste de cet endroit (« at ») passe devant les autres, une
-## piste de la terre ferme (« ashore ») attend qu'il ait quitté son radeau.
+## là où est le joueur ; une piste de cet endroit (« at ») passe devant les autres, et ne se
+## dit que là si elle n'a de sens que là (« only_at ») ; une piste de la terre ferme
+## (« ashore ») attend qu'il ait quitté son radeau.
 static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetContent.pistes(), place := "") -> Dictionary:
 	if journal == null or journal.pistes_done:
 		return {}
@@ -548,13 +551,22 @@ static func next_piste(journal: Journal, phase: float, pistes: Array = CarnetCon
 	var first := {}
 	for p: Dictionary in pistes:
 		if p.get("evening", false) or piste_done(journal, p) or not piste_ready(journal, p) \
-				or place == PLACE_ABOARD and p.get("ashore", false):
+				or place == PLACE_ABOARD and p.get("ashore", false) or p.get("only_at", false) and p.get("at", "") != place:
 			continue
 		if not place.is_empty() and p.get("at", "") == place:
 			return p
 		if first.is_empty():
 			first = p
 	return first
+
+
+## Les conseils du début finis, ce qui n'a de sens que là où il est, en `place`, se dit
+## encore : {} s'il n'y a rien.
+static func place_piste(journal: Journal, pistes: Array, place: String) -> Dictionary:
+	for p: Dictionary in pistes:
+		if p.get("only_at", false) and p.get("at", "") == place and not piste_done(journal, p) and piste_ready(journal, p):
+			return p
+	return {}
 
 
 ## Vrai le soir et la nuit (voir next_piste).
