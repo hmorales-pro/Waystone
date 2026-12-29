@@ -13,6 +13,7 @@ const HARD := [[Vector3i(1560, 69, 1695), 3], [Vector3i(1560, 69, 1695), 2], [Ve
 const HARD_MOST := 2 # arrêts tolérés là, sur les 48 essais de hard_spots (aucun aujourd'hui)
 const LONG := 6 # blocs d'une galerie
 const TOLD := 4 # lieux de fautes gardés
+const SLOPE_AIR := 6 # images en l'air de plus avec les bottes, tolérées sur un versant, sur 70 (slopes)
 
 var tree: SceneTree
 var world: World
@@ -140,11 +141,7 @@ func step(way := Vector2.ZERO, jump := false) -> void:
 	if jump and body.is_on_floor():
 		up = WS.PLAYER_JUMP_VELOCITY
 	elif boots != null and body.is_on_floor():
-		var dir := Vector3(way.x, 0.0, way.y).normalized()
-		var against := false
-		for i in body.get_slide_collision_count():
-			against = against or body.get_slide_collision(i).get_normal().dot(dir) < -WS.HOIST_ASKEW
-		up += boots.lift(body, dir, against, _dt)
+		up = maxf(body.velocity.y, boots.lift(body, Vector3(way.x, 0.0, way.y).normalized(), _dt)) # comme Player
 	body.velocity = Vector3(way.x, up, way.y)
 	body.move_and_slide()
 
@@ -392,6 +389,34 @@ func stairs(sites: Array, jump := true) -> Dictionary:
 		if here().x <= c.x + 5.0:
 			_told(out, [c, snappedf(here().x - c.x, 0.01)])
 		restore()
+	return out
+
+
+## Un versant naturel de `sites`, monté tout droit, d'abord sans les bottes : combien de fois
+## elles font sautiller là où l'on montait aussi bien au pas.
+func slopes(sites: Array) -> Dictionary:
+	var out := _new()
+	var worn := boots
+	for c: Vector3i in sites:
+		for way in WAYS:
+			var rise := top(c.x + way.x * 4, c.z + way.y * 4) - c.y
+			if rise < 2 or rise > 5:
+				continue
+			await build(c)
+			var air := [0, 0]
+			var gone := [0.0, 0.0]
+			for i in 2:
+				boots = worn if i == 1 else null
+				stand(Vector3(c) + Vector3(0.5, 0.6, 0.5))
+				for k in 70:
+					step(Vector2(way) * WS.PLAYER_WALK_SPEED)
+					air[i] += int(not body.is_on_floor())
+				gone[i] = _gone(c, way)
+			out["n"] += 1
+			if air[1] > air[0] + SLOPE_AIR and gone[1] < gone[0] + 0.5:
+				_told(out, [c, way, rise, air, gone])
+			break
+	boots = worn
 	return out
 
 

@@ -1313,7 +1313,7 @@ func _physics_process(delta: float) -> void:
 			if jump and not _jump_spent:
 				velocity.y = WS.PLAYER_JUMP_VELOCITY
 			elif Equipment.climbs(worn()):
-				velocity.y += boots.lift(self, dir, _is_against(dir), delta, world)
+				velocity.y = maxf(velocity.y, boots.lift(self, dir, delta, world))
 		else:
 			velocity.y -= WS.PLAYER_GRAVITY * delta
 		# Qui saute à bord garde l'élan du radeau : il retombe où il a sauté, et une

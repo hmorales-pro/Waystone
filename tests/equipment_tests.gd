@@ -31,6 +31,7 @@ func run() -> void:
 	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
 	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
 	await t._test_async("sur soi : avec les bottes, on ne grimpe pas sur les meubles, même de biais", _test_furniture)
+	await t._test_async("sur soi : avec les bottes, une pente se monte au pas, sans sautiller", _test_slope)
 	await t._test_async("sur soi : ce qu'on n'a plus ne se porte plus, et un flot de demandes ne coûte rien", _test_worn_told)
 	await t._test_async("sur soi, à bord : une marche du pont, jamais le bastingage", _test_raft_edge)
 	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
@@ -394,6 +395,8 @@ func _test_auto_step() -> void:
 		t.check(said[what]["bad"] == 0, "%s : jamais passé (%s)" % [what, said[what]])
 	var stairs := await corps.stairs(flat, false)
 	t.check(stairs["bad"] == 0, "un escalier : monté (%s)" % stairs)
+	var slopes := await corps.slopes(Corps.places(world.shape, 12, 2, 4) + Corps.places(world.shape, 12, 4, 7))
+	t.check(slopes["n"] >= 8 and slopes["bad"] == 0, "un versant : monté au pas, sans sautiller (%s)" % slopes)
 	corps.boots.on = false
 	var off := await corps.walls(flat, 1, 1, false)
 	t.check(off["bad"] <= 1, "case décochée : on s'arrête (%s)" % off)
@@ -605,6 +608,44 @@ func _test_furniture() -> void:
 			up += int(top > 0.6)
 		t.check(up == (4 if id == Blocks.PLANKS else 0), "%s : monté %d fois sur 4" % [Blocks.get_display_name(id), up])
 		world.apply_block_change(c, Blocks.AIR)
+	await t._stop_game()
+	t._remove_world(t.TEST_WORLD)
+
+
+## La plus forte pente naturelle où l'on tient, près du départ, montée d'un trait : les
+## bottes n'y font rien, ce n'est pas une marche.
+func _test_slope() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	const LENGTH := 14
+	var world: World = t._game.world
+	var path: Array = t._shown_descent(world, LENGTH)
+	t.check(not path.is_empty(), "une vraie pente près du départ (%s)" % [path])
+	var me: ServerPlayer = t._game.server.get_player(WS.SERVER_PEER_ID)
+	me.inventory.load_dict({BOOTS: 1})
+	t._game.server._send_inventory(me)
+	player.toggle_worn(BOOTS)
+	player.set_mouse_captured(true)
+	var foot := Vector2(path[0].x + LENGTH + 0.5, path[0].y + 0.5)
+	var up := [0.0]
+	var watch := func() -> void: up[0] = maxf(up[0], player.velocity.y)
+	t.physics_frame.connect(watch)
+	for sprint: bool in [false, true]:
+		var air := {}
+		for on: bool in [false, true]:
+			player.boots.on = on
+			await t._settle_at(player, Vector3(foot.x, world.shown_floor(foot.x, foot.y, INF) + 0.05, foot.y))
+			up[0] = 0.0
+			var walked: Array = await t._walk_slope(player, path[0].x + 0.5, sprint, 600)
+			air[on] = walked[0]
+			t.check(player.global_position.x <= path[0].x + 0.6 and up[0] < 0.1, "%d blocs montés %s %s bottes : l'élan vers le haut est de %.1f" % [path[1],
+				"en courant" if sprint else "en marchant", "avec" if on else "sans", up[0]])
+		t.check(air[true] <= air[false] + 2, "pas plus en l'air avec elles (%s)" % air)
+	t.physics_frame.disconnect(watch)
+	player.boots.on = true
 	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)
 

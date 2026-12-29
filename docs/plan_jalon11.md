@@ -997,6 +997,7 @@ départ.
 - **Les bottes sautent juste ce qu'il faut**, jamais plus haut que le saut ordinaire, au lieu d'un
   saut entier : on monte, on ne bondit pas. Elles ne montent ni sur un meuble, ni là où le sol ne
   continue pas : le bastingage d'un radeau retient toujours.
+  Une pente où l'on tient n'est pas une marche : on la monte en marchant, comme sans elles.
 - Lanternes des autres : aucune en « basse », 3 en « moyenne », 6 en « haute » (`carried_lights`).
 - Formats : `equipment` s'ajoute au fichier du joueur, absent s'il est vide ; la barre garde ses clés
   texte. Une version d'avant met de côté ce qu'elle ne connaît pas et le rend.

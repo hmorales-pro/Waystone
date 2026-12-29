@@ -6,7 +6,8 @@ extends RefCounted
 ##
 ## La marche se cherche avec le corps lui-même (test_move, comme Hoist), contre ce qui
 ## l'arrête vraiment : sol montré ou cubes, ouvrages, pont d'un radeau. Elles ne sautent pas
-## par-dessus un bord : au-delà de la marche, il faut encore du sol.
+## par-dessus un bord : au-delà de la marche, il faut encore du sol. Une pente où l'on tient
+## n'est pas une marche, si raide soit-elle : on la monte en marchant.
 
 ## Jusqu'où, devant soi, on touche la marche ; de combien on avance dessus ; et ce qu'il doit
 ## y avoir de sol au-delà (blocs).
@@ -22,6 +23,8 @@ const ABOVE := 0.12
 const INSIDE := 0.1
 ## On pousse contre elle depuis tout ce temps (s) : on ne saute pas pour l'avoir frôlée.
 const PUSH_SECONDS := 0.08
+## Ce que Godot accorde à la pente où l'on tient (CharacterBody3D, radians) : au-delà, un mur.
+const FLOOR_SLACK := 0.01
 ## Au-delà de la marche, le sol n'est pas plus bas que cela sous les pieds (blocs).
 const DROP := 1.1
 ## Et pas plus bas que cela sous la mer.
@@ -33,11 +36,10 @@ var _push := 0.0
 
 
 ## Vitesse vers le haut à donner à `body`, qui a les pieds au sol et va vers `dir` (à plat,
-## longueur 1, nul : il ne pousse pas) ; 0 : rien à monter. `against` : il bute contre un mur ;
-## contre une marche arrondie, cela va et vient, et c'est de n'avancer plus qui le dit.
-func lift(body: CharacterBody3D, dir: Vector3, against: bool, delta: float, world: World = null) -> float:
-	var stuck := against or body.get_real_velocity().dot(dir) < WS.PLAYER_WALK_SPEED * 0.5
-	_push = _push + delta if on and stuck and dir != Vector3.ZERO else 0.0
+## longueur 1, nul : il ne pousse pas) ; 0 : rien à monter. Elle remplace celle qu'il a, comme
+## un saut : ajoutée, elle grandirait d'un saut à l'autre.
+func lift(body: CharacterBody3D, dir: Vector3, delta: float, world: World = null) -> float:
+	_push = _push + delta if on and dir != Vector3.ZERO and _is_stopped(body, dir) else 0.0
 	if _push < PUSH_SECONDS:
 		return 0.0
 	var rise := rise_to(body, dir, world)
@@ -45,6 +47,18 @@ func lift(body: CharacterBody3D, dir: Vector3, against: bool, delta: float, worl
 		return 0.0
 	_push = 0.0
 	return minf(sqrt(2.0 * WS.PLAYER_GRAVITY * (rise + ABOVE)), WS.PLAYER_JUMP_VELOCITY)
+
+
+## Vrai si quelque chose arrête `body`, allant vers `dir` : un mur, jamais un sol où il tient ;
+## contre une marche arrondie, cela va et vient, et c'est de n'avancer plus, ni devant soi ni
+## vers le haut, qui le dit.
+static func _is_stopped(body: CharacterBody3D, dir: Vector3) -> bool:
+	for i in body.get_slide_collision_count():
+		var n := body.get_slide_collision(i).get_normal()
+		if n.y < cos(body.floor_max_angle + FLOOR_SLACK) and n.dot(dir) < -WS.HOIST_ASKEW:
+			return true
+	var v := body.get_real_velocity()
+	return Vector2(v.dot(dir), maxf(v.y, 0.0)).length() < WS.PLAYER_WALK_SPEED * 0.5
 
 
 ## Hauteur de la marche devant `body` ; 0 : aucune qui se monte.
