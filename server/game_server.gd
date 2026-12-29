@@ -111,6 +111,8 @@ var grove_keeper: GroveKeeper
 ## Bêtes (jalon 10) : nœud enfant, inactif dans un monde (ou une partie) sans
 ## bêtes.
 var animal_keeper: AnimalKeeper
+## Grandes créatures ; null si la règle est fausse.
+var great_keeper: GreatKeeper
 ## Glanage (jalon 10) : ce que cachent les blocs d'origine.
 var gleaner := Gleaner.new()
 ## Qui dort, et la nuit qui passe quand tous dorment.
@@ -134,15 +136,15 @@ var world_time: float = WS.NEW_WORLD_TIME
 ## monde Voyage d'avant le jalon 10 (WorldSave.settle_body_choice), ignoré
 ## une fois la question réglée. `session_overrides` : réglages de cette
 ## partie seulement (WorldRules.session_overrides), jamais écrits. `must_exist`, `force` :
-## voir WorldGuard.open.
+## voir WorldGuard.open. `options` : celles d'un nouveau monde (WorldRules.OPTIONS).
 func start(world_name: String, requested_seed: Variant, rules_preset: String = WS.RULES_DEFAULT,
-		without_body := false, session_overrides := {}, must_exist := false, force := false) -> Error:
+		without_body := false, session_overrides := {}, must_exist := false, force := false, options := {}) -> Error:
 	assert(multiplayer.is_server(), "GameServer.start() appelé hors serveur")
 	guard = WorldGuard.for_world(self, world_name)
 	start_error = guard.open(world_name, must_exist, force) if guard != null else ""
 	if not start_error.is_empty():
 		return ERR_LOCKED
-	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard)
+	save = WorldSave.load_or_create(world_name, requested_seed, rules_preset, guard, options)
 	if save == null:
 		start_error = WorldSave.last_open_error
 		if guard != null:
@@ -206,6 +208,12 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
 	waystone_keeper.settle_riddles()
+	if rules().great_beasts_enabled():
+		great_keeper = GreatKeeper.new()
+		great_keeper.name = "GreatKeeper"
+		great_keeper.server = self
+		add_child(great_keeper)
+		great_keeper.setup(_bases_unreadable)
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -408,10 +416,12 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Parti à bord d'un radeau : il y revient, où que le radeau soit allé. Sinon,
 		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus ; dans un
-		# arbre qui a repoussé depuis : à côté.
+		# arbre qui a repoussé depuis, ou là où le dragon s'est recouché : à côté.
 		if not _put_back_aboard(p) and waystone_keeper != null:
 			waystone_keeper.unstick(p)
 			grove_keeper.unstick(p)
+			if great_keeper != null:
+				great_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -439,6 +449,8 @@ func _add_player(peer_id: int, proof: String, nickname: String, appearance: Vari
 	save.store_player(p.key, p.to_dict()) # le pseudo est à lui dès maintenant
 	print("[Serveur] « %s » entre dans la partie (connexion %d)" % [p.nickname, peer_id])
 	game.receive_world_info.rpc_id(peer_id, world_info_for(p, roster))
+	if _great_is_news(p):
+		p.great["told"] = true
 	p.body_new = false # la carte d'annonce est partie avec world_info
 	# Son radeau n'a que son pont d'origine : ce qu'il y a bâti n'est pas perdu.
 	var own := vehicles.raft_of_owner(p.key)
@@ -517,12 +529,24 @@ func world_info_for(p: ServerPlayer, roster: Array) -> Dictionary:
 		# Bêtes (protocole 23) : s'il y en a dans cette partie, et la table des
 		# espèces (clés) que désignent les instantanés (receive_animals_state).
 		"animals": animal_keeper.network_info(),
+		# Grandes créatures (protocole 42) : leur horloge et ce qu'elles font ; null sans elles.
+		"great": great_keeper.network_state() if great_keeper != null else null,
+		# L'annonce de leur option, à qui ne l'a pas encore lue dans ce monde.
+		"great_new": _great_is_news(p),
 		# Passages (protocole 38) : {visited, told}, les bases où il est déjà venu et ce
 		# qu'on lui en avait dit ; null si bases.json est illisible.
 		"passages": travel_keeper.info_for(p),
 		# Arbres abattus qui repoussent (protocole 44) : [[x, z, jour de la chute], …].
 		"stumps": grove_keeper.network_state(),
 	}
+
+
+## Vrai si ce monde a l'option « Grandes créatures » et que `p` ne l'a pas encore lu. Pas
+## pour un essai (réglage de la partie), qui a ses propres mots, ni quand elles se taisent
+## (fichier illisible, place remise à plus tard).
+func _great_is_news(p: ServerPlayer) -> bool:
+	return great_keeper != null and great_keeper.status in [GreatKeeper.Status.ACTIVE, GreatKeeper.Status.SEARCHING] \
+		and not rules().session_overrides.has(WS.RULE_GREAT_BEASTS) and p.great_can_be_told()
 
 
 ## Corps du joueur envoyé avec le monde : {health, appetite, new}, ou null
@@ -1169,7 +1193,8 @@ func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: in
 ## protégées, totems, blocs inconnus, réservés ou incassables) : les autres
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
-	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage"]
+	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage",
+	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL, GreatKeeper.COMING_REFUSAL]
 const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 
@@ -1697,6 +1722,16 @@ func request_hit_animal(net_id: int, generation: int, player_pos: Vector3) -> vo
 	handle_hit_animal(_sender(), net_id, generation)
 
 
+## Le joueur demande quelque chose à une grande créature (WS.GREAT_REQUESTS ; `value` :
+## le cap montré, pour "point").
+@rpc("any_peer", "call_local", "reliable")
+func request_great(key: String, request: String, value: float) -> void:
+	if not _admit(&"request_great"):
+		return
+	if great_keeper != null:
+		great_keeper.ask(get_player(_sender()), key, request, value)
+
+
 ## Une main approchée d'une bête qui l'accepte est une caresse, et parfois un
 ## présent, propre à cette bête et à ce joueur ; avec de quoi la nourrir, elle
 ## mange et suit ce joueur un moment (AnimalKeeper.tend dit dans quel ordre).
@@ -1856,6 +1891,12 @@ func _move_player_to(p: ServerPlayer, place: Vector3, raft: VehicleManager.RaftD
 	animal_keeper.stop_following(p)
 	waystone_keeper.forget_stroll(p)
 	p.last_move_ms = now
+
+
+## Pose `p` à terre en `place`, et le lui dit.
+func put_player_at(p: ServerPlayer, place: Vector3) -> void:
+	_move_player_to(p, place)
+	game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
 
 
 ## Ramène `p` chez lui, sans rien lui envoyer d'autre que la barre lâchée et, s'il ne
@@ -2134,6 +2175,10 @@ func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Bo
 	var shown := _shown_support(pos, reach)
 	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
 	var support := shown if on_shown else grid
+	if great_keeper != null: # la mousse du dragon endormi porte, et amortit tout
+		var back := great_keeper.back_under(_foot_points(pos), pos.y, reach)
+		if back > -INF and (support == null or back > support.floor_y):
+			return Body.Support.new(minf(back, pos.y), 1.0)
 	if falling and support != null and support.natural:
 		support.passing = not _touches_shown_floor(pos)
 	return support
@@ -2497,6 +2542,8 @@ func break_refusal(p: ServerPlayer, pos: Vector3i) -> String:
 	# Zone protégée d'une pierre de chemin d'abord : la pierre reste à tous,
 	# même dans une base fondée autour par une version plus ancienne.
 	refusal = waystone_keeper.build_refusal(pos)
+	if refusal.is_empty() and great_keeper != null:
+		refusal = great_keeper.build_refusal(pos)
 	if refusal.is_empty():
 		refusal = bases.build_refusal(p.key, pos)
 	if refusal.is_empty() and not Blocks.is_unlimited(current) and not p.inventory.can_add(Blocks.drop_of(current)):
@@ -2553,6 +2600,8 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 		else:
 			# Zone protégée d'une pierre de chemin (totem compris), puis la base.
 			refusal = waystone_keeper.build_refusal(pos)
+			if refusal.is_empty() and great_keeper != null:
+				refusal = great_keeper.build_refusal(pos)
 			if refusal.is_empty():
 				refusal = bases.creation_refusal(p, pos) if block_id == Blocks.TOTEM else bases.build_refusal(p.key, pos)
 			if refusal.is_empty() and Blocks.is_passage(block_id):
@@ -2663,6 +2712,7 @@ func save_all() -> Error:
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_unwritten(), _store_world(true),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
+		great_keeper.store_file() if great_keeper != null else OK,
 		store_blocks(true)]
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.

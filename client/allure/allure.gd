@@ -67,6 +67,12 @@ func matiere_minerai() -> Material:
 	return matiere_relief()
 
 
+## Ce que le dragon en vol met à l'ombre sur l'eau, qui ne reçoit pas les ombres : des traits
+## (monde, deux points chacun) et leur demi-largeur ; rien : il ne vole pas par ici.
+func ombre_en_vol(_points: PackedVector3Array, _gros: PackedFloat32Array) -> void:
+	pass
+
+
 ## L'eau (surface à y = WS.SEA_LEVEL, sommets sans couleur).
 func matiere_eau() -> Material:
 	return garde("eau", func() -> Material: return MidPolyStyle.water_material())
@@ -360,6 +366,12 @@ func matiere_filon(eveille: bool) -> Material:
 		return matiere(preload("res://client/veins/vein.gdshader"), {
 			"night_color": Color("ffdf9c") if eveille else Color("c6dbff"),
 			"night_glow": 0.55 if eveille else 0.24, "night_reach": 22.0 if eveille else 14.0}))
+
+
+## Le dragon des cimes (DragonView) : COLOR et CUSTOM0/1 comme DragonMesh les donne ; doit
+## inclure client/great/dragon_os.gdshaderinc, qui pose ses os.
+func matiere_dragon() -> ShaderMaterial:
+	return garde("dragon", func() -> Material: return matiere(preload("res://client/great/dragon.gdshader")))
 
 
 ## Matière des fleurs ; la même que le rocher éveillé par défaut.

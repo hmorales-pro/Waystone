@@ -39,6 +39,10 @@ const VOYAGE_NOTICE_TITLE := "Voyage"
 const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, au pire tu t'évanouis et te réveilles chez toi ; et l'appétit vient en marchant.\nTu ne perdras jamais rien."
 ## La même, dans un monde Voyage sans appétit (réglage coupé).
 const VOYAGE_NOTICE_TEXT_NO_APPETITE := "Ce monde est en Voyage : une chute fait mal, au pire tu t'évanouis et te réveilles chez toi.\nTu ne perdras jamais rien."
+## Grandes créatures : annonce, une fois par joueur et par monde. Elle ne dit pas laquelle.
+const GREAT_NOTICE_TITLE := "Grandes créatures"
+const GREAT_NOTICE_TEXT := "On raconte qu'une très grande bête, rare et paisible, vit quelque part dans ce pays. Rien ne presse."
+const GREAT_NOTICE_HOST := "\nPour jouer sans elle : « Ses options… », sur la fiche de ce monde."
 const HURT_NOTICE := "Tu t'es fait mal en tombant."
 ## L'appétit (touches selon le clavier, KeyLabels.fill) : bas, puis vide ; et
 ## vide quand il n'empêche que les forces de revenir (WS.BODY_HUNGRY_NO_SPRINT
@@ -118,6 +122,8 @@ var aurora: Aurora
 var vein_field: VeinField
 ## Bêtes affichées (jalon 10), d'après les instantanés du serveur.
 var animal_field: AnimalField
+## Les grandes créatures ; null si ce monde n'en a pas.
+var great_field: GreatField
 ## Règles du monde reçues du serveur (world_info["rules"]) ; Balade avant.
 var world_rules := WorldRules.new()
 ## Le dictionnaire des règles tel que reçu ({} si l'hôte n'en a pas envoyé).
@@ -216,11 +222,17 @@ func _ready() -> void:
 		passages_trial.game = self
 		add_child(passages_trial)
 		local_player_spawned.connect(func(_p: Player) -> void: passages_trial.begin.call_deferred())
+	if DragonTrial.number > 0:
+		var dragon_trial := DragonTrial.new()
+		dragon_trial.name = "DragonTrial"
+		dragon_trial.game = self
+		add_child(dragon_trial)
+		local_player_spawned.connect(func(_p: Player) -> void: dragon_trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
 		server.claim_local = Session.claim_local
 		var err := server.start(Session.world_name, Session.requested_seed, Session.requested_rules,
-			Session.without_body, Session.session_overrides, Session.must_exist, Session.force_open)
+			Session.without_body, Session.session_overrides, Session.must_exist, Session.force_open, Session.options)
 		Session.opening_done()
 		if err != OK:
 			Session.last_error = server.start_error if not server.start_error.is_empty() \
@@ -364,6 +376,20 @@ func receive_world_info(info: Dictionary) -> void:
 		_follow_day()
 		forest.repousses.souches(info.get("stumps"))
 	animal_field.setup(info.get("animals"), world)
+	if info.get("great") is Dictionary:
+		great_field = GreatField.new()
+		great_field.name = "GreatField"
+		great_field.world = world
+		great_field.player = local_player
+		great_field.others = remote_players
+		great_field.sky = sky
+		add_child(great_field)
+		for id: int in remote_players:
+			remote_players[id].great_field = great_field
+		great_field.setup(info["great"])
+		local_player.great_field = great_field
+	if info.get("great_new") == true:
+		hud.queue_text_card(GREAT_NOTICE_TITLE, GREAT_NOTICE_TEXT + (GREAT_NOTICE_HOST if Session.is_server() else ""))
 	if animal_field.enabled:
 		AnimalIcons.warm_up()
 	# Contrées déjà dans son carnet (vétéran, profil changé) : leurs souvenirs.
@@ -584,6 +610,12 @@ func receive_drive_status(raft_id: int) -> void:
 ## jeté sans jamais faire jeter l'état des joueurs ni celui des radeaux.
 func receive_animals_state(data: PackedByteArray) -> void:
 	animal_field.receive(data)
+
+
+## Une grande créature, ou l'heure de leur horloge.
+func receive_great(state: Dictionary) -> void:
+	if great_field != null:
+		great_field.receive(state)
 
 
 # --- Bases --------------------------------------------------------------------------
@@ -875,6 +907,7 @@ func _add_remote_player(entry: Dictionary) -> RemotePlayer:
 	var nickname := str(entry.get("nickname", ""))
 	var rp := RemotePlayer.new()
 	rp.setup(peer_id, nickname, world, rafts, entry.get("appearance"))
+	rp.great_field = great_field
 	rp.jumped.connect(passage_boats.seen_jump)
 	players.add_child(rp)
 	rp.set_state(state)

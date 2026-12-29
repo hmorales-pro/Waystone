@@ -1,0 +1,8 @@
+{
+	"_comment": "Les grandes créatures (docs/plan_creatures.md), une de chaque par monde. Lues par core/great_beasts.gd. « speed » en blocs par seconde, « turn » : rayon de ses virages en blocs, « seen » : distance (blocs) où elle se montre encore. Leurs pages sont dans carnet.json, section « grandes ».",
+	"beasts": {
+		"waystone:peak_dragon": {"name": "Dragon des cimes", "speed": 12.0, "turn": 30.0, "seen": 600.0},
+		"waystone:island_turtle": {"name": "Tortue-île", "speed": 1.0, "turn": 40.0, "seen": 600.0},
+		"waystone:moss_giant": {"name": "Géant de mousse", "speed": 1.0, "turn": 0.0, "seen": 200.0}
+	}
+}

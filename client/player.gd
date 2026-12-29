@@ -45,6 +45,8 @@ var bases: Dictionary = {}
 var world_start := Vector2i.ZERO
 ## Pierres de chemin reçues du serveur (même objet que la scène de partie) :
 ## pas de prédiction dans une zone protégée (le serveur y refuse tout).
+## Les grandes créatures de ce monde, ou null.
+var great_field: GreatField
 var waystones := Waystones.from_network(null)
 ## Ce qu'il sait des pierres de passage, donné par la partie ; et la case de celle à côté de
 ## laquelle un passage vient de le poser (null : aucun).
@@ -846,6 +848,8 @@ func totem_refusal(pos: Vector3i) -> String:
 		if BaseZone.overlaps(bases[id]["totem"], pos):
 			return TOTEM_NEAR_BASE % bases[id]["name"]
 	var zone := BaseZone.rect(pos)
+	if great_field != null and zone.intersects(great_field.kept_columns()):
+		return GameServer.refusal_text(GreatKeeper.NEAR_AWAKE_REFUSAL if great_field.is_awake() else GreatKeeper.NEAR_REFUSAL)
 	for g in waystones.guard_rects():
 		if zone.intersects(g):
 			return TOTEM_NEAR_STONE

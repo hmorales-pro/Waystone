@@ -105,6 +105,8 @@ var animal_field: AnimalField
 ## une bête).
 var vein_field: VeinField
 var aims_rock := false
+## Le regard s'arrête sur le dragon couché : rien ne s'y prend ni ne s'y pose.
+var aims_great := false
 
 ## Action gardée (bouton maintenu) : seule celle dont l'appui est arrivé ici
 ## (_unhandled_input) se répète. Un clic pris par la roue des émotes ne
@@ -380,8 +382,13 @@ func is_kept_from_me(pos: Vector3i) -> bool:
 	_forget_zones()
 	if not _zones.has(pos):
 		var base := player.base_at(pos.x, pos.z)
-		_zones[pos] = player.waystones.guard_contains(pos) or (not base.is_empty() and not player.is_member_of(base))
+		_zones[pos] = _is_kept_for_all(pos) or (not base.is_empty() and not player.is_member_of(base))
 	return _zones[pos]
+
+
+## Gardé pour tous : par une pierre de chemin, ou par le dragon couché.
+func _is_kept_for_all(pos: Vector3i) -> bool:
+	return player.waystones.guard_contains(pos) or (player.great_field != null and player.great_field.keeps(pos))
 
 
 func _forget_zones() -> void:
@@ -640,6 +647,7 @@ func _update_target() -> void:
 	raft_cell = null
 	raft_place = null
 	aims_rock = false
+	aims_great = false
 	young = null
 	var aimed_beast: AnimalView = null
 	var shown_on: ReliefMesh = null # carré de sol montré dont on vise un bloc
@@ -695,7 +703,11 @@ func _update_target() -> void:
 		aimed_beast = _beast_along(ray, forward, minf(hidden_from, rock_at))
 		if aimed_beast != null:
 			aims_rock = false
-		if aimed_beast != null or aims_rock:
+		var great := player.great_field
+		if great != null and aimed_beast == null and float(ray[1]) > 0.0:
+			aims_great = great.aim(ray[0], forward, ray[1]) < minf(hidden_from, rock_at)
+			aims_rock = aims_rock and not aims_great
+		if aimed_beast != null or aims_rock or aims_great:
 			target = null
 			target_place = null
 			target_raft = null
@@ -867,6 +879,11 @@ func press_break() -> bool:
 func try_break() -> bool:
 	var again := _press_tried
 	_press_tried = true
+	if aims_great:
+		if not again:
+			player.great_field.touch()
+		_refuse(player.great_field.touch_text())
+		return false
 	if aims_rock:
 		_refuse(ROCK_TAKE_TEXT)
 		return false
@@ -881,7 +898,7 @@ func try_break() -> bool:
 		_refuse(BOTTOM_TEXT)
 		return false
 	var current := _world().get_block(pos)
-	if Blocks.is_unbreakable(current) or player.waystones.guard_contains(pos):
+	if Blocks.is_unbreakable(current) or _is_kept_for_all(pos):
 		# Bloc incassable (bloc inconnu, pierre de chemin) ou zone protégée
 		# d'une pierre : refusé par le serveur, qui explique pourquoi (une
 		# fois par bloc, pas à chaque répétition du clic maintenu) : rien à
@@ -980,6 +997,9 @@ func try_place() -> bool:
 		if not again:
 			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))
 		return false
+	if aims_great:
+		_refuse(player.great_field.touch_text())
+		return false
 	if aims_rock:
 		_refuse(ROCK_PLACE_TEXT)
 		return false
@@ -998,7 +1018,7 @@ func try_place() -> bool:
 		if not again: # on ne s'emmure pas soi-même
 			_refuse(OWN_PLACE_TEXT)
 		return false
-	if player.waystones.guard_contains(pos):
+	if _is_kept_for_all(pos):
 		# Zone protégée d'une pierre de chemin : refusé et expliqué par le
 		# serveur, rien à prédire ni à retirer de l'inventaire.
 		return _ask_explanation(pos, func() -> void:

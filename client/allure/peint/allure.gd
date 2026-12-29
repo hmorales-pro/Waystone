@@ -185,6 +185,36 @@ func terrain_cache() -> bool:
 	return true
 
 
+const TRAITS_VOL := 14 # eau.gdshader, vol_traits
+var _vol_montre := false
+
+
+func ombre_en_vol(points: PackedVector3Array, gros: PackedFloat32Array) -> void:
+	if points.is_empty() and not _vol_montre:
+		return
+	_vol_montre = not points.is_empty()
+	var eau: ShaderMaterial = matiere_eau()
+	var n := mini(gros.size(), TRAITS_VOL)
+	var traits := PackedVector4Array()
+	var larges := gros.duplicate()
+	var boite := Rect2()
+	var biais := Vector2(_soleil.x, _soleil.z) / maxf(_soleil.y, 0.3)
+	for i in n:
+		var a := points[i * 2]
+		var b := points[i * 2 + 1]
+		var p := Vector2(a.x, a.z) - biais * (a.y - WS.SEA_LEVEL)
+		var q := Vector2(b.x, b.z) - biais * (b.y - WS.SEA_LEVEL)
+		traits.append(Vector4(p.x, p.y, q.x, q.y))
+		boite = (Rect2(p, Vector2.ZERO) if i == 0 else boite.expand(p)).expand(q)
+	traits.resize(TRAITS_VOL)
+	larges.resize(TRAITS_VOL)
+	boite = boite.grow(3.0)
+	eau.set_shader_parameter("vol_boite", Vector4(boite.position.x, boite.position.y, boite.end.x, boite.end.y))
+	eau.set_shader_parameter("vol_traits", traits)
+	eau.set_shader_parameter("vol_gros", larges)
+	eau.set_shader_parameter("nombre_vol", n)
+
+
 func matiere_eau() -> Material:
 	return peinte("eau", "eau")
 
@@ -268,6 +298,10 @@ func matiere_filon(eveille: bool) -> Material:
 
 func matiere_fleurs_filon() -> Material:
 	return peinte("fleurs_filon", "fleur_filon")
+
+
+func matiere_dragon() -> ShaderMaterial:
+	return peinte("dragon", "dragon")
 
 
 # --- Formes ----------------------------------------------------------------------

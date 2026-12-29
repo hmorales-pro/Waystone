@@ -104,6 +104,7 @@ const GAME_MESSAGES: Array[String] = [
 	"receive_discovery(category: String, key: String, by: String, day: int) : authority, call_local, reliable, 0",
 	"receive_drive_status(raft_id: int) : authority, call_local, reliable, 0",
 	"receive_fainted(home: Vector3, base_name: String, where: Vector3, raft_id: int, local: Vector3) : authority, call_local, reliable, 0",
+	"receive_great(state: Dictionary) : authority, call_local, reliable, 0",
 	"receive_had_guests() : authority, call_local, reliable, 0",
 	"receive_home(base_id: int, raft_id: int, bed: Vector3i) : authority, call_local, reliable, 0",
 	"receive_inventory(data: Dictionary) : authority, call_local, reliable, 0",
@@ -168,7 +169,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/sound_tests.gd",
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd",
-	"res://tests/sea_life_tests.gd", "res://tests/equipment_tests.gd"]
+	"res://tests/sea_life_tests.gd", "res://tests/equipment_tests.gd",
+	"res://tests/great_tests.gd", "res://tests/great_flight_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""
@@ -8558,7 +8560,7 @@ func _test_animal_approach() -> void:
 # --- Bêtes : au carnet (étape 9) ---------------------------------------------------------
 
 func _test_beast_journal() -> void:
-	check(Journal.CATEGORIES[Journal.CATEGORIES.size() - 1] == Journal.BETES and WS.PROTOCOL_VERSION >= 27, "les bêtes, à la fin des catégories ; protocole")
+	check(Journal.CATEGORIES[6] == Journal.BETES and WS.PROTOCOL_VERSION >= 27, "les bêtes, septième catégorie ; protocole")
 	var j := Journal.new()
 	check(not j.note_fact(Journal.BETES, DEER, Journal.FACT_CLOSE, 2) and j.count(Journal.BETES) == 0, "un fait sans entrée : rien")
 	check(j.note(Journal.BETES, DEER, {Journal.ENTRY_DAY: 2, Journal.ENTRY_REGION: "waystone:forest", Journal.ENTRY_AT: [1100, 1000]})
@@ -14109,7 +14111,7 @@ func _test_world_rules() -> void:
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
 		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
-		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false}}, "to_network (%s)" % [net])
+		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false, WS.RULE_GREAT_BEASTS: false}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -15839,6 +15841,7 @@ func _test_journal() -> void:
 			Journal.PIERRES: {},
 			Journal.FRAGMENTS: {},
 			Journal.BETES: {},
+			Journal.GRANDES: {},
 			"souvenirs": {"waystone:coquillage": {"day": 3}},
 		},
 		"stats": {Journal.STAT_ON_FOOT: 1834.5, Journal.STAT_DAYS: 3, "waystone:nage": 12, "waystone:bizarre": "x"},
@@ -16069,6 +16072,7 @@ func _test_carnet_content() -> void:
 		Journal.FRAGMENTS: [],
 		# Jalon 10 : les espèces d'animals.json, et elles seules.
 		Journal.BETES: Animals.keys(),
+		Journal.GRANDES: GreatBeasts.registry().keys(),
 	}
 	for i in WS.FRAGMENT_COUNT:
 		expected[Journal.FRAGMENTS].append("%s%02d" % [WS.WAYSTONE_FRAGMENT_PREFIX, i + 1])
@@ -16095,8 +16099,8 @@ func _test_carnet_content() -> void:
 		var extra := have.filter(func(k: String) -> bool: return not want.has(k))
 		check(missing.is_empty() and extra.is_empty(), "%s : %d entrées couvertes (manque %s, en trop %s)"
 			% [cat, want.size(), missing, extra])
-	check(data.size() == Journal.CATEGORIES.size() + 1 and Journal.CATEGORIES.size() == 7 and Journal.CATEGORIES[6] == Journal.BETES,
-		"sept catégories (les bêtes à la fin) et les pistes, rien d'autre")
+	check(data.size() == Journal.CATEGORIES.size() + 1 and Journal.CATEGORIES.size() == 8 and Journal.CATEGORIES[7] == Journal.GRANDES,
+		"huit catégories (les grandes créatures à la fin) et les pistes, rien d'autre")
 	# Textes : nom, texte et indice ; clés en « waystone: » ; touches connues.
 	var all_texts := PackedStringArray()
 	var all_ok := true
@@ -16423,8 +16427,9 @@ func _test_journal_panel_build() -> void:
 	var joined := "\n".join(all_texts)
 	check(panel.visible and joined.contains("Carnet de route de Léa") and joined.contains("Jour 1 du monde · 0 jour de voyage"),
 		"en-tête (vide)")
-	for tab_name in JournalPanel.TAB_NAMES:
-		check(joined.contains(tab_name), "ruban « %s »" % tab_name)
+	for i in JournalPanel.TAB_NAMES.size():
+		check(panel.is_tab_shown(i) == (i != JournalPanel.Tab.GREAT) and joined.contains(JournalPanel.TAB_NAMES[i]) == panel.is_tab_shown(i),
+			"ruban « %s » (celui des créatures attend la première)" % JournalPanel.TAB_NAMES[i])
 	check(joined.contains(JournalPanel.NO_BEASTS_TEXT), "monde aux règles inconnues : pas de page de bête")
 	check(joined.contains("……  « Là où les arbres se serrent, le bois ne manque pas. »")
 		and joined.contains(JournalPanel.EMPTY_LOG_HINT) and not joined.contains("%"), "carnet vide : pages au crayon")
@@ -18662,6 +18667,19 @@ func _test_menu_rules() -> void:
 	check(status.text == "« %s » t'attend là où tu l'as laissé. Voyage : sans vol libre · forces et appétit." % TEST_WORLD,
 		"statut : « %s »" % status.text)
 	check(menu.selected_rules() == WS.RULES_BALADE, "le choix pour un nouveau monde n'a pas changé")
+	# Ses options : cochées pour un monde neuf, sous une ligne repliée ; un monde qui existe
+	# a les siennes sur sa fiche.
+	check(not menu.options_button.is_visible_in_tree() and not menu.new_options.is_visible_in_tree(), "monde existant : pas d'options ici")
+	var great_box: CheckBox = menu.new_options.box_of(WS.RULE_GREAT_BEASTS)
+	check(great_box.button_pressed and not great_box.disabled and not menu.new_options.visible
+		and menu.selected_options() == {WS.RULE_GREAT_BEASTS: true, WS.RULE_WAYSTONE_TRAVEL: false}, "monde neuf : grandes créatures cochées, repliées (%s)" % [menu.selected_options()])
+	menu.options_button.pressed.emit()
+	check(menu.new_options.visible and menu.options_button.text == WorldTexts.NEW_OPTIONS_CLOSE, "la ligne se déplie")
+	great_box.button_pressed = false
+	menu.new_options.box_of(WS.RULE_WAYSTONE_TRAVEL).button_pressed = true
+	check(menu.selected_options() == {WS.RULE_GREAT_BEASTS: false, WS.RULE_WAYSTONE_TRAVEL: true}, "ce que l'on coche est retenu (%s)" % [menu.selected_options()])
+	menu.options_button.pressed.emit()
+	check(not menu.new_options.visible and menu.options_button.text == WorldTexts.NEW_OPTIONS, "et se replie")
 	# Jalon 10 (question 11) : un monde Voyage d'avant les forces du Passeur
 	# propose un choix unique ; un monde du jalon 10 ou Balade, rien.
 	var body_choice: Control = menu.get_node("%BodyChoice")
@@ -18987,7 +19005,7 @@ func _test_vocabulary() -> void:
 		files += 1
 		var texts := _content_texts(JSON.parse_string(FileAccess.get_file_as_string(dir + f)), allowed)
 		var bad := _forbidden_words(texts)
-		check(texts.size() > 10 and bad.is_empty(), "%s : %d textes, aucun mot interdit %s" % [f, texts.size(), bad])
+		check(texts.size() > 2 and bad.is_empty(), "%s : %d textes, aucun mot interdit %s" % [f, texts.size(), bad])
 	check(files >= 3, "les fichiers de content/waystone sont lus (%d)" % files)
 	var sources: Array[String] = []
 	for root_dir: String in ["res://client", "res://scenes", "res://core", "res://server"]:
@@ -21741,8 +21759,8 @@ func _test_journal_stones_tab() -> void:
 	var tab := JournalPanel.Tab.STONES
 	check(JournalPanel.TAB_NAMES[tab] == "Pierres" and JournalPanel.TAB_CATEGORIES[tab] == Journal.PIERRES
 		and JournalPanel.TAB_NAMES[JournalPanel.Tab.BEASTS] == "Bêtes" and JournalPanel.TAB_CATEGORIES[JournalPanel.Tab.BEASTS] == Journal.BETES
-		and JournalPanel.TAB_NAMES == (["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Voyages"] as Array[String])
-		and JournalPanel.TAB_COLOR_KEYS.size() == 6 and JournalPanel.TAB_CATEGORIES.size() == 6, "six onglets, « Bêtes » avant « Voyages »")
+		and JournalPanel.TAB_NAMES == (["Contrées", "Matières", "Savoir-faire", "Pierres", "Bêtes", "Créatures", "Voyages"] as Array[String])
+		and JournalPanel.TAB_COLOR_KEYS.size() == 7 and JournalPanel.TAB_CATEGORIES.size() == 7, "sept onglets, « Bêtes », « Créatures » puis « Voyages »")
 	# Monde sans pierres : rien à remplir.
 	check(JournalPanel.page_entries(tab, Journal.new(), false).is_empty()
 		and JournalPanel.page_entries(tab, Journal.new(), false, Waystones.from_network(null)).is_empty(),
@@ -24470,7 +24488,7 @@ func _test_solo_rules_and_days() -> void:
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
 		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false,
-		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false}},
+		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false, WS.RULE_GREAT_BEASTS: false}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())

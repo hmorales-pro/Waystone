@@ -92,10 +92,10 @@ const WORLDGEN_VERSION := 2
 ## world_info["rules"] ; pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs,
 ## core/stone_riddles.gd) ;
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
-## receive_tree_fell, et world_info["stumps"]) ;
+## receive_tree_fell, et world_info["stumps"] ;
 ## 45 : la mer vivante. Un radeau est à l'ancre ou à la dérive : son allure DRIFT dans son
 ## état, et lâcher la barre dit lequel des deux on veut, request_stop_driving(drift) ;
-## 46 : laissé à un autre chantier ;
+## 46 : les grandes créatures : receive_great, request_great et world_info["great"] ;
 ## 47 : en main et sur soi. Un objet dans la barre et dans la main, par sa clé : request_set_hotbar,
 ## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
 ## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur).
@@ -131,8 +131,8 @@ const DANGER_SALT := 16
 ## Arbres et filons des packs (jalon 14). Ne change plus jamais : il placera
 ## des blocs dans des mondes sauvegardés.
 const FEATURE_SALT := 17
-## Le décalage des coins du sol montré (ShownGround). 18 et 19 sont réservés
-## (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
+## Le décalage des coins du sol montré (ShownGround). 18 est aux filons, 19 aux
+## grandes créatures (docs/ordonnancement.md §3.2). Le changer ne touche aucun bloc, mais déplace
 ## de quelques dixièmes de bloc le sol sous les pieds.
 const SHOWN_SALT := 20
 ## Le courant qui emmène un radeau à la dérive (Current). Le changer ne touche aucun bloc.
@@ -904,12 +904,18 @@ const RULE_ANIMALS := "waystone:animals"
 ## Réservé : la chasse (aucun code, aucune valeur dans les préréglages : rien
 ## ne meurt jamais).
 const RULE_HUNTING := "waystone:hunting"
+## Réglage : les grandes créatures (docs/plan_creatures.md). Faux dans les préréglages, pour
+## qu'un monde qui existe ne change pas de lui-même : c'est une option (WorldRules.OPTIONS),
+## cochée d'avance pour un monde neuf (WorldRules.NEW_WORLD). Fausse, rien ne s'en montre.
+const RULE_GREAT_BEASTS := "waystone:great_beasts"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
-		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false,
+		RULE_GREAT_BEASTS: false},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false,
+		RULE_GREAT_BEASTS: false},
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -2174,6 +2180,8 @@ const QUALITY_DEFAULT := QUALITY_MEDIUM
 ##   d'accueil (ANIMAL_WELCOME_MAX + ANIMAL_WELCOME_LEASH) ;
 ## - animal_lod_distance : au-delà (blocs, de la caméra), une bête passe à sa
 ##   version simple, d'une seule pièce figée ;
+## - great_distance, great_lod_distance : jusqu'où une grande créature se dessine, et
+##   au-delà de quoi (sauf pendant son réveil) elle passe à sa version simple ;
 ## - animal_shadow_distance : seules les bêtes plus proches (blocs) projettent
 ##   leur ombre (0 : aucune) ; jamais plus loin que animal_lod_distance ;
 ## - animal_near_max : au plus ce nombre de bêtes animées en détail à la fois,
@@ -2190,7 +2198,7 @@ const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_sma
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "carried_lights"]
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "carried_lights", "great_distance", "great_lod_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2202,6 +2210,7 @@ const QUALITY_PRESETS := {
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
 		"carried_lights": 0,
+		"great_distance": 600.0, "great_lod_distance": 32.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2214,6 +2223,7 @@ const QUALITY_PRESETS := {
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
 		"carried_lights": 3,
+		"great_distance": 1000.0, "great_lod_distance": 48.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2226,6 +2236,7 @@ const QUALITY_PRESETS := {
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
 		"carried_lights": 6,
+		"great_distance": 1200.0, "great_lod_distance": 64.0,
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
@@ -3196,6 +3207,123 @@ const PASSAGE_BOAT_SECONDS := 1.2
 ## vasque à moins de PASSAGE_JUMP_TO d'une autre.
 const PASSAGE_JUMP_FROM := 8.0
 const PASSAGE_JUMP_TO := 4.0
+
+# --- Grandes créatures (docs/plan_creatures.md) --------------------------------
+
+## Sel de leurs tirages (WorldShape.derive_seed). Aucun bloc n'en dépend.
+const GREAT_SALT := 19
+## Nid du dragon (blocs) : demi-largeur du corps endormi, hauteur où l'on cherche à le
+## voir, dénivelé permis dessous (puis en repli), distance sans aucun tronc, pas de la
+## recherche, distances à sa pierre (la plus loin en repli) et à l'arrivée.
+const GREAT_NEST_HALF := 6
+const GREAT_NEST_TOP := 3.5
+const GREAT_NEST_DROP := 4
+const GREAT_NEST_DROP_MOST := 5
+const GREAT_NEST_CLEAR := 9
+## Blocs pris là où il se couche, au-delà desquels il va ailleurs ; un seul posé suffit.
+const GREAT_NEST_DUG := 8
+const GREAT_NEST_STEP := 8
+const GREAT_NEST_NEAR := 72.0
+const GREAT_NEST_FAR := 160
+const GREAT_NEST_FAR_MOST := 240
+const GREAT_NEST_SPAWN_CLEARANCE := 150.0
+## Devant sa pierre : où se tient qui regarde, à quelle distance il se pose, sinon à
+## quelle hauteur et à quelle distance il plane. Directions essayées sur un tour.
+const GREAT_WATCH_STEP := 2.0
+const GREAT_PERCH_NEAR := 14
+const GREAT_PERCH_FAR := 40
+const GREAT_PERCH_STEP := 3
+const GREAT_PERCH_HALF := 5
+## Sa tête levée, une fois posé : devant lui, et au-dessus du sol.
+const GREAT_HEAD_AHEAD := 6.0
+const GREAT_HEAD_HIGH := 5.5
+const GREAT_HOVER_LOW := 6
+const GREAT_HOVER_HIGH := 18
+const GREAT_HOVER_AWAY := 12.0
+const GREAT_STAGE_SIDES := 16
+## Tortue-île : profondeur d'eau sous elle, demi-longueur, distance gardée aux bases et
+## aux rives, pas du balayage et du contrôle de sa boucle, essais, et distance où une
+## terre se voit de son mouillage.
+const GREAT_TURTLE_DEPTH := 10
+const GREAT_TURTLE_HALF := 12
+const GREAT_TURTLE_ROOM := 24
+const GREAT_LOOP_CELL := 16
+const GREAT_LOOP_CHECK := 4
+const GREAT_LOOP_TRIES := 60
+const GREAT_SHORE_FAR := 88
+const GREAT_CONTENT_PATH := "res://content/waystone/great_beasts.json"
+## Ce que great_beasts.json ne dit pas d'une créature.
+const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}
+const GREAT_ROUTE_POINTS_MAX := 512
+## On ne creuse pas à moins de tant de blocs sous un corps posé.
+const GREAT_KEEP_BELOW := 3
+## Les pieds à plus de tant de blocs sous son dos, on est dans son corps, pas dessus.
+const GREAT_INSIDE := 0.3
+## Réveil du dragon : de combien il s'élève au moins au-dessus de son nid, distance au
+## sol en vol, rayon de son tour autour de la pierre.
+const GREAT_WAKE_RISE := 16.0
+const GREAT_WAKE_RISE_MOST := 52.0
+const GREAT_WAKE_CLEAR := 9.0
+const GREAT_WAKE_TOUR := 40.0
+## Il fait jour pour lui entre ces deux parts du jour (6 h 30 à 17 h 30).
+const GREAT_DAY_FROM := 6.5 / 24.0
+const GREAT_DAY_TO := 17.5 / 24.0
+## À cette distance de sa pierre rallumée, un joueur le réveille ; à celle-ci, on l'entend
+## remuer ; de celle-ci, il voit les gens et les regarde.
+const GREAT_WAKE_DISTANCE := 48.0
+const GREAT_HEARD_DISTANCE := 96.0
+const GREAT_LOOK_DISTANCE := 64.0
+## Il attend au plus ce temps qu'on se tourne vers lui, au moins celui-là une fois posé ;
+## on le regarde quand il est à moins de cet angle du milieu de l'écran.
+const GREAT_OPEN_WAIT := 9.0
+const GREAT_OPEN_LEAST := 1.8
+const GREAT_OPEN_ANGLE := 0.75
+## Secondes entre deux regards du serveur ; place gardée autour de chacun quand il se pose.
+const GREAT_CHECK := 0.25
+const GREAT_PERCH_PEOPLE := 14.0
+## Jours sans personne, pierre rallumée, au bout desquels il se réveille seul.
+const GREAT_ALONE_DAYS := 3
+## Ses vols, une fois éveillé. Sa ronde de l'après-midi : entre ces deux parts du jour
+## (12 h 30 à 15 h 30), GREAT_ROUND_MOST secondes au plus, pas la peine à moins de
+## GREAT_ROUND_LEAST ; sans première ombre à donner, un jour sur GREAT_ROUND_EVERY.
+const GREAT_ROUND_FROM := 12.5 / 24.0
+const GREAT_ROUND_TO := 15.5 / 24.0
+const GREAT_ROUND_MOST := 150.0
+const GREAT_ROUND_LEAST := 60.0
+const GREAT_ROUND_EVERY := 2
+## Blocs au-dessus du sol, et au moins au-dessus de ce qui est bâti ; pentes de son chemin,
+## en route et près de là où il est couché.
+const GREAT_ROUND_HIGH := 60.0
+const GREAT_ROUND_OVER := 20.0
+const GREAT_ROUND_SLOPE := 0.25
+const GREAT_ROUND_CLIMB := 0.5
+## Sa promenade à lui : rayon du rond, étapes, et de combien il s'en écarte pour une crête.
+const GREAT_ROUND_RING := 170.0
+const GREAT_ROUND_STOPS := 6
+const GREAT_ROUND_SEEK := 36.0
+## L'ombre est sur quelqu'un quand elle tombe à cette distance ; nombre d'essais, s'il est
+## à l'abri ; il corrige son chemin si celui qu'il cherche a bougé de tant (blocs, ou part
+## du chemin qui reste), une fois par GREAT_AIM_EVERY secondes.
+const GREAT_SHADOW_NEAR := 8.0
+const GREAT_SHADOW_TRIES := 3
+const GREAT_AIM_SLACK := 2.5
+const GREAT_AIM_PART := 0.1
+const GREAT_AIM_EVERY := 1.0
+## Le soir, il va dormir près d'une pierre rallumée (17 h 30 à 20 h), et rentre au matin.
+const GREAT_PERCH_FROM := 17.5 / 24.0
+const GREAT_PERCH_TO := 20.0 / 24.0
+## Une base à cette distance de son nid : éveillé, il en change.
+const GREAT_NEST_BASE := 48
+## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
+## rejoint, écart (secondes) au-delà duquel elle saute.
+const GREAT_CLOCK_INTERVAL := 5.0
+const GREAT_CLOCK_SLOW := 0.9
+const GREAT_CLOCK_FAST := 1.1
+const GREAT_CLOCK_JUMP := 5.0
+## Format de great_beasts.json (sauvegarde), et ce qu'un joueur peut leur demander.
+const GREAT_SAVE_FORMAT := 1
+const GREAT_REQUESTS: Array[String] = ["greet", "mount", "point", "leave"]
+
 
 # --- Son (jalon 12) : client seul, aucune règle de jeu n'en dépend ---------------------
 

@@ -4,7 +4,7 @@ Statut : le lot 11a est construit (§4.1, protocole 37), la pierre de passage au
 b1.1 à b1.7, protocole 38), et trois livraisons de retours de jeu (§4.8, protocole 39, puis 40 pour le toit
 qui touche un arbre, 41 pour la terre remuée, 44 pour l'arbre qui repousse ; §4.9, protocole 45, la mer
 vivante). Le voyage entre pierres de
-chemin l'est aussi (b2.1 et b2.2, protocole 43), et le lot 11c (§4.3, protocole 47, provisoire).
+chemin l'est aussi (b2.1 et b2.2, protocole 43), et le lot 11c (§4.3, protocole 47, version 0.18.0).
 Restent les lots 11d et 11e, à relire avant de construire : ils ont été écrits d'après une copie figée du dépôt, jalon 10 aux
 étapes 1 et 2 sur 12, le reste considéré comme construit d'après `docs/plan_jalon10.md`.
 
@@ -929,8 +929,7 @@ servirait à rien, la page d'un monde neuf n'en parle donc pas. Une case, régla
 qu'on veut, monde fermé :
 
 > ☐ **Voyager entre les pierres de chemin**
-> Pour tous ceux qui jouent ici : d'une pierre rallumée à une autre, si on l'a déjà trouvée. Se
-> change quand on veut.
+> Pour tous : d'une pierre rallumée à une autre, déjà trouvée.
 
 - **Un seul chemin pour toutes les options** d'un monde : table `WorldRules.OPTIONS`, contrôle
   `WorldRules.option_refusal(options, current)`, résultat `with_options`, écriture

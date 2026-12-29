@@ -19,6 +19,10 @@ uniform vec3 ecume : source_color = vec3(1.0, 0.98, 0.93);
 uniform vec4 perches[4]; // là où une rame perce l'eau : x, z, rayon, 0
 uniform int nombre_perches = 0;
 uniform vec4 radeaux_houle[4]; // monté au milieu, pentes de chaque radeau
+uniform vec4 vol_traits[14]; // l'ombre du dragon qui passe (Allure.ombre_en_vol) : x, z, x, z
+uniform float vol_gros[14];
+uniform vec4 vol_boite; // ce qui les contient tous
+uniform int nombre_vol = 0;
 uniform vec4 houle[4]; // les vagues du moment (Swell.waves) : kx, kz, phase, hauteur
 
 varying vec3 monde;
@@ -143,6 +147,19 @@ void fragment() {
 		mousse_ = max(mousse_, 0.55 * cote * (1.0 - smoothstep(0.012, 0.035, abs(length(dp * vec2(0.86, 1.10)) - r0 - 0.19 - 0.05 * sin(t * 1.6) + (fin - 0.5) * 0.14))));
 	}
 
+	// Le dragon passe : son ombre glisse sur les vagues, bord un peu brossé.
+	float vol = 0.0;
+	if (nombre_vol > 0 && all(greaterThan(xz, vol_boite.xy)) && all(lessThan(xz, vol_boite.zw))) {
+		float dv = 9.0;
+		for (int i = 0; i < nombre_vol; i++) {
+			vec2 ab = vol_traits[i].zw - vol_traits[i].xy;
+			vec2 av = xz - vol_traits[i].xy;
+			dv = min(dv, length(av - ab * clamp(dot(av, ab) / max(dot(ab, ab), 0.01), 0.0, 1.0)) - vol_gros[i]);
+		}
+		vol = (1.0 - smoothstep(-0.30, 0.45, dv + (fin - 0.5) * 0.7 + (b1 - 0.5) * 0.5)) * allure_soleil.w * (1.0 - allure_heure.z);
+		c *= mix(vec3(1.0), vec3(0.32, 0.49, 0.61), vol);
+	}
+
 	float jour = 1.0 - allure_heure.z;
 	vec3 lum = peint_ombre.rgb * 0.95 + vec3(1.0, 0.93, 0.80) * 0.56 * jour;
 	c *= lum;
@@ -160,7 +177,7 @@ void fragment() {
 	spec *= mix(0.12 + 0.88 * smoothstep(0.50, 0.64, fin), 1.0, smoothstep(14.0, 50.0, dist));
 	float eclats = smoothstep(0.50, 0.66, mix(b1, touche, smoothstep(30.0, 90.0, dist)));
 	vec3 or_ = mix(vec3(1.0, 0.86, 0.60), vec3(0.62, 0.72, 0.86), allure_heure.z);
-	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour) * allure_soleil.w;
+	vec3 eclat = or_ * (spec * 0.9 + pow(vers, 14.0) * 0.18 * f * 4.0) * eclats * mix(0.55, 1.0, jour) * allure_soleil.w * (1.0 - vol);
 
 	// Écume : vagues molles qui montent sur le sable, un voile puis un liseré.
 	// Le sol montré coupe l'eau en triangles : sur une grève en pente douce, elle s'éteint

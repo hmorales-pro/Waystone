@@ -138,8 +138,8 @@ halte, oiseaux, grève, fond de la mer, poissons).
 Réservés par le socle (fait) : `WIND_SALT` **15** (11), `DANGER_SALT` **16** (15),
 `FEATURE_SALT` **17** (14). Ce dernier ne change plus jamais : il place des blocs dans des
 mondes sauvegardés. `VEIN_SALT` **18** : les filons des pierres de chemin
-(`world/vein_sites.gd`, décor calculé, aucun bloc posé). **19** est aux grandes créatures
-(branche à venir) ; `SHOWN_SALT` **20** décale les coins du sol montré (relief sans cubes),
+(`world/vein_sites.gd`, décor calculé, aucun bloc posé). `GREAT_SALT` **19** : les
+grandes créatures (`world/great_sites.gd`, aucun bloc posé) ; `SHOWN_SALT` **20** décale les coins du sol montré (relief sans cubes),
 sans toucher un bloc ; `CURRENT_SALT` **21** : le courant qui emmène un radeau à la dérive
 (`core/current.gd`), sans toucher un bloc. Prochain libre : 22. Un test vérifie que tous les sels sont différents.
 

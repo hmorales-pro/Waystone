@@ -6,7 +6,7 @@ extends RefCounted
 ## sain. Un format plus récent n'est pas abîmé : on n'y touche pas.
 
 const ROOT_FILES: Array[String] = [WorldSave.WORLD_FILE, WorldSave.RAFTS_FILE, WorldSave.VEHICLES_FILE, WorldSave.BASES_FILE,
-	WorldSave.WAYSTONES_FILE]
+	WorldSave.WAYSTONES_FILE, WorldSave.GREAT_FILE]
 
 
 ## Vrai pour un fichier que ce jeu écrit dans un monde (chemin relatif au monde).

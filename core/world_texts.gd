@@ -73,9 +73,14 @@ const OPTIONS_BUTTON := "Ses options…"
 const OPTIONS_TITLE := "Ses options"
 ## Clé d'une option (WorldRules.OPTIONS) -> [son nom, ce qu'elle fait].
 const OPTIONS := {
+	WS.RULE_GREAT_BEASTS: ["Grandes créatures",
+		"Une très grande bête, rare et paisible, à découvrir en chemin."],
 	WS.RULE_WAYSTONE_TRAVEL: ["Voyager entre les pierres de chemin",
-		"Pour tous ceux qui jouent ici : d'une pierre rallumée à une autre, si on l'a déjà trouvée. Se change quand on veut."],
+		"Pour tous : d'une pierre rallumée à une autre, déjà trouvée."],
 }
+## À la création, sous les règles : la ligne qui les déplie, puis les replie.
+const NEW_OPTIONS := "Ses options, à changer quand on veut…"
+const NEW_OPTIONS_CLOSE := "Replier ses options"
 const OPTION_KEPT := "C'est noté pour la prochaine partie."
 
 # --- Nouveau nom --------------------------------------------------------------------------------

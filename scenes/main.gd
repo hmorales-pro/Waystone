@@ -17,8 +17,8 @@ extends Control
 ## réglé au premier lancement (WorldSave.settle_body_choice).
 ## « Touches » : la page de toutes les touches du jeu (KeysPanel) ; « Image » : la
 ## qualité, la définition et le nombre d'images (ImagePanel).
-## Lancé avec --essai-filon ou --essai-passages, le jeu passe le menu et ouvre un monde
-## d'essai neuf (VeinTrial, PassageTrial).
+## Lancé avec --essai-filon, --essai-passages ou --essai-dragon, le jeu passe le menu et ouvre un monde
+## d'essai neuf (VeinTrial, PassageTrial, DragonTrial).
 
 const GAME_SCENE := "res://scenes/game.tscn"
 ## Le paysage : une image du jeu, sans texte, son sujet à droite de la feuille.
@@ -101,6 +101,10 @@ var _seen_worlds := []
 ## Règles choisies pour un nouveau monde (gardées quand le nom saisi passe
 ## par un monde existant, dont le choix montre alors les règles).
 var _chosen_rules: String = WS.RULES_DEFAULT
+## Ses options, de même (clé -> bool) ; repliées sous les règles.
+var _chosen_options := WorldRules.new_world_options()
+var new_options: WorldOptions
+var options_button: Button
 
 
 func _ready() -> void:
@@ -131,6 +135,7 @@ func _ready() -> void:
 	var body_group := ButtonGroup.new()
 	keep_body_choice.button_group = body_group
 	no_body_choice.button_group = body_group
+	_build_new_options()
 	_show_rules(WS.RULES_DEFAULT)
 	balade_choice.toggled.connect(func(on: bool) -> void:
 		if on and not balade_choice.disabled:
@@ -213,7 +218,7 @@ func _ready() -> void:
 	ui.watch(self)
 	if get_viewport().gui_get_focus_owner() == null:
 		MenuPage.focus(_first_choice()) # l'essai a caché le menu : le clavier revient
-	if VeinTrial.launch(Session) or PassageTrial.launch(Session):
+	if VeinTrial.launch(Session) or PassageTrial.launch(Session) or DragonTrial.launch(Session):
 		get_tree().change_scene_to_file.call_deferred(GAME_SCENE)
 
 
@@ -633,10 +638,10 @@ static func _fresh_name() -> String:
 
 
 ## Le monde à reprendre parmi `worlds` (le dernier joué d'abord) : pas un monde
-## d'essai (VeinTrial, PassageTrial), qui reste dans la liste. "" s'il n'y en a pas.
+## d'essai (VeinTrial, PassageTrial, DragonTrial), qui reste dans la liste. "" s'il n'y en a pas.
 static func last_world(worlds: PackedStringArray) -> String:
 	for w in worlds:
-		if not VeinTrial.is_trial(w) and not PassageTrial.is_trial(w):
+		if not VeinTrial.is_trial(w) and not PassageTrial.is_trial(w) and not DragonTrial.is_trial(w):
 			return w
 	return ""
 
@@ -689,6 +694,24 @@ func _unhandled_key_input(event: InputEvent) -> void:
 ## Préréglage des règles choisi pour un nouveau monde.
 func selected_rules() -> String:
 	return _chosen_rules
+
+
+## Options choisies pour un nouveau monde.
+func selected_options() -> Dictionary:
+	return _chosen_options.duplicate()
+
+
+## Sous les règles d'un monde neuf : une ligne, qui déplie ses options.
+func _build_new_options() -> void:
+	new_options = WorldOptions.for_new(_chosen_options)
+	new_options.visible = false
+	new_options.changed.connect(func(key: String, on: bool) -> void: _chosen_options[key] = on)
+	options_button = MenuPage.button(WorldTexts.NEW_OPTIONS, func() -> void:
+		new_options.visible = not new_options.visible
+		options_button.text = WorldTexts.NEW_OPTIONS_CLOSE if new_options.visible else WorldTexts.NEW_OPTIONS, UiStyle.QUIET_BUTTON)
+	options_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	%RulesBox.add_child(options_button)
+	%RulesBox.add_child(new_options)
 
 
 ## Vrai si l'hôte a choisi « Voyage sans forces ni appétit » pour un monde
@@ -867,6 +890,7 @@ func _launch(hosting: bool, force := false, mine := false) -> void:
 			return
 	else:
 		Session.start_solo(_world, seed_value, selected_rules(), without_body())
+	Session.options = {} if known else selected_options()
 	Session.must_exist = known
 	Session.force_open = force
 	Session.claim_local = mine
