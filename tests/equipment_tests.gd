@@ -30,6 +30,7 @@ func run() -> void:
 	t._test("sur soi : une pièce par place, gardée et rendue telle quelle", _test_equipment)
 	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
 	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
+	await t._test_async("sur soi : avec les bottes, on ne grimpe pas sur les meubles, même de biais", _test_furniture)
 	await t._test_async("sur soi, à bord : une marche du pont, jamais le bastingage", _test_raft_edge)
 	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
 	await t._test_async("en main, en partie : la barre, le clic droit, le sac", _test_play)
@@ -473,5 +474,53 @@ func _test_raft_edge() -> void:
 	await walk.call(Vector3.FORWARD)
 	t.physics_frame.disconnect(watch)
 	t.check(top[0] > 1.9, "une caisse au milieu du pont : il monte dessus (%.2f)" % top[0])
+	await t._stop_game()
+	t._remove_world(t.TEST_WORLD)
+
+
+## Un établi, un lit, une lanterne au milieu d'un pré, abordés de travers : le corps s'y
+## arrête, ou le contourne. Une planche, elle, se monte sous les mêmes angles.
+func _test_furniture() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	await t._relief_settled()
+	var world: World = t._game.world
+	var here := player.global_position
+	var near := Corps.places(world.shape, 60, 0, 0)
+	near.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return Vector3(a).distance_to(here) < Vector3(b).distance_to(here))
+	var c := near[0]
+	player.flying = true
+	t._teleport(player, Vector3(c) + Vector3(0.5, 3.0, 0.5))
+	player.waiting_for_terrain = true
+	var t0 := Time.get_ticks_msec()
+	while player.waiting_for_terrain and Time.get_ticks_msec() - t0 < 30000:
+		await t.physics_frame
+	player.flying = false
+	var me: ServerPlayer = t._game.server.get_player(WS.SERVER_PEER_ID)
+	me.inventory.load_dict({BOOTS: 1})
+	t._game.server._send_inventory(me)
+	player.toggle_worn(BOOTS)
+	player.set_mouse_captured(true)
+	for id: int in [Blocks.WORKBENCH, Blocks.BUNK, Blocks.LANTERN, Blocks.PLANKS]:
+		world.apply_block_change(c, id)
+		await t._relief_settled()
+		var up := 0
+		for way: Array in [[0, 0.6], [20, 0.35], [35, 0.0], [50, 0.0]]: # sous quel angle, de combien à côté
+			var dir := Vector3(cos(deg_to_rad(way[0])), 0.0, sin(deg_to_rad(way[0])))
+			t._teleport(player, Vector3(c) + Vector3(0.0, 0.1, 0.5 + way[1]) - dir)
+			await t._frames(3)
+			player.rotation.y = atan2(-dir.x, -dir.z)
+			Input.action_press("move_forward")
+			var top := 0.0
+			for i in 40:
+				await t.physics_frame
+				top = maxf(top, player.global_position.y - c.y)
+			Input.action_release("move_forward")
+			up += int(top > 0.6)
+		t.check(up == (4 if id == Blocks.PLANKS else 0), "%s : monté %d fois sur 4" % [Blocks.get_display_name(id), up])
+		world.apply_block_change(c, Blocks.AIR)
 	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)

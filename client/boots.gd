@@ -18,6 +18,8 @@ const BEYOND := 1.4
 const LEAST := 0.3
 const MOST := 1.1
 const ABOVE := 0.12
+## De combien on entre dans ce qu'on touche pour lire son bloc.
+const INSIDE := 0.1
 ## On pousse contre elle depuis tout ce temps (s) : on ne saute pas pour l'avoir frôlée.
 const PUSH_SECONDS := 0.08
 ## Au-delà de la marche, le sol n'est pas plus bas que cela sous les pieds (blocs).
@@ -78,7 +80,8 @@ static func _rise(body: CharacterBody3D, at: Transform3D, way: Vector3, near: Ve
 		if not body.test_move(there, -up + Vector3.UP * LEAST, hit) or hit.get_normal().y < cos(body.floor_max_angle):
 			continue
 		var feet := there.origin + hit.get_travel()
-		if _is_step(hit.get_collider(), feet - Vector3.UP * 0.4, world) and _goes_on(body, Transform3D(at.basis, feet), way, at.origin.y):
+		# Ce que le corps touche, un peu à l'intérieur : de biais, ce n'est pas sous son milieu.
+		if _is_step(hit.get_collider(), hit.get_position() - hit.get_normal() * INSIDE, world) and _goes_on(body, Transform3D(at.basis, feet), way, at.origin.y):
 			return feet.y - at.origin.y
 		return 0.0
 	return 0.0
