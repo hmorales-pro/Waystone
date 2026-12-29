@@ -3150,6 +3150,37 @@ const GREAT_CHECK := 0.25
 const GREAT_PERCH_PEOPLE := 14.0
 ## Jours sans personne, pierre rallumée, au bout desquels il se réveille seul.
 const GREAT_ALONE_DAYS := 3
+## Ses vols, une fois éveillé. Sa ronde de l'après-midi : entre ces deux parts du jour
+## (12 h 30 à 15 h 30), GREAT_ROUND_MOST secondes au plus, pas la peine à moins de
+## GREAT_ROUND_LEAST ; sans première ombre à donner, un jour sur GREAT_ROUND_EVERY.
+const GREAT_ROUND_FROM := 12.5 / 24.0
+const GREAT_ROUND_TO := 15.5 / 24.0
+const GREAT_ROUND_MOST := 150.0
+const GREAT_ROUND_LEAST := 60.0
+const GREAT_ROUND_EVERY := 2
+## Blocs au-dessus du sol, et au moins au-dessus de ce qui est bâti ; pentes de son chemin,
+## en route et près de là où il est couché.
+const GREAT_ROUND_HIGH := 60.0
+const GREAT_ROUND_OVER := 20.0
+const GREAT_ROUND_SLOPE := 0.25
+const GREAT_ROUND_CLIMB := 0.5
+## Sa promenade à lui : rayon du rond, étapes, et de combien il s'en écarte pour une crête.
+const GREAT_ROUND_RING := 170.0
+const GREAT_ROUND_STOPS := 6
+const GREAT_ROUND_SEEK := 36.0
+## L'ombre est sur quelqu'un quand elle tombe à cette distance ; nombre d'essais, s'il est
+## à l'abri ; il corrige son chemin si celui qu'il cherche a bougé de tant (blocs, ou part
+## du chemin qui reste), une fois par GREAT_AIM_EVERY secondes.
+const GREAT_SHADOW_NEAR := 8.0
+const GREAT_SHADOW_TRIES := 3
+const GREAT_AIM_SLACK := 2.5
+const GREAT_AIM_PART := 0.1
+const GREAT_AIM_EVERY := 1.0
+## Le soir, il va dormir près d'une pierre rallumée (17 h 30 à 20 h), et rentre au matin.
+const GREAT_PERCH_FROM := 17.5 / 24.0
+const GREAT_PERCH_TO := 20.0 / 24.0
+## Une base à cette distance de son nid : éveillé, il en change.
+const GREAT_NEST_BASE := 48
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la
 ## rejoint, écart (secondes) au-delà duquel elle saute.
 const GREAT_CLOCK_INTERVAL := 5.0

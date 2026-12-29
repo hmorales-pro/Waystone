@@ -5,9 +5,10 @@ extends Node
 ## propose leurs lieux (GreatSites, dans un fil : une seconde environ), le serveur les
 ## retient une fois, great_beasts.json fait foi ensuite. Ni bloc, ni relief.
 ##
-## Pour l'instant (étape G3) : le dragon dort à son nid, se réveille une fois (DragonWaking)
-## puis y reste couché, les yeux ouverts ; la tortue est à son mouillage, le géant n'est pas
-## là, et ce qu'un joueur leur demande est lu puis laissé sans effet.
+## Pour l'instant (étape G4) : le dragon dort à son nid, se réveille une fois (DragonWaking),
+## puis vole (DragonFlight) : sa ronde de l'après-midi, son ombre sur chacun, le soir près
+## d'une pierre rallumée. La tortue est à son mouillage, le géant n'est pas là, et ce qu'un
+## joueur leur demande est lu puis laissé sans effet.
 
 enum Status {
 	## État tenu et sauvegardé.
@@ -33,9 +34,11 @@ var saved := {}
 ## qui n'est pas là n'y est pas.
 var doing := {}
 
-## Le dos du dragon à son nid (null : il n'y est pas), et son réveil en cours.
+## Le dos du dragon là où il est couché, à son nid ou près d'une pierre (en vol : là d'où
+## il est parti), son réveil en cours, son vol en cours.
 var nest: DragonNest
 var waking: DragonWaking
+var flight: DragonFlight
 
 ## Ce que fait un bloc refusé (GameServer._EXPLAINED_PREFIXES).
 const WARM_REFUSAL := "ce rocher est tiède"
@@ -45,6 +48,8 @@ const BREATH_TEXT := "Quelque chose respire, tout près d'ici."
 const STIR_TEXT := "Quelque chose remue, tout près d'ici."
 const NIGHT_TEXT := "Quelque chose remue dans son sommeil. Reviens au jour."
 const BEHIND_TEXT := "Un souffle tiède, tout près de toi. Retourne-toi."
+const SHADOW_TEXT := "Une grande ombre passe sur toi. Lève les yeux."
+const ROOM_TEXT := "Il se couche en rond, et te laisse une petite place à côté de lui."
 const PUT_DOWN_TEXT := "Le rocher s'étire. Il te repose doucement à terre."
 
 var _extra := {}
@@ -93,6 +98,8 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_composing)
 	if _laying >= 0:
 		WorkerThreadPool.wait_for_task_completion(_laying)
+	if _planning >= 0:
+		WorkerThreadPool.wait_for_task_completion(_planning)
 
 
 # --- Leurs lieux ----------------------------------------------------------------------
@@ -216,6 +223,8 @@ var _laying := -1
 
 ## Relève son dos, là où il est couché ; ses colonnes sont à lui, couché ou non.
 func _lie_down() -> void:
+	if _laying >= 0:
+		WorkerThreadPool.wait_for_task_completion(_laying)
 	var route: GreatRoute = doing[GreatBeasts.DRAGON]["route"]
 	var place := route.transform_at(clock)
 	nest = nest_at(server.world, place)
@@ -241,7 +250,7 @@ func _dragon() -> Dictionary:
 
 ## Couché là, il porte, il arrête, il refuse.
 func _is_lying() -> bool:
-	return nest != null and waking == null and nest.is_laid()
+	return nest != null and waking == null and flight == null and nest.is_laid()
 
 
 ## Pourquoi le bloc `cell` ne se prend ni ne se pose à cause de lui ; "" : il ne gêne pas.
@@ -421,10 +430,13 @@ static func _looks_at(p: ServerPlayer, at: Vector3) -> bool:
 
 
 ## Qui se tient sur lui se retrouve au sol, à côté : ni chute, ni forces perdues.
-func _put_down_riders() -> void:
+func _put_down_riders(text := PUT_DOWN_TEXT, all := false) -> void:
 	for p in _near(nest.place.origin, DragonNest.HALF * 1.5):
 		var top := nest.top_at(p.position.x, p.position.z)
-		if absf(p.position.y - top) > 3.0:
+		if all: # personne ne reste dessous
+			if not nest.columns().has_point(Vector2i(floori(p.position.x), floori(p.position.z))) or p.position.y > nest.place.origin.y + 6.0:
+				continue
+		elif absf(p.position.y - top) > 3.0:
 			continue
 		var out := p.position - nest.place.origin
 		out.y = 0.0
@@ -436,7 +448,338 @@ func _put_down_riders() -> void:
 		if stand == null:
 			continue
 		server.put_player_at(p, Vector3(stand) + Vector3(0.5, 0, 0.5))
-		_say(p, PUT_DOWN_TEXT, false)
+		_say(p, text, false)
+
+
+# --- Ses vols ------------------------------------------------------------------------------
+
+## Vol en préparation dans un fil, et ce qu'il en sort : "flight", "passes", "stops", et "to"
+## (où il se couchera), "nest" (son nouveau nid) pour un départ.
+var _planning := -1
+var _planned := {}
+## Ceux que son ombre doit encore toucher dans ce vol : [{"key", "at", "t"}], dans l'ordre ;
+## et ses étapes, pour refaire le chemin.
+var _passes: Array = []
+var _stops: Array = []
+var _aimed := 0.0
+var _left_at := 0.0
+var _seen_at := {} # clé du joueur -> [place, horloge] au regard d'avant
+var _new_nest: Variant = null
+var _perch_day := 0
+
+
+func _watch_flights() -> void:
+	if _planning >= 0:
+		if not WorkerThreadPool.is_task_completed(_planning):
+			return
+		WorkerThreadPool.wait_for_task_completion(_planning)
+		_planning = -1
+		_take_off() if flight == null else _bend()
+	if flight != null:
+		_watch_shadow()
+		if clock - flight.start >= flight.duration():
+			_land()
+		return
+	var phase := DayCycle.phase(server.world_time)
+	var day := DayCycle.day_number(server.world_time)
+	var home: Variant = _home()
+	if home == null:
+		return
+	var away := Vector2(nest.place.origin.x - home.x - 0.5, nest.place.origin.z - home.z - 0.5).length() > 1.0
+	if phase >= WS.GREAT_ROUND_FROM and _round_time() >= WS.GREAT_ROUND_LEAST:
+		if SaveData.int_of(_dragon().get("round_day")) < day and _prepare_round(day, home):
+			return
+	if phase >= WS.GREAT_PERCH_FROM and phase <= WS.GREAT_PERCH_TO:
+		if _perch_day != day:
+			_perch_day = day
+			_prepare_perch()
+	elif away and is_day(server.world_time):
+		_prepare(home, [], INF)
+
+
+## Son nid (la case au-dessus du sol), ou null s'il ne se lit pas.
+func _home() -> Variant:
+	var v: Variant = _ints(GreatBeasts.DRAGON, "nest", 3)
+	return Vector3i(v[0], v[1], v[2]) if v != null else null
+
+
+## Secondes qui restent pour une ronde aujourd'hui.
+func _round_time() -> float:
+	return minf((WS.GREAT_ROUND_TO - DayCycle.phase(server.world_time)) * WS.DAY_LENGTH, WS.GREAT_ROUND_MOST)
+
+
+## Ceux qui n'ont pas encore eu son ombre sur eux.
+func _without_shadow() -> Array:
+	var out := []
+	var ids := server.players.keys()
+	ids.sort()
+	for id: int in ids:
+		var p: ServerPlayer = server.players[id]
+		if p.arrived and not p.great.has("shadow") and SaveData.int_of(p.great.get("shadow_tries")) < WS.GREAT_SHADOW_TRIES:
+			out.append({"key": p.key, "at": p.position})
+	return out
+
+
+## La ronde du jour, s'il y en a une : d'abord ceux qui attendent son ombre ; sinon, un
+## jour sur deux, son chemin à lui. Une base trop près de son nid : il finit au nouveau.
+func _prepare_round(day: int, home: Vector3i) -> bool:
+	var people := _without_shadow()
+	var crowded := _is_crowded(home) and SaveData.int_of(_dragon().get("stay_day")) < day
+	if people.is_empty() and not crowded and day - SaveData.int_of(_dragon().get("round_day")) < WS.GREAT_ROUND_EVERY:
+		return false
+	if server.players.is_empty():
+		return false # personne pour le voir : ce sera dès que quelqu'un vient
+	_dragon()["round_day"] = day
+	_prepare(home, people, _round_time() - 1.5, day, crowded)
+	return true
+
+
+func _is_crowded(home: Vector3i) -> bool:
+	for id: int in server.bases.bases:
+		var rect := BaseZone.rect((server.bases.bases[id] as BaseManager.BaseData).totem)
+		if rect.grow(WS.GREAT_NEST_BASE).has_point(Vector2i(home.x, home.z)):
+			return true
+	return false
+
+
+## Prépare un départ vers `to` dans un fil. `day` : une ronde de ce jour-là. `move` : vers
+## un nouveau nid, s'il s'en trouve un.
+func _prepare(to: Vector3i, people: Array, limit: float, day := 0, move := false) -> void:
+	var shape := server.world.shape
+	var from := {"pos": nest.place.origin, "yaw": nest.place.basis.get_euler().y}
+	var start := clock + 0.5
+	var time := server.world_time + 0.5 / WS.DAY_LENGTH
+	var built := _is_built.bind(server.world.edits)
+	var def := GreatBeasts.beast(GreatBeasts.DRAGON)
+	var kept := _kept_rects()
+	for id: int in server.bases.bases:
+		kept.append(BaseZone.rect((server.bases.bases[id] as BaseManager.BaseData).totem).grow(WS.GREAT_NEST_BASE + 1))
+	var free := is_free.bind(kept, server.world.edits)
+	var stones: Array[Vector3i] = []
+	if move:
+		for key in _stone_keys():
+			stones.append((server.waystone_keeper.state.stones[key] as Waystones.Stone).pos)
+	var spawn := server.spawn_point
+	var into := {}
+	_planned = into
+	_planning = WorkerThreadPool.add_task(func() -> void:
+		var end := to
+		if move:
+			var n := GreatSites.nest(shape, spawn, stones, free)
+			if n.is_empty():
+				into["stay"] = true
+			else:
+				end = n["nest"]
+				into["nest"] = end
+		var place := Transform3D(Basis(Vector3.UP, GreatSites.facing(shape, Vector2i(end.x, end.z))), Vector3(end) + Vector3(0.5, 0, 0.5))
+		var stops := DragonRound.order(people, from["pos"], (limit - 20.0) * float(def["speed"])) if not people.is_empty() else []
+		if day > 0: # après eux, ou sans eux, son chemin à lui
+			stops.append_array(DragonRound.ring(shape, place.origin, day))
+		into.merge(DragonRound.plan(shape, from, place, start, time, stops, limit, built, def["speed"], def["turn"]))
+		into["to"] = place, false, "Vol du dragon")
+
+
+static func _is_built(at: Vector2, above: float, edits: ChunkEdits) -> bool:
+	var c := Vector2i(at.floor())
+	return edits.has_edits_in(Vector3i(c.x - 6, maxi(floori(above), 0), c.y - 6), Vector3i(c.x + 6, WS.WORLD_HEIGHT - 1, c.y + 6))
+
+
+## Le soir : près de la pierre rallumée la plus proche d'un joueur, s'il s'y trouve un
+## replat libre ; sinon il reste où il est.
+func _prepare_perch() -> void:
+	var state := server.waystone_keeper.state
+	if state == null or not server.waystone_keeper.is_active():
+		return
+	var best := INF
+	var foot := Vector3i.ZERO
+	var kept := _kept_rects()
+	for id: int in server.players:
+		var p: ServerPlayer = server.players[id]
+		if not p.arrived:
+			continue
+		kept.append(_around(Vector2i(floori(p.position.x), floori(p.position.z)), 3))
+		for key in _stone_keys():
+			var s: Waystones.Stone = state.stones[key]
+			var d := Vector2(s.pos.x - p.position.x, s.pos.z - p.position.z).length()
+			if s.lit and d < best:
+				best = d
+				foot = s.pos
+	if not is_finite(best):
+		return
+	var free := is_free.bind(kept, server.world.edits)
+	var shape := server.world.shape
+	var from := {"pos": nest.place.origin, "yaw": nest.place.basis.get_euler().y}
+	var start := clock + 0.5
+	var built := _is_built.bind(server.world.edits)
+	var time := server.world_time
+	var def := GreatBeasts.beast(GreatBeasts.DRAGON)
+	var into := {}
+	_planned = into
+	_planning = WorkerThreadPool.add_task(func() -> void:
+		var spot := GreatSites.perch(shape, foot, free)
+		if spot.x < 0:
+			return
+		var place := Transform3D(Basis(Vector3.UP, GreatSites.facing(shape, Vector2i(spot.x, spot.z))), Vector3(spot) + Vector3(0.5, 0, 0.5))
+		into.merge(DragonRound.plan(shape, from, place, start, time, [], INF, built, def["speed"], def["turn"]))
+		into["to"] = place, false, "Le dragon, le soir")
+
+
+## Le vol est prêt : il s'en va.
+func _take_off() -> void:
+	if _planned.has("stay"):
+		_dragon()["stay_day"] = DayCycle.day_number(server.world_time)
+	if not _planned.has("flight"):
+		return
+	flight = _planned["flight"]
+	flight.start = maxf(flight.start, clock)
+	_passes = _planned["passes"]
+	_stops = _planned["stops"]
+	_new_nest = _planned.get("nest")
+	_seen_at.clear()
+	_aimed = clock
+	_left_at = flight.start
+	var to: Transform3D = _planned["to"]
+	_put_down_riders(PUT_DOWN_TEXT)
+	doing[GreatBeasts.DRAGON] = {"activity": GreatRoute.Activity.MOVING, "passengers": [],
+		"route": GreatRoute.standing(to.origin, to.basis.get_euler().y)}
+	server.bases.kept_columns = _around(Vector2i(floori(to.origin.x), floori(to.origin.z)), WS.GREAT_NEST_HALF)
+	store_file()
+	_tell(GreatBeasts.DRAGON)
+
+
+## Le chemin refait remplace la suite de celui qu'il suit, à l'instant prévu pour cela.
+func _bend() -> void:
+	if not _planned.has("flight") or clock > (_planned["flight"] as DragonFlight).start:
+		return # trop tard : il garde son chemin, et l'on recommence
+	_next = _planned
+
+
+var _next := {}
+
+
+## Où en est son ombre : qui la reçoit, qui la manque, vers qui il se tourne.
+func _watch_shadow() -> void:
+	if not _next.is_empty() and clock >= (_next["flight"] as DragonFlight).start:
+		var ends: Transform3D = _next["to"]
+		flight = _next["flight"]
+		_passes = _next["passes"]
+		_stops = _next["stops"]
+		flight.to_yaw = ends.basis.get_euler().y
+		_next = {}
+	var t := clock - flight.start
+	if t < flight.leaves():
+		return
+	var body := flight.position_at(t)
+	for id: int in server.players:
+		var p: ServerPlayer = server.players[id]
+		if not p.arrived or p.great.has("shadow") or not _is_sunny() 				or DragonRound.miss(body, p.position, server.world_time) > WS.GREAT_SHADOW_NEAR:
+			continue
+		if _is_in_the_open(p):
+			p.great["shadow"] = DayCycle.day_number(server.world_time)
+			p.great.erase("shadow_tries")
+			_say(p, SHADOW_TEXT)
+	while not _passes.is_empty() and t > float(_passes[0]["t"]) + 1.0:
+		var p := _by_key(_passes[0]["key"])
+		if p != null and not p.great.has("shadow"):
+			p.great["shadow_tries"] = SaveData.int_of(p.great.get("shadow_tries")) + 1
+		_drop_stop(_passes[0]["key"])
+		_passes.pop_front()
+	if clock - _aimed >= WS.GREAT_AIM_EVERY and _next.is_empty() and _planning < 0:
+		_aimed = clock
+		_aim(t)
+
+
+func _drop_stop(key: String) -> void:
+	for i in _stops.size():
+		if _stops[i].get("key", "") == key:
+			_stops = _stops.slice(i + 1)
+			return
+
+
+func _by_key(key: String) -> ServerPlayer:
+	for id: int in server.players:
+		if (server.players[id] as ServerPlayer).key == key:
+			return server.players[id]
+	return null
+
+
+func _is_sunny() -> bool:
+	var phase := DayCycle.phase(server.world_time)
+	return phase >= WS.GREAT_DAY_FROM and phase <= WS.GREAT_DAY_TO
+
+
+## Le soleil tombe-t-il sur ce joueur ? Relief, arbres, et ce qui est bâti au-dessus.
+func _is_in_the_open(p: ServerPlayer) -> bool:
+	var eye := p.eye_position()
+	var sun := DayCycle.sun_direction(server.world_time)
+	if not HerdSites.sight_clear(server.world.shape, eye, eye + sun * 160.0):
+		return false
+	for k in range(1, 48):
+		var c := Vector3i((eye + sun * (k * 0.5)).floor())
+		if c.y < WS.WORLD_HEIGHT and Blocks.is_solid(server.world.edits.get_block(c)):
+			return false
+	return true
+
+
+## Celui qu'il cherche a marché : il infléchit son chemin, sans à-coup.
+func _aim(t: float) -> void:
+	if _passes.is_empty() or t < flight.leaves() + DragonFlight.UP and not flight.rolling:
+		return
+	var moved := false
+	var fresh := {}
+	for i in _passes.size():
+		var p := _by_key(_passes[i]["key"])
+		if p == null:
+			continue
+		var before: Array = _seen_at.get(p.key, [p.position, clock - 1.0])
+		_seen_at[p.key] = [p.position, clock]
+		var speed: Vector3 = (p.position - before[0]) / maxf(clock - before[1], 0.1)
+		speed.y = 0.0
+		if speed.length() > 12.0: # rentré chez lui d'un coup, pas en courant
+			speed = Vector3.ZERO
+		var left := float(_passes[i]["t"]) - t
+		var there := p.position + speed * clampf(left, 0.0, 6.0)
+		fresh[p.key] = there
+		if i == 0:
+			if left < 2.5:
+				return
+			moved = there.distance_to(_passes[i]["at"]) > maxf(WS.GREAT_AIM_SLACK, left * flight.route.speed * WS.GREAT_AIM_PART)
+	if not moved:
+		return
+	var stops := []
+	for s: Dictionary in _stops:
+		stops.append({"key": s["key"], "at": fresh.get(s["key"], s["at"])} if s.has("at") else s)
+	var ahead := 1.0
+	var way := flight.way_at(t + ahead)
+	var from := {"pos": flight.position_at(t + ahead), "yaw": atan2(-way.x, -way.z), "rolling": true}
+	var route: GreatRoute = doing[GreatBeasts.DRAGON]["route"]
+	var place := route.transform_at(clock)
+	var shape := server.world.shape
+	var start := clock + ahead
+	var time := server.world_time + ahead / WS.DAY_LENGTH
+	var limit := minf((WS.GREAT_ROUND_TO - DayCycle.phase(server.world_time)) * WS.DAY_LENGTH, WS.GREAT_ROUND_MOST - (clock - _left_at)) - ahead
+	var built := _is_built.bind(server.world.edits)
+	var def := GreatBeasts.beast(GreatBeasts.DRAGON)
+	var into := {}
+	_planned = into
+	_planning = WorkerThreadPool.add_task(func() -> void:
+		into.merge(DragonRound.plan(shape, from, place, start, time, stops, limit, built, def["speed"], def["turn"]))
+		into["to"] = place, true, "Vol du dragon, la suite")
+
+
+## Il se couche ; qui se trouvait là a sa place à côté.
+func _land() -> void:
+	flight = null
+	_next = {}
+	_passes = []
+	_stops = []
+	if _new_nest != null:
+		_dragon()["nest"] = [_new_nest.x, _new_nest.y, _new_nest.z]
+		_new_nest = null
+		store_file()
+	_rest(GreatBeasts.DRAGON, (doing[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0])
+	_put_down_riders(ROOM_TEXT, true)
+	_tell(GreatBeasts.DRAGON)
 
 
 ## Liste de `count` entiers du champ `field` de `key`, dans le monde ; sinon null.
@@ -470,6 +813,8 @@ func _physics_process(delta: float) -> void:
 			_watch_waking()
 		elif not is_awake():
 			_watch_sleep()
+		else:
+			_watch_flights()
 
 
 ## Change ce que fait `key`, et le dit à chacun.
@@ -492,7 +837,8 @@ func _send(state: Dictionary) -> void:
 func entry(key: String) -> Dictionary:
 	var d: Dictionary = doing[key]
 	var scene: Variant = waking.to_network() if key == GreatBeasts.DRAGON and waking != null else null
-	return {"scene": scene, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
+	var way: Variant = flight.to_network() if key == GreatBeasts.DRAGON and flight != null else null
+	return {"scene": scene, "flight": way, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
 		"passengers": d["passengers"]}
 
 

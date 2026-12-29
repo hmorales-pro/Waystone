@@ -51,8 +51,17 @@ func receive(state: Dictionary) -> void:
 		beasts.erase(key)
 		return
 	var on: Variant = state.get("passengers")
+	var before: Dictionary = beasts.get(key, {})
 	beasts[key] = {"activity": GreatRoute.activity_of(state.get("activity")), "route": route, "passengers": on if on is Array else [],
-		"scene": DragonWaking.from_network(state.get("scene"))}
+		"scene": DragonWaking.from_network(state.get("scene")), "flight": null, "next": null}
+	var way := DragonFlight.from_network(state.get("flight"))
+	var old: DragonFlight = before.get("flight")
+	# Un chemin refait en plein vol prend la suite à son heure, pas avant.
+	if way != null and way.rolling and old != null and clock.time < way.start:
+		beasts[key]["flight"] = old
+		beasts[key]["next"] = way
+	else:
+		beasts[key]["flight"] = way
 
 
 func _set_clock(v: Variant) -> void:
@@ -64,6 +73,10 @@ func _process(delta: float) -> void:
 	clock.step(delta)
 	if world == null or player == null or not beasts.has(GreatBeasts.DRAGON):
 		return
+	var d: Dictionary = beasts[GreatBeasts.DRAGON]
+	if d.get("next") != null and clock.time >= (d["next"] as DragonFlight).start:
+		d["flight"] = d["next"]
+		d["next"] = null
 	_keep_nest()
 	_keep_actor()
 	if actor != null:
@@ -75,6 +88,9 @@ func place(key: String) -> Variant:
 	if not beasts.has(key):
 		return null
 	var scene: DragonWaking = beasts[key]["scene"]
+	var flight: DragonFlight = beasts[key]["flight"]
+	if flight != null:
+		return flight.transform_at(clock.time)
 	return scene.transform_at(clock.time) if scene != null else (beasts[key]["route"] as GreatRoute).transform_at(clock.time)
 
 
@@ -87,7 +103,7 @@ func is_awake() -> bool:
 
 ## Couché à son nid : il porte, il arrête, il se vise.
 func is_lying() -> bool:
-	if nest == null or _body == null or not beasts.has(GreatBeasts.DRAGON):
+	if nest == null or _body == null or not beasts.has(GreatBeasts.DRAGON) or beasts[GreatBeasts.DRAGON]["flight"] != null:
 		return false
 	var scene: DragonWaking = beasts[GreatBeasts.DRAGON]["scene"]
 	return scene == null or clock.time - scene.start < DragonWaking.STIR
@@ -124,6 +140,11 @@ func touch_text() -> String:
 ## Le relevé de son dos se fait à l'approche, son corps dès qu'il est prêt.
 func _keep_nest() -> void:
 	var at: Vector3 = (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0]
+	if nest != null and _laying < 0 and Vector2(at.x - nest.place.origin.x, at.z - nest.place.origin.z).length() > 0.1:
+		nest = null # il se couche ailleurs, maintenant
+		if _body != null:
+			_body.queue_free()
+			_body = null
 	if nest == null:
 		if Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length() > _view() or not world.is_ready_for_play():
 			return
@@ -151,7 +172,7 @@ func _view() -> float:
 
 
 func _keep_actor() -> void:
-	if actor != null or nest == null:
+	if actor != null or nest == null and beasts[GreatBeasts.DRAGON]["flight"] == null:
 		return
 	if _preparing < 0:
 		_preparing = WorkerThreadPool.add_task(DragonView.prepare.bind(VisualSettings.quality()), true, "Corps du dragon")

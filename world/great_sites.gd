@@ -129,7 +129,7 @@ static func eye_at(shape: WorldShape, stone: Vector3i, target: Vector3) -> Vecto
 static func stage(shape: WorldShape, stone: Vector3i, free := Callable(), eyes: Array[Vector3] = []) -> Dictionary:
 	var most := 0
 	var best := {}
-	var turn := _draw(shape, Vector2i(stone.x, stone.z)) % WS.GREAT_STAGE_SIDES
+	var turn := draw(shape, Vector2i(stone.x, stone.z)) % WS.GREAT_STAGE_SIDES
 	for r in range(WS.GREAT_PERCH_NEAR, WS.GREAT_PERCH_FAR + 1, WS.GREAT_PERCH_STEP):
 		for i in WS.GREAT_STAGE_SIDES:
 			var way := Vector2.from_angle(TAU * (i + turn) / WS.GREAT_STAGE_SIDES)
@@ -160,6 +160,26 @@ static func stage(shape: WorldShape, stone: Vector3i, free := Callable(), eyes: 
 			if sees(shape, stone, pos):
 				return {"pos": pos, "lands": false}
 	return {}
+
+
+## Où il se couche le soir près de `stone` : un replat libre, en vue d'elle s'il se peut ;
+## (-1, -1, -1) : rien.
+static func perch(shape: WorldShape, stone: Vector3i, free := Callable()) -> Vector3i:
+	var out := -Vector3i.ONE
+	var turn := draw(shape, Vector2i(stone.x, stone.z)) % WS.GREAT_STAGE_SIDES
+	for r in range(WS.GREAT_PERCH_NEAR, WS.GREAT_PERCH_FAR + 1, WS.GREAT_PERCH_STEP):
+		for i in WS.GREAT_STAGE_SIDES:
+			var way := Vector2.from_angle(TAU * (i + turn) / WS.GREAT_STAGE_SIDES)
+			var at := Vector2i(roundi(stone.x + way.x * r), roundi(stone.z + way.y * r))
+			var ground := flat_ground(shape, at, WS.GREAT_NEST_HALF, WS.GREAT_NEST_DROP)
+			if ground.x < 0 or has_tree(shape, at, WS.GREAT_NEST_HALF + 1) or not _is_free(free, at, WS.GREAT_NEST_HALF):
+				continue
+			var spot := Vector3i(at.x, ground.y, at.y)
+			if sees(shape, stone, Vector3(spot) + Vector3(0.5, WS.GREAT_NEST_TOP, 0.5)):
+				return spot
+			if out.x < 0:
+				out = spot
+	return out
 
 
 ## La pierre elle-même est-elle entre cet œil et lui ?
@@ -316,8 +336,8 @@ static func mooring(shape: WorldShape, spawn: Vector3, way: PackedVector2Array) 
 
 ## Cap (radians) d'une créature qui dort là.
 static func facing(shape: WorldShape, at: Vector2i) -> float:
-	return TAU * (_draw(shape, at) % 64) / 64.0
+	return TAU * (draw(shape, at) % 64) / 64.0
 
 
-static func _draw(shape: WorldShape, at: Vector2i) -> int:
+static func draw(shape: WorldShape, at: Vector2i) -> int:
 	return WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.GREAT_SALT), at.x, at.y)

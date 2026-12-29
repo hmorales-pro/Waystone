@@ -16,6 +16,11 @@ var shed := 0.0
 var vein := 0.0
 
 var _asleep: DragonPose
+var _curled: DragonBody # son corps roulé, là où il se couche
+var _left: DragonPose # roulé, là d'où il est parti
+var _flight: DragonFlight
+var _off := Transform3D.IDENTITY # ce qui reste d'un écart, effacé peu à peu
+var _where := Transform3D.IDENTITY
 var _landed: DragonPose
 var _bowed: DragonPose
 var _scene: DragonWaking
@@ -35,7 +40,7 @@ func _ready() -> void:
 	view.dress(field.world.relief.allure if field.world.relief != null else Allure.new())
 	view.set_fineness(VisualSettings.quality(), false)
 	add_child(view)
-	_asleep = DragonPose.asleep(field.nest.body)
+	_curl()
 	_flakes = _particles(70, 3.4, Vector3(4.5, 0.6, 4.5), 0.34, [Color("7fa436"), Color("a9bf4e"), Color("5f8431")])
 	_gust = _particles(46, 2.2, Vector3(3.5, 0.2, 3.5), 0.2, [Color("a8c45a"), Color("d8d28a"), Color("f3e7c4")])
 	_gust.direction = Vector3.UP
@@ -43,6 +48,17 @@ func _ready() -> void:
 	_gust.initial_velocity_min = 3.0
 	_gust.initial_velocity_max = 6.5
 	_gust.gravity = Vector3(0, -3.0, 0)
+
+
+## Sa pose roulée suit le sol où il se couche ; loin de nous, un sol plat suffit.
+func _curl() -> void:
+	var body := field.nest.body if field.nest != null else (_curled if _curled != null else DragonBody.asleep())
+	if body != _curled:
+		_left = _asleep
+		_curled = body
+		_asleep = DragonPose.asleep(body)
+		if _left == null:
+			_left = _asleep
 
 
 ## Mottes de mousse et brins d'herbe : de petites feuilles mates, tournoyantes.
@@ -108,8 +124,25 @@ func play(now: float, delta: float) -> void:
 		_scene = scene
 	var pose: DragonPose
 	var open := 0.0
-	var garden := field.nest.body.garden_at()
-	if scene != null:
+	_curl()
+	var garden := _curled.garden_at()
+	var flight: DragonFlight = d.get("flight")
+	if flight != _flight:
+		if flight != null and flight.rolling and _flight != null: # son chemin plie : pas lui
+			_off = flight.transform_at(now).affine_inverse() * _where
+		elif flight == null:
+			_left = _asleep
+		_flight = flight
+	if flight != null:
+		_off = _off.interpolate_with(Transform3D.IDENTITY, 1.0 - exp(-delta * 1.5))
+		_where = flight.transform_at(now) * _off
+		transform = _where
+		var flown := _fly(flight, now - flight.start, delta)
+		pose = flown[0]
+		open = flown[1]
+		garden.y -= 26.0
+		_was_asleep = false
+	elif scene != null:
 		transform = scene.transform_at(now)
 		var played := _play_scene(scene, now - scene.start, delta)
 		pose = played[0]
@@ -117,7 +150,8 @@ func play(now: float, delta: float) -> void:
 		garden.y -= smoothstep(DragonWaking.STIR + 1.5, DragonWaking.STIR + 5.0, now - scene.start) * 26.0
 		_was_asleep = false
 	else:
-		transform = field.nest.place
+		_off = Transform3D.IDENTITY
+		transform = (d["route"] as GreatRoute).transform_at(now)
 		pose = _lying(d["activity"] != GreatRoute.Activity.ASLEEP, delta)
 	var eye := get_viewport().get_camera_3d()
 	if eye != null:
@@ -152,6 +186,36 @@ func _lying(awake: bool, delta: float) -> DragonPose:
 static func _blink(t: float, every: float, during: float) -> float:
 	var k := fposmod(t, every)
 	return sin(PI * k / during) if k < during else 0.0
+
+
+## Un vol, à `t` secondes de son départ : [pose, ailes ouvertes (0 à 1)].
+func _fly(f: DragonFlight, t: float, delta: float) -> Array:
+	var whole := f.duration()
+	var unroll := 1.0 if f.rolling else smoothstep(DragonFlight.STRETCH + 1.0, DragonFlight.LIFT - 0.5, t)
+	var home := smoothstep(whole - DragonFlight.SETTLE, whole - 0.4, t)
+	var way := (f.position_at(t + 0.3) - f.position_at(t)) / 0.3
+	var climb := clampf(0.16 + way.y * 0.05, 0.05, 0.5)
+	if not f.rolling:
+		climb = lerpf(0.5, climb, smoothstep(DragonFlight.LIFT + 1.0, DragonFlight.LIFT + 4.0, t))
+	var landing := smoothstep(whole - 7.0, whole - 5.0, t)
+	climb = lerpf(climb, 0.5, landing)
+	var pose := _asleep.copy() if home > 0.0 else _left.copy()
+	pose.breathe(0.5 - 0.5 * cos(TAU * _time / BREATH) * (1.0 - unroll))
+	if unroll > 0.0:
+		var up := DragonPose.flying()
+		_phase = fposmod(_phase + delta * lerpf(0.42, 0.95, smoothstep(0.1, 0.5, climb)), 1.0)
+		up.beat(_phase, climb)
+		up.sway(_time * 0.35, 0.06, 0.035)
+		pose.mix(up, unroll * (1.0 - home))
+	# Il s'étire : un long frisson, les oreilles d'abord.
+	var stretch := smoothstep(0.3, 1.2, t) * (1.0 - smoothstep(4.0, 5.5, t)) if not f.rolling else 0.0
+	pose.sway(_time * 1.6, 0.05 * stretch, 0.03 * stretch)
+	pose.v[DragonPose.EARS] += 0.35 + 0.5 * stretch * sin(_time * 7.0)
+	pose.v[DragonPose.EARS + 1] += 0.35 - 0.5 * stretch * sin(_time * 7.0)
+	eyes = move_toward(eyes, 0.85 * (1.0 - _blink(_time, 5.3, 0.35)), delta * 3.0)
+	shed = 1.0
+	vein = 1.0
+	return [pose, unroll * (1.0 - home)]
 
 
 ## La scène du réveil à `t` secondes : [pose, ailes ouvertes (0 à 1)].
