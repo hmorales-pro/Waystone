@@ -291,7 +291,10 @@ static func huis_a_bord(blocs: Dictionary, bois: OuvrageMesh) -> ArrayMesh:
 	for e: Array in portes:
 		_battant(l, bois, e, feux)
 	_volets(l, bois, murs, portes)
-	return _seuils(portes, lampes)
+	# Dans l'embrasure où l'on barre, pas de toile : elle cacherait le Passeur, à sa
+	# propre vue de derrière comme aux autres.
+	var barre := RaftShape.seat_cell_in(blocs) + Vector3i.UP
+	return _seuils(portes.filter(func(e: Array) -> bool: return e[0] != barre), lampes)
 
 
 static func calculer(t: Travail, shape: WorldShape, edits: ChunkEdits, c: Vector2i, allure: Allure, garde := 1.0) -> void:

@@ -29,6 +29,7 @@ func run() -> void:
 	t._test("radeau maison : où trouver de quoi tisser une voile", _test_where_fleece)
 	t._test("radeau maison : son chez-soi à bord, sur la carte", _test_map_home)
 	t._test("radeau maison : la barre voit par-dessus la cabane", _test_helm_view)
+	t._test("radeau maison : à la barre dans l'embrasure de sa porte, on se voit", _test_helm_in_doorway)
 	t._test("radeau maison : un pont sans jour, écume case par case", _test_deck_drawing)
 	t._test("radeau maison : toit commencé, toit chargé", _test_roof_drawing)
 	t._test("radeau maison : la couchette ne tourne pas, et ressemble à un lit", _test_bunk_drawing)
@@ -330,6 +331,38 @@ func _test_helm_view() -> void:
 		var view := Vector2(1280, 720)
 		var body := CameraRig.avatar_screen_rect(deg_to_rad(deg), true, view, WS.FP_VIEW_FOV, rise)
 		t.check(Rect2(Vector2.ZERO, view).intersects(body) and body.position.y > 0.0, "regard à %d° : le Passeur reste à l'image (%s)" % [deg, body])
+
+
+## Une cabane sur tout le pont : la place de la barre, qui ne se bâtit pas, en est la porte.
+func _test_helm_in_doorway() -> void:
+	var shape := RaftShape.original()
+	var refused: Array[Vector3i] = []
+	for y in [1, 2, 3]:
+		for x in WS.RAFT_WIDTH:
+			for z in WS.RAFT_LENGTH:
+				if y < 3 and x == 1 and z in [1, 2]:
+					continue # la pièce
+				var cell := Vector3i(x, y, z)
+				if shape.place_refusal(cell) != "":
+					refused.append(cell)
+					continue
+				var cells := shape.cells.duplicate()
+				cells[cell] = P
+				shape = RaftShape.of(cells)
+	t.check(refused == ([Vector3i(1, 1, 3), Vector3i(1, 2, 3)] as Array[Vector3i]) and shape.seat_cell == Vector3i(1, 0, 3), "murs et toit, sauf là où l'on barre (%s)" % [refused])
+	t._with_relief(true, func() -> void:
+		var bare := _drawn(shape.cells)
+		var fitted := _drawn(shape.cells)
+		var sills := VisualSettings.allure().huis_a_bord(shape.cells, fitted)
+		t.check(fitted.p0.size() > bare.p0.size(), "la porte peinte est là")
+		var body := shape.seat - RaftShape.OFFSET
+		var eye := body + CameraRig.free_camera(WS.RAFT_HELM_PITCH, true).origin
+		var painted := sills.get_faces() if sills != null else PackedVector3Array()
+		var hidden := 0
+		for up: float in [0.4, 0.8, 1.2, 1.6]:
+			for i in range(0, painted.size(), 3):
+				hidden += int(Geometry3D.segment_intersects_triangle(eye, body + Vector3.UP * up, painted[i], painted[i + 1], painted[i + 2]) != null)
+		t.check(hidden == 0, "rien de peint entre la caméra et le barreur (%d endroits sur 4 cachés)" % hidden))
 
 
 # --- Dessin ------------------------------------------------------------------------------
