@@ -1337,7 +1337,8 @@ herbiers de 1,5 à 14 blocs d'eau, grandes algues dès 4, coraux de 2 à 22 ; da
 galets, nénuphars. Du décor : ni bloc, ni collision, ni visée, ni message, ni sauvegarde, et rien à deux
 cases de ce qu'on bâtit ou creuse. Debout sur un pont, on devine le jardin par 3 à 6 blocs d'eau, à
 l'endroit même où sont ses brins : la surface lit le jardin au point du fond que l'on voit (`au_fond`,
-`eau.gdshader`), pas à sa verticale. Le soir et au petit jour, le sable vu sous l'eau se teinte de mer
+`eau.gdshader`), pas à sa verticale ; en rasant, où l'on ne voit plus au travers, sa nappe se fond
+dans l'eau (`raide`) : découpée net, elle tachait la mer. Le soir et au petit jour, le sable vu sous l'eau se teinte de mer
 (`braise`, `relief.gdshader`) : sa lumière rousse sous une eau verte ferait du gris.
 
 « L'œil est-il sous l'eau ? » n'a qu'une réponse, `UnderwaterTint.is_under` : une case d'eau, ou celle d'un

@@ -87,21 +87,23 @@ void fragment() {
 	c *= mix(vec3(0.89, 0.94, 0.98), vec3(1.08, 1.07, 1.04), ton);
 	// Un jardin au fond : une nappe plus sombre, qui se lit de loin. Elle se lit au point du
 	// fond que l'on voit à travers la surface, pas à sa verticale : à côté des vrais brins,
-	// on verrait chaque jardin deux fois. Au ras de l'eau (0,30) on ne voit plus au travers :
-	// chercher plus loin n'y ferait que hacher la nappe.
+	// on verrait chaque jardin deux fois. En rasant, on ne voit plus au travers : elle se
+	// fond dans l'eau, sans bord ni découpe de brosse, sinon la mer serait tachée.
 	float jardin = 0.0;
 	float vu = dans * (1.0 - smoothstep(5.0, 10.0, prof)); // assez peu d'eau pour y voir
 	if (vu > 0.0) {
-		vec2 biais = vue.xz / (max(vue.y, 0.30) * peint_carte.z);
+		float raide = smoothstep(0.24, 0.58, vue.y);
+		vec2 biais = vue.xz / (max(vue.y, 0.34) * peint_carte.z);
 		float plus_loin = max(-textureLod(carte, clamp(uv - biais * prof, 0.002, 0.998), 0.0).r, 0.0);
-		float touche_ = prof * prof / max(2.0 * prof - plus_loin, 0.4 * prof + 0.001); // le fond monte ou descend d'ici là
+		float touche_ = prof * prof / max(2.0 * prof - plus_loin, 0.65 * prof + 0.001); // le fond monte ou descend d'ici là
 		vec2 au_fond = clamp(uv - biais * touche_, 0.002, 0.998);
 		vec4 fonds = ca_net(carte, au_fond, textureLod(carte, au_fond, 0.0));
-		jardin = smoothstep(0.30, 0.46, max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.8) + (fin - 0.5) * 0.45 + (a - 0.5) * 0.25) * vu;
-		float net_ = mix(0.65, 1.0, smoothstep(0.12, 0.40, vue.y)); // au loin, on le devine seulement
-		c = mix(c, vec3(0.030, 0.250, 0.215), jardin * 0.72 * net_);
+		float flou = mix(0.46, 0.08, raide);
+		float dense = max(ca_herbier(fonds), ca_massif(fonds) * (1.0 - ca_douce(fonds)) * 0.8) + ((fin - 0.5) * 0.45 + (a - 0.5) * 0.25) * raide;
+		jardin = smoothstep(0.38 - flou, 0.38 + flou, dense) * vu * mix(0.42, 1.0, raide);
+		c = mix(c, vec3(0.030, 0.250, 0.215), jardin * 0.72);
 		// Le sable nu, lui, réchauffe l'eau qui le couvre.
-		c = mix(c, vec3(0.640, 0.800, 0.560), (1.0 - jardin) * vu * smoothstep(0.6, 2.2, prof) * (1.0 - ca_douce(fonds)) * 0.30 * net_);
+		c = mix(c, vec3(0.640, 0.800, 0.560), (1.0 - jardin) * vu * smoothstep(0.6, 2.2, prof) * (1.0 - ca_douce(fonds)) * 0.30 * mix(0.65, 1.0, raide));
 	}
 	// Dos des vagues : quelques longues touches claires, fondues, de près.
 	float crete = smoothstep(0.54, 0.74, b1 * 0.86 + b2 * 0.14) * w1;
