@@ -160,6 +160,10 @@ La caméra reste libre : c'est un moment qu'on regarde, pas une scène imposée.
 | Sa pierre est déjà allumée (monde existant) | même condition : il se réveille à la prochaine visite de jour |
 | Personne ne revient de jour pendant trois jours, ou la Pierre-Mère s'embrase avant lui | il se réveille seul, sans la scène ; chacun a quand même sa première ombre |
 | Les pierres de chemin sont coupées dans ce monde | nid sur le replat libre le plus proche de l'arrivée ; il se réveille quand un joueur vient à 48 blocs du nid, de jour |
+| Tout le monde s'en va avant qu'il ait ouvert les yeux | il rentre et se rendort ; la scène entière recommence à la prochaine visite de jour. Rien n'est noté |
+| On a bâti à son nid (règle éteinte un temps, ou lui couché ailleurs) | il ne se couche jamais dans ce qu'on a posé, et n'y touche pas : il s'en trouve un autre. Ce qu'on a bâti tout contre lui ne le gêne pas |
+| On bâtit là où il va se coucher | refusé tant qu'il est en l'air : « le dragon va se coucher là » |
+| On quitte la partie dans son nid vide, et on la rouvre : il y dort | on se retrouve debout à côté de lui. Quittée sur son dos, on y est encore |
 | Quelqu'un est debout sur lui quand il doit bouger | il s'étire 5 s, puis le pose doucement au sol, sans chute comptée |
 | Un totem dont la zone toucherait le nid | refusé, comme près d'une pierre : « trop près d'un rocher qui respire ». Seulement là. |
 | Une base à moins de 48 blocs du nid | permise. S'il dort encore, il reste. Éveillé, il **déménage en volant**, pendant une ronde : c'est beau à voir, rien à cacher |
@@ -204,7 +208,7 @@ Il n'a **aucune collision**. Si quelqu'un est à 2 blocs du prochain pas, il gar
 ### 3.4 Seul et à plusieurs
 
 - Le réveil, l'abord et la marche sont **les mêmes pour tous** au même instant ; la rencontre, la page, la confiance et la première ombre sont à chacun.
-- Un joueur arrivé plus tard n'a pas le réveil du dragon : on ne rejoue pas un moment partagé. Il a son premier passage d'ombre et ses rencontres, l'îlot endormi, et sa première nuit avec le géant.
+- Un joueur arrivé plus tard n'a pas le réveil du dragon : on ne rejoue pas un moment partagé. Il a sa page dès qu'il le voit éveillé, ou que son ombre lui passe dessus, son premier passage d'ombre et ses rencontres, l'îlot endormi, et sa première nuit avec le géant.
 
 ---
 
@@ -534,7 +538,7 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - (nid gardé contre une base nouvelle : fait en G3.)
 
 **G3 fait au 28 décembre 2026, à montrer avant G4** :
-- le corps articulé (`client/great/dragon_pose.gd`, `dragon_mesh.gd`, 3 636, 5 200 et 8 000 triangles environ, 1 303 au loin) ; endormi, une seule définition de son corps (`core/dragon_body.gd`) et un relevé de son dos (`core/dragon_nest.gd`) pour marcher, viser, refuser, à moins de 0,3 bloc du dessin sur neuf points sur dix ;
+- le corps articulé (`client/great/dragon_pose.gd`, `dragon_mesh.gd`, 3 600, 5 200 et 8 000 triangles environ, 1 530 au loin, yeux compris) ; endormi, une seule définition de son corps (`core/dragon_body.gd`) et un relevé de son dos (`core/dragon_nest.gd`) pour marcher, viser, refuser, à moins de 0,3 bloc du dessin sur neuf points sur dix ;
 - la scène (`core/dragon_waking.gd`, pure, envoyée avec l'état de la créature) : il se pose là où **les présents** le voient, tête levée, pierre et arbres comptés, à 14 blocs d'eux au moins, et n'ouvre les yeux que lorsqu'on se tourne vers lui (9 s d'attente au plus) ;
 - différences avec ce plan : en vol d'arrivée il monte plus haut que son nid si la vue de la pierre le demande (52 blocs au plus) ; deux finesses seulement (de près, au loin), pas de version à 160 triangles ; l'onglet « Créatures » n'apparaît qu'avec une première page, pas avec un indice ; éveillé, il reste couché à son nid (G4 le fera voler) ; le réveil quand la Pierre-Mère s'embrase la première suit la règle des trois jours, sans cas à part ;
 - outils : `tools/creatures/dragon_banc.gd` (ses poses), `tools/creatures/reveil.gd` (la scène vue par un joueur, à pas fixe ; `--nid` : à son nid, et l'on y grimpe) ;
@@ -544,10 +548,11 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - un vol, `core/dragon_flight.gd` (pur, envoyé dans `receive_great`, champ `flight`) ; où passer, dans quel ordre, à quelle hauteur, `core/dragon_round.gd` (pur, dans un fil : 0,2 s au plus) ; quand, `server/great_keeper.gd` (« Ses vols ») ; à regarder par `tools/creatures/ronde.gd` ; tests `tests/great_flight_tests.gd` ;
 - **l'ombre à 4 blocs au plus** de chaque joueur immobile (24 mondes, huit joueurs dispersés servis en 4 rondes au plus). Qui marche : il infléchit son chemin en vol, au plus une fois par seconde, jusqu'à 2,5 s avant de passer. Un demi-tour juste à cet instant la fait manquer : il revient le lendemain, trois essais en tout ;
 - **écart avec le §3.1** : 150 s et 15 h 30 valent pour le dernier passage d'ombre, pas pour son retour. Un joueur à plus de 800 blocs du nid n'aurait sinon jamais eu son ombre ; il rentre alors en 245 s au plus. Sa promenade à lui, elle, tient en 150 s ;
-- la première ombre est gardée dans le champ `great` du joueur (`shadow`, ou `shadow_tries`) et se dit une fois : « Une grande ombre passe sur toi. Lève les yeux. » **Pas de fait dans le carnet** : la page du dragon parle de son réveil, que ce joueur n'a peut-être pas vu ; à revoir avec les rencontres (G7) ;
+- la première ombre est gardée dans le champ `great` du joueur (`shadow`, ou `shadow_tries`) et se dit une fois : « Une grande ombre passe sur toi. Lève les yeux. » Elle donne la page du dragon à qui ne l'a pas, sans fait de plus dans le carnet ;
 - le soir, entre 17 h 30 et 20 h, il va se coucher à 14-40 blocs de la pierre rallumée la plus proche d'un joueur, la tête vers elle, et rentre au matin. La place n'est pas sauvegardée : un monde rouvert la nuit le montre à son nid ;
 - une base à 48 blocs ou moins du nid : à la ronde suivante, il finit dans un autre nid ; rien n'est écrit avant qu'il y soit couché. Aucun autre nid : il reste, et l'on cherche de nouveau le lendemain ;
 - au-dessus de l'eau, qui ne reçoit pas les ombres, la sienne est peinte dans `eau.gdshader` (`Allure.ombre_en_vol`) : elle glisse sur les vagues et rejoint celle du sable ; vue d'un radeau, en `basse` aussi ;
+- relu à trois le 29 décembre, corrigé : le chemin refait en vol n'arrivait pas chez les joueurs ; le relevé du sol quand il se couche se fait rang par rang (un rang par pas de physique), et la première image de lui se prépare derrière le voile de l'arrivée ; il ne se couche pas sur les rochers d'un filon ; un monde rouvert à midi et demi ou le soir l'attend tant que personne n'est arrivé ; à l'image, ses paupières ferment vraiment en `basse`, ses yeux se voient de loin, le jardin de son creux est dessiné tant qu'il est couché, et la caméra de dos s'arrête contre lui ;
 - pas vérifié : à deux vrais ordinateurs, la fluidité sur un vrai Mac, le style blocs à l'écran (la direction du soleil y est testée).
 
 **G2 fait au 29 décembre 2026** :
@@ -567,7 +572,9 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - la mousse le recouvre : une butte que rien ne distingue. **Elle arrête le joueur**, chez lui seulement, à flanc droit, comme un rocher de filon ; debout, il n'arrête personne ;
 - ses lucioles (`essaim.gdshader`) tournent autour des quatre plus proches au plus.
 
-Reste avant de l'ouvrir : `MET_HERE`, les mots de l'option (« une très grande bête »), sa page du carnet relue ; son pas ne s'entend pas (jalon 12) ; les feuilles ne s'écartent pas sur son passage ; on peut encore prendre ou poser un bloc à travers sa butte.
+Reste avant de l'ouvrir : `MET_HERE`, les mots de l'option (« une très grande bête »), sa page du carnet relue ; son pas ne s'entend pas (jalon 12) ; les feuilles ne s'écartent pas sur son passage. Pas vérifié : la fluidité sur un vrai ordinateur, deux vrais ordinateurs, le moteur Compatibility.
+
+Vu par deux programmes (`tools/run_net_test.sh`, « 8 géant ») : une nuit, sa marche, son arrêt devant l'invité, son repos ; places, pose et horloges comparées. Sa butte arrête la visée et ne reçoit aucun bloc, chez le joueur seulement, comme un rocher de filon ; debout, il n'arrête que la caméra de dos (`GiantPose.volumes`).
 
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 attendent la fin des transports.
 

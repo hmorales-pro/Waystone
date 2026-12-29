@@ -67,6 +67,19 @@ static func is_in_mound(p: Vector3, margin := 1.0) -> bool:
 	return ((p - MOUND_AT) / (MOUND * margin)).length_squared() < 1.0
 
 
+## Où le rayon touche la butte, INF sinon (dans son repère ; `dir` de longueur 1).
+static func mound_ray(from: Vector3, dir: Vector3, length: float) -> float:
+	var o := (from - MOUND_AT) / MOUND
+	var d := dir / MOUND
+	var a := d.length_squared()
+	var b := o.dot(d)
+	var root := b * b - a * (o.length_squared() - 1.0)
+	if root < 0.0:
+		return INF
+	var at := (-b - sqrt(root)) / a
+	return at if at >= 0.0 and at <= length else INF
+
+
 static func mound_wall() -> ConvexPolygonShape3D:
 	var points := PackedVector3Array()
 	for k in 14:

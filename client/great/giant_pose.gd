@@ -115,6 +115,41 @@ func bones() -> Array[Transform3D]:
 	return out
 
 
+## Son corps en quelques formes simples, pour la caméra : [d'où, jusqu'où, rayon], dans son repère.
+func volumes() -> Array[Array]:
+	var b := bones()
+	var chest_at := b[CHEST]
+	var out: Array[Array] = [[b[PELVIS] * Vector3(0, -0.2, 0), chest_at * Vector3(0, 0.7, -0.3), 1.9],
+		[chest_at * Vector3(-0.9, 1.0, -0.6), chest_at * Vector3(0.9, 1.0, -0.6), 1.8], [b[HEAD] * Vector3(0, 0.05, -0.35), b[HEAD] * Vector3(0, 0.05, -0.35), 1.4]]
+	for f in 2:
+		out.append([b[THIGH + f * 3].origin, b[SHIN + f * 3].origin, 0.95])
+		out.append([b[SHIN + f * 3].origin, b[FOOT + f * 3] * Vector3(0, 0.45, 0), 0.75])
+		out.append([b[ARM + f * 3].origin, b[FORE + f * 3].origin, 0.95])
+		out.append([b[FORE + f * 3].origin, b[HAND + f * 3] * Vector3(0, 0, -0.5), 0.6])
+	return out
+
+
+## De `p` au plus proche de ces formes ; négatif : dedans.
+static func gap(shapes: Array[Array], p: Vector3) -> float:
+	var least := INF
+	for v in shapes:
+		least = minf(least, p.distance_to(Geometry3D.get_closest_point_to_segment(p, v[0], v[1])) - float(v[2]))
+	return least
+
+
+## Où le rayon entre dans ces formes, INF s'il n'y entre pas, ou s'il en part.
+static func ray(shapes: Array[Array], from: Vector3, dir: Vector3, length: float) -> float:
+	if gap(shapes, from) <= 0.0:
+		return INF
+	var along := 0.0
+	while along <= length:
+		var free := gap(shapes, from + dir * along)
+		if free < 0.02:
+			return along
+		along += free
+	return INF
+
+
 ## Entre les deux mains : là où se tiennent les lucioles.
 func cup() -> Vector3:
 	return (wrists[0] + wrists[1]) * 0.5 + Vector3(0, 0.55, -0.6)

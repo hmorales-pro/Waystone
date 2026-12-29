@@ -19,34 +19,54 @@ var body: DragonBody
 var _tops := PackedFloat32Array()
 var _floors := PackedFloat32Array()
 var _inverse := Transform3D.IDENTITY
+var _row := 0 # rang du sol qui reste à relever
 
 
-## `floor_at` : Callable(x, z) du monde -> hauteur du sol montré. Sur le fil principal.
+## Relevé d'un trait ; en jeu, `begin`, `survey` à chaque image, puis `lay` dans un fil.
 static func make(p_place: Transform3D, floor_at: Callable) -> DragonNest:
+	var n := begin(p_place)
+	while not n.survey(floor_at):
+		pass
+	n._curl()
+	return n
+
+
+static func begin(p_place: Transform3D) -> DragonNest:
 	var n := DragonNest.new()
 	n.place = p_place
 	n._inverse = p_place.affine_inverse()
 	n._floors.resize(SIDE * SIDE)
-	# Le sol se lit un point sur deux, le reste entre eux : il est uni à cette échelle.
-	for pass_ in 2:
-		for i in SIDE * SIDE:
-			var a := i % SIDE
-			var b := i / SIDE
-			var coarse := a % 2 == 0 and b % 2 == 0
-			if coarse and pass_ == 0:
-				var p := p_place * Vector3(a * STEP - HALF, 0, b * STEP - HALF)
-				var y: float = floor_at.call(p.x, p.z)
-				n._floors[i] = (y if is_finite(y) else p_place.origin.y) - p_place.origin.y
-			elif not coarse and pass_ == 1:
-				var a0 := a - a % 2
-				var b0 := b - b % 2
-				n._floors[i] = (n._floors[b0 * SIDE + a0] + n._floors[(b0 + b % 2 * 2) * SIDE + a0 + a % 2 * 2]) * 0.5
-	n.body = DragonBody.asleep(n.ground)
 	return n
 
 
-## Relève le dos ; ne lit que ce que `make` a gardé.
+## Relève un rang de sol, sur le fil principal ; vrai une fois au bout. Un point sur deux,
+## le reste entre eux : il est uni à cette échelle. `floor_at` : Callable(x, z) du monde ->
+## hauteur du sol montré.
+func survey(floor_at: Callable) -> bool:
+	if _row < SIDE:
+		for a in range(0, SIDE, 2):
+			var p := place * Vector3(a * STEP - HALF, 0, _row * STEP - HALF)
+			var y: float = floor_at.call(p.x, p.z)
+			_floors[_row * SIDE + a] = (y if is_finite(y) else place.origin.y) - place.origin.y
+		_row += 2
+	return _row >= SIDE
+
+
+func _curl() -> void:
+	for i in SIDE * SIDE:
+		var a := i % SIDE
+		var b := i / SIDE
+		if a % 2 == 1 or b % 2 == 1:
+			var a0 := a - a % 2
+			var b0 := b - b % 2
+			_floors[i] = (_floors[b0 * SIDE + a0] + _floors[(b0 + b % 2 * 2) * SIDE + a0 + a % 2 * 2]) * 0.5
+	body = DragonBody.asleep(ground)
+
+
+## Relève le dos ; ne lit que ce que `survey` a gardé.
 func lay() -> DragonNest:
+	if body == null:
+		_curl()
 	var tops := PackedFloat32Array()
 	tops.resize(SIDE * SIDE)
 	for i in SIDE * SIDE:
@@ -88,6 +108,15 @@ func top_at(x: float, z: float) -> float:
 	return place.origin.y + t if t > ground(l.x, l.z) + LEAST else -INF
 
 
+## Le point `p` (monde) est-il dans son corps ? Sous le sol qui le porte, non : on peut y
+## avoir une galerie.
+func fills(p: Vector3) -> bool:
+	if p.y >= top_at(p.x, p.z):
+		return false
+	var l := _inverse * p
+	return l.y > ground(l.x, l.z) - 0.5
+
+
 ## Le bloc `cell` est-il à lui : dans son corps, ou jusqu'à WS.GREAT_KEEP_BELOW blocs sous
 ## le sol qui le porte ?
 func keeps(cell: Vector3i) -> bool:
@@ -107,11 +136,17 @@ func ray(from: Vector3, dir: Vector3, length: float) -> float:
 		return INF
 	var d := 0.0
 	while d <= length:
-		var p := from + dir * d
-		if p.y < top_at(p.x, p.z):
+		if fills(from + dir * d):
 			return d
 		d += RAY_STEP
 	return INF
+
+
+## Le bloc `cell` est-il là où il s'étendrait, couché en `at` ? Tant qu'il vole, rien ne s'y
+## prend ni ne s'y pose ; où l'on a bâti avant, il ne vient pas (GreatKeeper.is_bed_free).
+static func awaits(at: Vector3, cell: Vector3i) -> bool:
+	return cell.y >= at.y - WS.GREAT_NEST_DROP_MOST - WS.GREAT_KEEP_BELOW \
+		and Vector2(cell.x + 0.5 - at.x, cell.z + 0.5 - at.z).length() <= WS.GREAT_NEST_HALF + 0.5
 
 
 ## Colonnes qu'il couvre : aucune base ne les prend.

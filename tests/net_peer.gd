@@ -165,6 +165,27 @@ const RIDDLE_LAG := 5.0
 ## Où le client se met pour le nourrir, et où il s'arrête devant la pierre (blocs).
 const RIDDLE_BESIDE := 1.8
 const RIDDLE_STOP := 3.0
+## Le dragon, à deux (--role=dragon_host / dragon_client), dans un monde neuf où l'option est
+## cochée : la graine de l'essai du dragon ; le matin où il se réveille ; ce que le client en
+## a vu, [horloge, x, y, z] par relevé ; de combien de blocs il peut s'écarter de l'hôte ; et
+## combien de fois TIMEOUT_MS attendre un vol.
+const WORLD_DRAGON := "__test_reseau_dragon"
+const DRAGON_SEED := DragonTrial.SEED
+const DRAGON_FILE := "user://__test_reseau_dragon.json"
+const DRAGON_MORNING := 2.4
+const DRAGON_EVERY := 0.2
+const DRAGON_GAP := 1.0
+const DRAGON_PATIENCE := 4
+## Le géant de mousse, à deux (--role=giant_host / giant_client) : la graine de son essai, dans
+## un monde neuf ; ce que le client en a vu, [horloge, x, y, z, penché, assis, heure de
+## l'ordinateur] par relevé ; à combien de blocs de lui l'hôte dépose le client, et où il
+## l'emmène ensuite ; de combien de secondes les deux horloges peuvent s'écarter, une fois
+## rattrapé, sans à-coup, le retard pris en chargeant (la seconde moitié des relevés).
+const WORLD_GIANT := "__test_reseau_geant"
+const GIANT_FILE := "user://__test_reseau_geant.json"
+const GIANT_BESIDE := 8.0
+const GIANT_AWAY := 40.0
+const GIANT_LAG := 0.3
 ## Dit par chaque hôte quand son monde est prêt : tools/run_net_test.sh lance alors
 ## le client (à tenir d'accord avec lui).
 const CLIENT_AWAITED := "client attendu"
@@ -430,12 +451,20 @@ func _run() -> void:
 		await _run_riddle_host()
 	elif _role == "riddle_client":
 		await _run_riddle_client()
+	elif _role == "dragon_host":
+		await _run_dragon_host()
+	elif _role == "dragon_client":
+		await _run_dragon_client()
+	elif _role == "giant_host":
+		await _run_giant_host()
+	elif _role == "giant_client":
+		await _run_giant_client()
 	elif _role == "version_host":
 		await _run_version_host()
 	elif _role == "version_client":
 		await _run_version_client()
 	else:
-		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, riddle_host, riddle_client, version_host ou version_client attendu")
+		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, riddle_host, riddle_client, dragon_host, dragon_client, giant_host, giant_client, version_host ou version_client attendu")
 
 
 func _start_game() -> Player:
@@ -2402,6 +2431,315 @@ func _bring(p: ServerPlayer, at: Vector3, player: Player) -> void:
 		return
 	await _until(player, _after(1.0))
 	await _until(player, here)
+
+
+## Le dragon, à deux : l'annonce de l'option à chacun, son réveil devant les deux, puis sa
+## ronde pendant que le client marche : son chemin se refait en vol, et le client le voit là
+## où il est chez l'hôte.
+func _run_dragon_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_DRAGON))
+	_remove_files([DRAGON_FILE])
+	if _session.start_host(WORLD_DRAGON, DRAGON_SEED, PORT) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	_session.options = {WS.RULE_GREAT_BEASTS: true} # comme un monde neuf commencé au menu
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	var server: GameServer = _game.server
+	var great := server.great_keeper
+	if great == null or not await _until_alone(func() -> bool: return great.status == GreatKeeper.Status.ACTIVE and great.nest != null):
+		return _fail("pas de dragon dans ce monde neuf")
+	if not _card_seen(_game.GREAT_NOTICE_TITLE):
+		return _fail("l'option n'est pas annoncée à l'hôte")
+	var stone := great._stone()
+	if stone == null:
+		return _fail("le dragon n'a pas de pierre dans ce monde")
+	server.set_world_time(DRAGON_MORNING)
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	await _bring(me, _before_stone(server, stone, 1.0), player)
+	_log("le dragon dort, sa pierre aussi")
+	_log(CLIENT_AWAITED)
+	if not await _until_alone(func() -> bool: return server.players.size() == 2):
+		return _fail("le client n'est pas venu")
+	var guest: ServerPlayer = null
+	for id: int in server.players:
+		if id != WS.SERVER_PEER_ID:
+			guest = server.players[id]
+	if not await _until(player, func() -> bool: return guest.arrived):
+		return _fail("le client n'est pas arrivé")
+	await _bring(guest, _before_stone(server, stone, -1.0), player)
+	# Où il est chez l'hôte, à chaque image.
+	var clocks := PackedFloat64Array()
+	var places := PackedVector3Array()
+	var note := func() -> void:
+		var at := great.nest.place
+		if great.flight != null:
+			at = great.flight.transform_at(great.clock)
+		elif great.waking != null:
+			at = great.waking.transform_at(great.clock)
+		clocks.append(great.clock)
+		places.append(at.origin)
+	physics_frame.connect(note)
+	server.waystone_keeper.relight(stone.key, me)
+	if not await _until_later(player, func() -> bool: return great.is_awake() and great.waking == null):
+		return _fail("le dragon ne se réveille pas (scène : %s)" % [great.waking])
+	if not me.journal.has(Journal.GRANDES, GreatBeasts.DRAGON) or not guest.journal.has(Journal.GRANDES, GreatBeasts.DRAGON):
+		return _fail("son réveil n'est pas dans les deux carnets")
+	_log("réveillé devant les deux, noté dans les deux carnets")
+	var seen := {"last": null, "bends": -1}
+	server.set_world_time(floorf(server.world_time) + WS.GREAT_ROUND_FROM + 0.0005)
+	if not await _until_later(player, func() -> bool:
+			seen["bends"] += int(great.flight != seen["last"])
+			seen["last"] = great.flight
+			return guest.great.has("shadow") and me.great.has("shadow") and FileAccess.file_exists(DRAGON_FILE)):
+		return _fail("ronde pas finie : ombre de l'hôte %s, du client %s, %d chemins refaits" % [me.great, guest.great, seen["bends"]])
+	physics_frame.disconnect(note)
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(DRAGON_FILE))
+	var worst := 0.0
+	var moved := 0.0
+	var count := 0
+	for r: Array in read["seen"]:
+		var i := clocks.bsearch(float(r[0]))
+		if i <= 0 or i >= clocks.size():
+			continue
+		var part := (float(r[0]) - clocks[i - 1]) / maxf(clocks[i] - clocks[i - 1], 1e-6)
+		var here := places[i - 1].lerp(places[i], part)
+		worst = maxf(worst, here.distance_to(Vector3(r[1], r[2], r[3])))
+		moved = maxf(moved, here.distance_to(great.nest.place.origin))
+		count += 1
+	_log("%d relevés comparés, %d chemins refaits en vol, écart %.2f bloc au plus" % [count, seen["bends"], worst])
+	if count < 100 or moved < 60.0 or seen["bends"] < 1 or worst > DRAGON_GAP:
+		return _fail("le client ne voit pas le dragon là où il est")
+	_log("dragon : RÉUSSI")
+	_remove_files([DRAGON_FILE]) # le client s'en va quand il ne le voit plus
+	await _until_alone(func() -> bool: return root.multiplayer.get_peers().is_empty())
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_DRAGON))
+	quit(0)
+
+
+func _run_dragon_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (dragon)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (dragon)")
+	var field: GreatField = _game.great_field
+	if field == null or field.place(GreatBeasts.DRAGON) == null or field.is_awake():
+		return _fail("le dragon endormi n'est pas arrivé avec le monde")
+	if not _card_seen(_game.GREAT_NOTICE_TITLE):
+		return _fail("l'option n'est pas annoncée au client")
+	var seen := []
+	var since := [0.0]
+	var note := func() -> void:
+		since[0] += 1.0 / Engine.physics_ticks_per_second
+		if since[0] < DRAGON_EVERY:
+			return
+		since[0] = 0.0
+		var at: Vector3 = (field.place(GreatBeasts.DRAGON) as Transform3D).origin
+		seen.append([field.clock.time, at.x, at.y, at.z])
+	if not await _until_later(player, func() -> bool: return field.beasts[GreatBeasts.DRAGON]["scene"] != null):
+		return _fail("son réveil n'arrive pas au client")
+	physics_frame.connect(note)
+	if not await _until_later(player, func() -> bool: return field.is_awake() and field.beasts[GreatBeasts.DRAGON]["scene"] == null):
+		return _fail("il ne finit pas de se réveiller chez le client")
+	if not _game.journal.has(Journal.GRANDES, GreatBeasts.DRAGON):
+		return _fail("pas de page du dragon chez le client")
+	if not await _until_later(player, func() -> bool: return field.beasts[GreatBeasts.DRAGON]["flight"] != null):
+		return _fail("sa ronde n'arrive pas au client")
+	_log("réveil vu en entier, le voilà en vol")
+	# Il marche : le chemin de l'ombre doit se refaire jusqu'à lui.
+	player.flying = true
+	player.collision_mask = 0
+	var way := Vector2(WS.WORLD_SIZE * 0.5 - player.global_position.x, WS.WORLD_SIZE * 0.5 - player.global_position.z).normalized() * 100.0
+	if not await _until_later(player, func() -> bool:
+			_step_on_ground(player, way)
+			return Array(_notice_log).any(func(l: String) -> bool: return l.contains(GreatKeeper.SHADOW_TEXT))):
+		return _fail("son ombre ne passe pas sur le client")
+	await _until(player, _after(2.0))
+	physics_frame.disconnect(note)
+	_tell(DRAGON_FILE, {"seen": seen})
+	_log("son ombre est passée sur lui en marchant")
+	if not await _until_later(player, func() -> bool: return not FileAccess.file_exists(DRAGON_FILE)):
+		return _fail("l'hôte n'a pas fini de comparer")
+	_log("dragon : RÉUSSI")
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+## Le géant de mousse, à deux, une nuit : il marche, s'arrête devant le client qui ne bouge
+## pas, repart quand celui-ci s'en va, et s'assied à l'aube ; le client le voit là où il est.
+func _run_giant_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_GIANT))
+	_remove_files([GIANT_FILE])
+	GreatBeasts.early = [GreatBeasts.GIANT]
+	if _session.start_host(WORLD_GIANT, GiantTrial.SEED, PORT) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	_session.options = {WS.RULE_GREAT_BEASTS: true}
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	var server: GameServer = _game.server
+	var great := server.great_keeper
+	if great == null or not await _until_alone(func() -> bool: return great.status == GreatKeeper.Status.ACTIVE) or great.giant == null:
+		return _fail("pas de géant dans ce monde neuf")
+	server.set_world_time(DRAGON_MORNING)
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var glade := GiantNight.clearing(server.world.shape, server.spawn_point) + Vector3.UP * 0.5
+	await _bring(me, glade, player)
+	_log("en forêt, le jour : pas de géant")
+	_log(CLIENT_AWAITED)
+	if not await _until_alone(func() -> bool: return server.players.size() == 2):
+		return _fail("le client n'est pas venu")
+	var guest: ServerPlayer = null
+	for id: int in server.players:
+		if id != WS.SERVER_PEER_ID:
+			guest = server.players[id]
+	if not await _until(player, func() -> bool: return guest.arrived):
+		return _fail("le client n'est pas arrivé")
+	await _bring(guest, _on_ground(server, glade + Vector3(2, 0, 0)), player)
+	var giant := great.giant
+	# Où il est chez l'hôte, à chaque image ; et ce qu'il y faisait.
+	var clocks := PackedFloat64Array()
+	var places := PackedVector3Array()
+	var poses := PackedVector2Array()
+	var times := PackedFloat64Array()
+	var note := func() -> void:
+		if giant.walk == null:
+			return
+		var m := giant.walk.moment(great.clock)
+		clocks.append(great.clock)
+		places.append(giant.walk.body(m).origin)
+		poses.append(Vector2(giant.walk.bow(m), giant.walk.seat(m)))
+		times.append(Time.get_unix_time_from_system())
+	physics_frame.connect(note)
+	server.set_world_time(floorf(server.world_time) + GiantTrial.EVENING)
+	if not await _until_later(player, func() -> bool: return giant.walk != null and giant.walk.moment(great.clock).step >= 3):
+		return _fail("la nuit, il ne marche pas")
+	_log("il marche")
+	await _bring(guest, _by_giant(server, giant, great.clock, GIANT_BESIDE), player)
+	if not await _until_later(player, func() -> bool:
+			return giant.walk.bow(giant.walk.moment(great.clock)) >= 1.0):
+		return _fail("il ne s'arrête pas devant le client")
+	if not guest.journal.has(Journal.GRANDES, GreatBeasts.GIANT):
+		return _fail("sa page n'est pas dans le carnet du client")
+	_log("il s'est arrêté devant le client")
+	await _bring(guest, _by_giant(server, giant, great.clock, GIANT_AWAY), player)
+	if not await _until_later(player, func() -> bool: return giant.walk.moment(great.clock).waiting < 0.0):
+		return _fail("il ne repart pas")
+	server.set_world_time(floorf(server.world_time) + 1.0 + WS.GREAT_GIANT_SIT)
+	if not await _until_later(player, func() -> bool:
+			return giant.walk.seat(giant.walk.moment(great.clock)) >= 1.0 and FileAccess.file_exists(GIANT_FILE)):
+		return _fail("il ne s'assied pas, ou le client ne l'a pas vu assis")
+	physics_frame.disconnect(note)
+	var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(GIANT_FILE))
+	var worst := 0.0
+	var worst_pose := 0.0
+	var lag := 0.0
+	var moved := 0.0
+	var count := 0
+	for r: Array in read["seen"]:
+		var i := clocks.bsearch(float(r[0]))
+		if i <= 0 or i >= clocks.size():
+			continue
+		var part := (float(r[0]) - clocks[i - 1]) / maxf(clocks[i] - clocks[i - 1], 1e-6)
+		worst = maxf(worst, places[i - 1].lerp(places[i], part).distance_to(Vector3(r[1], r[2], r[3])))
+		var pose := (poses[i - 1].lerp(poses[i], part) - Vector2(r[4], r[5])).abs()
+		worst_pose = maxf(worst_pose, maxf(pose.x, pose.y))
+		if count * 2 > read["seen"].size():
+			lag = maxf(lag, absf(times[i] - float(r[6])))
+		moved = maxf(moved, places[i].distance_to(places[0]))
+		count += 1
+	_log("%d relevés comparés sur %.0f blocs, écart %.2f bloc au plus, %.2f pour sa pose, horloges à %.2f s" % [count, moved, worst, worst_pose, lag])
+	if count < 100 or moved < 10.0 or worst > DRAGON_GAP or worst_pose > 0.2 or lag > GIANT_LAG:
+		return _fail("le client ne voit pas le géant là où il est")
+	_log("géant : RÉUSSI")
+	_remove_files([GIANT_FILE]) # le client s'en va quand il ne le voit plus
+	await _until_alone(func() -> bool: return root.multiplayer.get_peers().is_empty())
+	_game.free()
+	_session.stop()
+	GreatBeasts.early = []
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_GIANT))
+	quit(0)
+
+
+func _run_giant_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (géant)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (géant)")
+	var field: GreatField = _game.great_field
+	if field == null or field.place(GreatBeasts.GIANT) != null:
+		return _fail("le jour, il ne devrait pas être là")
+	var seen := []
+	var since := [0.0]
+	var pose := func() -> Vector2:
+		if not field.beasts.has(GreatBeasts.GIANT) or field.beasts[GreatBeasts.GIANT]["walk"] == null:
+			return Vector2(-1, -1)
+		var walk: GiantWalk = field.beasts[GreatBeasts.GIANT]["walk"]
+		var m := walk.moment(field.clock.time)
+		return Vector2(walk.bow(m), walk.seat(m))
+	var note := func() -> void:
+		since[0] += 1.0 / Engine.physics_ticks_per_second
+		var now: Vector2 = pose.call()
+		if since[0] < DRAGON_EVERY or now.x < 0.0:
+			return
+		since[0] = 0.0
+		var at: Vector3 = (field.place(GreatBeasts.GIANT) as Transform3D).origin
+		seen.append([field.clock.time, at.x, at.y, at.z, now.x, now.y, Time.get_unix_time_from_system()])
+	physics_frame.connect(note)
+	if not await _until_later(player, func() -> bool: return field.giant != null and field.giant.visible):
+		return _fail("la nuit, il n'arrive pas chez le client")
+	_log("il marche entre les arbres")
+	if not await _until_later(player, func() -> bool: return pose.call().x >= 1.0):
+		return _fail("le client ne le voit pas se pencher")
+	if not await _until_later(player, func() -> bool: return _game.journal.has(Journal.GRANDES, GreatBeasts.GIANT)):
+		return _fail("pas de page du géant chez le client")
+	_log("il s'est penché vers lui")
+	if not await _until_later(player, func() -> bool: return pose.call().y >= 1.0 and field.giant.is_mound()):
+		return _fail("le client ne le voit pas s'asseoir")
+	physics_frame.disconnect(note)
+	_log("il s'est assis : une butte de mousse")
+	_tell(GIANT_FILE, {"seen": seen})
+	if not await _until_later(player, func() -> bool: return not FileAccess.file_exists(GIANT_FILE)):
+		return _fail("l'hôte n'a pas fini de comparer")
+	_log("géant : RÉUSSI")
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+## À `far` blocs du géant, sur le côté de sa route, au sol.
+static func _by_giant(server: GameServer, giant: GiantKeeper, clock: float, far: float) -> Vector3:
+	var place := giant.walk.body(giant.walk.moment(clock))
+	return _on_ground(server, place.origin + (place.basis.x - place.basis.z * 0.5).normalized() * far)
+
+
+static func _on_ground(server: GameServer, at: Vector3) -> Vector3:
+	at.y = server.world.shape.surface_height(floori(at.x), floori(at.z)) + 0.5
+	return at
+
+
+## Devant la pierre du dragon, du côté où il viendra se poser ; `side` : 1 ou -1.
+static func _before_stone(server: GameServer, stone: Waystones.Stone, side: float) -> Vector3:
+	var shape := server.world.shape
+	var foot := Vector3(stone.pos) + Vector3(0.5, 0, 0.5)
+	var to: Vector3 = GreatSites.stage(shape, stone.pos).get("pos", server.great_keeper.nest.place.origin)
+	var ahead := (to - foot).slide(Vector3.UP).normalized()
+	var at := foot + ahead * DragonTrial.AHEAD + ahead.cross(Vector3.UP) * DragonTrial.ASIDE * side
+	at.y = shape.surface_height(floori(at.x), floori(at.z)) + 0.5
+	return at
+
+
+## Comme _until, plus longtemps : une scène ou une ronde du dragon.
+func _until_later(player: Player, done: Callable) -> bool:
+	for i in DRAGON_PATIENCE:
+		if await _until(player, done):
+			return true
+	return false
 
 
 ## Attend `done` sans rien demander à l'autre joueur, pas encore là ou déjà parti.

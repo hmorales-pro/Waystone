@@ -380,14 +380,16 @@ static func smooth_pivot(current: Vector3, target: Vector3, delta: float) -> Vec
 
 
 ## Distance du premier bloc touché depuis `from` dans la direction `dir` (comme
-## la visée : rayon voxel, et sol montré avec le relief sans cubes ; et ce qui est
-## bâti sur les radeaux), INF sinon.
+## la visée : rayon voxel, et sol montré avec le relief sans cubes ; ce qui est bâti
+## sur les radeaux ; les grandes créatures), INF sinon.
 func _ray_distance(from: Vector3, dir: Vector3, length: float) -> float:
 	var world := player.world
 	if world == null or not world.is_ready_for_play() or dir.length_squared() < 0.000001:
 		return INF
 	var d := dir.normalized()
 	var aboard := _raft_distance(from, d, length)
+	if player.great_field != null: # le dragon couché et le géant, comme une paroi
+		aboard = minf(aboard, player.great_field.aim_camera(from, d, length))
 	if world.relief == null:
 		var hit := world.get_voxel_tool().raycast(from, d, length)
 		return minf(hit.distance if hit != null else INF, aboard)
@@ -410,7 +412,8 @@ func _raft_distance(from: Vector3, dir: Vector3, length: float) -> float:
 
 func _solid_at(p: Vector3) -> bool:
 	var world := player.world
-	return world != null and world.is_ready_for_play() and world.is_solid_seen(p)
+	return world != null and world.is_ready_for_play() and world.is_solid_seen(p) \
+		or player.great_field != null and player.great_field.fills(p)
 
 
 # --- Mode photo -------------------------------------------------------------------

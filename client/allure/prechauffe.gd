@@ -2,7 +2,7 @@ class_name Prechauffe
 extends Node3D
 ## Un exemplaire de ce qui n'est pas encore à l'écran à l'arrivée (cabane, feu,
 ## vitre, feuilles posées, arbre qu'on coupe et ses copeaux, Passeur de dos et ce qu'il tient, bête, rochers des
-## filons, repère de visée, voile d'un radeau, barque d'une pierre de passage,
+## filons, repère de visée, voile d'un radeau, barque d'une pierre de passage, dragon,
 ## lumière d'une lanterne), dessiné quelques images derrière le voile
 ## (ArrivalVeil) : la carte graphique prépare ses programmes là, plutôt qu'à la
 ## première planche posée. Affichage seul, effacé avant que le voile se lève ;
@@ -73,6 +73,12 @@ func _ready() -> void:
 	PassageBoats.show_pieces(barque, PassageBoats.pieces_of(1, false, NAN, false, true))
 	add_child(barque)
 	barque.global_position = _joueur.global_position
+	if _joueur.great_field != null: # le dragon, au plus simple : la même matière qu'en vrai
+		var dragon := DragonView.new()
+		dragon.mesh = DragonMesh.build(0)
+		dragon.dress(_relief.allure)
+		add_child(dragon)
+		dragon.global_position = _joueur.global_position
 	if _joueur.great_field != null and GreatBeasts.is_met(GreatBeasts.GIANT):
 		for n in GiantView.specimens(_relief.allure):
 			add_child(n)

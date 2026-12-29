@@ -44,6 +44,7 @@ var bases := {} # id -> BaseData
 var spawn_column := Vector2i.ZERO
 ## Colonnes du nid d'une grande créature (GreatKeeper) : aucune base ne les couvre.
 var kept_columns := Rect2i()
+var kept_text := ""
 var has_spawn := false
 ## Colonnes des zones protégées des pierres de chemin (jalon 9,
 ## set_waystone_guards) : aucune zone de base ne les touche.
@@ -151,7 +152,7 @@ func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 				return "trop près de ta base « %s »" % other.name
 			return "trop près de la base « %s » (%s)" % [other.name, other.owner_name]
 	if BaseZone.rect(cell).intersects(kept_columns):
-		return GreatKeeper.NEAR_REFUSAL
+		return kept_text
 	# En dernier : un totem près du départ garde son message, même si sa zone
 	# touche aussi celle de la Pierre-Mère.
 	if touches_waystone_guard(cell):

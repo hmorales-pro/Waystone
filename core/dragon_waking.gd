@@ -16,6 +16,8 @@ const SPEED := 12.3
 const FLY_LEAST := 9.0
 const FLY_MOST := 22.0
 const SETTLE := 4.5
+## Personne pour le voir : il repart au bout de ces secondes, sans avoir ouvert les yeux.
+const MISSED := 2.0
 ## Écart (radians) entre son arrivée et le cap où il se pose.
 const SIDEWAYS := 1.6
 const STEPS := 14 # points de la courbe entre deux points donnés
@@ -30,8 +32,10 @@ var lands := true
 var face := 0.0
 var way_in := PackedVector3Array()
 var way_out := PackedVector3Array()
-## Heure (horloge) où il ouvre les yeux ; INF : pas encore.
+## Heure (horloge) où il ouvre les yeux ; INF : pas encore. `missed` : il ne les ouvre pas, il
+## rentre, et l'on recommencera.
 var opened := INF
+var missed := false
 ## Ceux qu'il regarde, l'un après l'autre (peer_id).
 var watch: Array[int] = []
 
@@ -188,7 +192,7 @@ func _ready() -> void:
 
 func to_network() -> Dictionary:
 	return {"start": start, "nest": nest, "nest_yaw": nest_yaw, "stage": stage, "lands": lands, "face": face,
-		"in": way_in, "out": way_out, "opened": opened if is_finite(opened) else -1.0, "watch": watch}
+		"in": way_in, "out": way_out, "opened": opened if is_finite(opened) else -1.0, "missed": missed, "watch": watch}
 
 
 ## Scène reçue, ou null si elle ne se lit pas.
@@ -219,6 +223,7 @@ static func from_network(v: Variant) -> DragonWaking:
 	w.way_in = v["in"]
 	w.way_out = v["out"]
 	w.opened = v["opened"] if v["opened"] >= 0.0 else INF
+	w.missed = v.get("missed") == true
 	for id: Variant in v["watch"]:
 		if id is int:
 			w.watch.append(id)

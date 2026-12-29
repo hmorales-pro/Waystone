@@ -37,6 +37,8 @@ var avatar: Passeur
 var held_block := Blocks.AIR
 ## Gestes reçus (geste -> nombre), pour les tests.
 var gesture_counts := {}
+## Les grandes créatures de ce monde, ou null.
+var great_field: GreatField
 ## Émotes reçues (clé -> nombre), pour les tests.
 var emote_counts := {}
 var _target_position := Vector3.ZERO
@@ -460,8 +462,9 @@ func _probe(p: Vector3) -> void:
 			_ground_blocks = _ground_blocks or Blocks.is_solid(world.get_block(Vector3i((foot + dir * r).floor())))
 		_water = world.get_block(Vector3i(center.x, water_y, center.z)) == Blocks.WATER
 	var on_shown := not is_nan(shown) and p.y - shown <= WS.AVATAR_GROUND_PROBE
-	_ground = _ground_blocks or on_raft or on_shown
-	_foot_shift = 0.0 if on_raft or not _ground else _shift_to_seen_ground(p, on_shown)
+	var on_back := great_field != null and great_field.carries(p) # le dragon couché
+	_ground = _ground_blocks or on_raft or on_shown or on_back
+	_foot_shift = 0.0 if on_raft or on_back or not _ground else _shift_to_seen_ground(p, on_shown)
 
 
 ## Ce qui sépare ses pieds, en `p`, du sol tel qu'il est affiché ICI : il joue

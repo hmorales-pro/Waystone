@@ -182,6 +182,7 @@ Histoire des Passeurs, premières énigmes, fait (version 0.15.0, conception : `
 
 ### Étape « grandes créatures » (après le jalon 11, sans numéro)
 Trois créatures géantes et paisibles, une de chaque par monde : le dragon des cimes, endormi sous la mousse, que réveille la pierre de chemin la plus proche de lui quand on la rallume, et dont l'ombre passe ensuite sur l'île ; la tortue-île, un îlot qui se met en route quand on l'aborde ; le géant de mousse, qui traverse la forêt certaines nuits et s'arrête si on ne bouge plus près de lui. Elles donnent un moment et une page de carnet, jamais un objet, et ne changent jamais un bloc. Option du monde « Grandes créatures », cochée au départ.
+Première livraison, « le dragon des cimes », faite (version 0.17.0) : il dort sous la mousse près d'une pierre de chemin ; la rallumer, puis être là de jour, le réveille, et il ouvre les yeux quand on le regarde. Ensuite il vole : son ombre passe sur chacun l'après-midi, le soir il se pose près d'une pierre rallumée. On marche sur son dos quand il est couché ; il ne se couche jamais dans ce qu'on a bâti. L'option est cochée d'avance dans un monde neuf, éteinte dans un monde d'avant, où elle s'allume sur sa fiche. Relief inchangé, protocole 46. Restent le géant de mousse, la tortue-île, la confiance et le vol sur le dos du dragon : le jeu n'en dit rien tant qu'ils ne sont pas là.
 Conception : `docs/plan_creatures.md`. Les jalons 11 à 15 gardent leur numéro et leur contenu.
 
 ### Jalon 12 : ambiance sonore

@@ -416,10 +416,12 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 		p.animal_gifts.prune(DayCycle.day_number(world_time))
 		# Parti à bord d'un radeau : il y revient, où que le radeau soit allé. Sinon,
 		# sauvegardé dans une pierre de chemin posée depuis : remonté au-dessus ; dans un
-		# arbre qui a repoussé depuis : à côté.
+		# arbre qui a repoussé depuis, ou là où le dragon s'est recouché : à côté.
 		if not _put_back_aboard(p) and waystone_keeper != null:
 			waystone_keeper.unstick(p)
 			grove_keeper.unstick(p)
+			if great_keeper != null:
+				great_keeper.unstick(p)
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -1188,7 +1190,7 @@ func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: in
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
 	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage",
-	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL]
+	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL, GreatKeeper.COMING_REFUSAL]
 const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 

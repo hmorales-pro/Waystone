@@ -30,6 +30,7 @@ func run() -> void:
 	t._test("vie sous l'eau : un trou à sec n'est pas un fond", _test_dry_hole)
 	t._test("vie sous l'eau : la surface passée dans les deux sens, et la partie quittée dessous", _test_surface)
 	t._test("vie sous l'eau : rien de tout cela avec les cubes", _test_cubes)
+	t._test("vie sous l'eau : la mer du large commence où finit celle d'ici, sans trou", _test_far_sea)
 
 
 func _carte(edits: ChunkEdits) -> Dictionary:
@@ -530,3 +531,26 @@ func _test_cubes() -> void:
 	t._stop_game()
 	VisualSettings._relief = garde
 	t.check(not VisualSettings.midpoly_supported(WS.RENDERER_COMPATIBILITY), "Compatibility : l'ancien style, donc les cubes")
+
+
+## Autour du joueur, chaque case d'un chunk est montrée par le relief ou par la mer du large,
+## jamais par personne : le ciel passerait au travers.
+func _test_far_sea() -> void:
+	var far := MerLointaine.new()
+	far._ready()
+	var faces := far.mesh.get_faces()
+	var loin := WS.WORLD_SIZE / ReliefMesh.SIZE / 2
+	var near := ReliefView.squares_around(Vector2i.ONE * loin, WS.VIEW_DISTANCE / ReliefMesh.SIZE)
+	var bare := []
+	var twice := 0
+	for z in range(-14, 15):
+		for x in range(-14, 15):
+			var at := Vector2(x, z) * ReliefMesh.SIZE + Vector2(0.3, 0.7)
+			var under := 0
+			for i in range(0, faces.size(), 3):
+				under += int(Geometry2D.point_is_inside_triangle(at, Vector2(faces[i].x, faces[i].z), Vector2(faces[i + 1].x, faces[i + 1].z), Vector2(faces[i + 2].x, faces[i + 2].z)))
+			if under == 0 and not near.has(Vector2i(x + loin, z + loin)):
+				bare.append(Vector2i(x, z))
+			twice += int(under > 1)
+	t.check(bare.is_empty() and twice == 0, "des trous dans la mer : %s, doublée %d fois" % [bare, twice])
+	far.free()

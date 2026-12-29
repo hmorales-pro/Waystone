@@ -3181,6 +3181,8 @@ const GREAT_NEST_TOP := 3.5
 const GREAT_NEST_DROP := 4
 const GREAT_NEST_DROP_MOST := 5
 const GREAT_NEST_CLEAR := 9
+## Blocs pris là où il se couche, au-delà desquels il va ailleurs ; un seul posé suffit.
+const GREAT_NEST_DUG := 8
 const GREAT_NEST_STEP := 8
 const GREAT_NEST_NEAR := 72.0
 const GREAT_NEST_FAR := 160
@@ -3216,6 +3218,8 @@ const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}
 const GREAT_ROUTE_POINTS_MAX := 512
 ## On ne creuse pas à moins de tant de blocs sous un corps posé.
 const GREAT_KEEP_BELOW := 3
+## Les pieds à plus de tant de blocs sous son dos, on est dans son corps, pas dessus.
+const GREAT_INSIDE := 0.3
 ## Réveil du dragon : de combien il s'élève au moins au-dessus de son nid, distance au
 ## sol en vol, rayon de son tour autour de la pierre.
 const GREAT_WAKE_RISE := 16.0

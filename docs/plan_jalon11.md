@@ -929,8 +929,7 @@ servirait à rien, la page d'un monde neuf n'en parle donc pas. Une case, régla
 qu'on veut, monde fermé :
 
 > ☐ **Voyager entre les pierres de chemin**
-> Pour tous ceux qui jouent ici : d'une pierre rallumée à une autre, si on l'a déjà trouvée. Se
-> change quand on veut.
+> Pour tous : d'une pierre rallumée à une autre, déjà trouvée.
 
 - **Un seul chemin pour toutes les options** d'un monde : table `WorldRules.OPTIONS`, contrôle
   `WorldRules.option_refusal(options, current)`, résultat `with_options`, écriture

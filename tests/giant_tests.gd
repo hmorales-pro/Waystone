@@ -493,7 +493,16 @@ func _test_giant_view() -> void:
 		var over := walk.moment(clock).over
 		t.check(field.giant.visible and field.giant.view.mound.visible == over and field.giant.view.body.visible != over, "à %.0f s, dessiné%s" % [clock, " : sa butte" if over else ""])
 	t.check(field.giant._wall.collision_layer == VeinField.BODY_LAYER, "sa butte arrête le joueur")
+	var lies: Vector3 = field.giant._where
+	var side := lies + Vector3(9, 1.5, 0)
+	var hit := field.aim(side, Vector3.LEFT, 8.0)
+	t.check(hit > 3.0 and hit < 6.0 and field.aim(side, Vector3.RIGHT, 8.0) == INF, "elle arrête la visée (à %.1f blocs)" % hit)
+	me.position = lies + Vector3(6, 0, 0)
+	t.check(field.fills_mound(Vector3i(lies.floor()) + Vector3i(0, 2, 0)) and not field.fills_mound(Vector3i(lies.floor()) + Vector3i(0, -3, 0))
+		and not field.fills_mound(Vector3i(lies.floor()) + Vector3i(7, 1, 0)), "rien ne se pose dedans ; dessous et à côté, si")
+	t.check(field.touch_text() == GreatField.MOUND_TEXT, "et un clic le dit")
 	field.giant.play(walk, 30.0, 0.1)
+	_test_camera_body(field, walk)
 	t.check(field.giant._wall.collision_layer == 0, "debout, il n'arrête personne")
 	me.position = walk.body(walk.moment(200.0)).origin
 	field.giant.play(walk, 200.0, 0.1)
@@ -510,6 +519,23 @@ func _test_giant_view() -> void:
 	field.free()
 	var mound := GiantMesh.mound(3).surface_get_array_index_len(0) / 3
 	t.check(mound > 100 and mound < 1500, "sa butte : %d triangles" % mound)
+
+
+## Son corps debout, pour la caméra : elle s'arrête devant, la visée et les pas non ; et les
+## formes simples suivent bien celui que l'on dessine.
+func _test_camera_body(field: GreatField, walk: GiantWalk) -> void:
+	var place: Transform3D = field.giant.view.global_transform
+	var chest: Vector3 = place * field.giant._pose.bones()[GiantPose.CHEST].origin
+	var way := place.basis.x
+	var at := field.aim_camera(chest + way * 9.0, -way, 12.0)
+	t.check(at > 4.0 and at < 8.5 and field.aim(chest + way * 9.0, -way, 12.0) == INF and not field.fills_mound(Vector3i(chest.floor())), "debout, la caméra s'arrête devant lui (%.1f), rien d'autre" % at)
+	t.check(field.aim_camera(chest, way, 12.0) == INF, "qui est déjà dedans en sort")
+	var shapes := GiantPose.rest().volumes()
+	var out := 0
+	var points: PackedVector3Array = GiantMesh.build(0).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for p in points:
+		out += int(GiantPose.gap(shapes, p) > 0.6)
+	t.check(out < points.size() * 0.05, "ces formes suivent son corps (%d points sur %d dépassent)" % [out, points.size()])
 
 
 ## --essai-geant : déposé en forêt, le soir ; il part vers nous.

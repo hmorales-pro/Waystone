@@ -118,6 +118,8 @@ func _run() -> void:
 			await _image("penche%d" % saved)
 			print("VUE penché%d : à %.0f blocs, %s" % [saved, g.distance_to(player.global_position), me.great])
 			saved += 1
+	if dos: # adossé à lui : la caméra reste devant son corps
+		await _adosse(player, me, field, 3.2, "dos_debout")
 	# L'aube.
 	server.set_world_time(1.0 + WS.GREAT_GIANT_SIT - 0.002)
 	keeper.giant._alone = 100.0
@@ -145,12 +147,29 @@ func _run() -> void:
 			await _image("assis%d" % saved)
 			saved += 1
 	server.set_world_time(1.32)
+	if dos:
+		await _adosse(player, me, field, 6.0, "dos_butte")
 	for i in 20:
 		await process_frame
 	root.disable_3d = false
 	await _image("matin")
 	Vues.new()._vider(ProjectSettings.globalize_path("user://saves/" + NOM))
 	quit()
+
+
+## Le dos tourné au géant, à `loin` blocs de lui : où la caméra s'arrête, avec l'image.
+func _adosse(player: Player, me: ServerPlayer, field: GreatField, loin: float, nom: String) -> void:
+	var g: Vector3 = field.place(GreatBeasts.GIANT).origin
+	var away := (player.global_position - g).slide(Vector3.UP).normalized()
+	var p := g + away * loin
+	p.y = field.world.shape.surface_height(floori(p.x), floori(p.z)) + 0.3
+	player.server.put_player_at(me, p)
+	for i in 40:
+		await process_frame
+		_regarder(player, player.camera.global_position + away * 20.0)
+	root.disable_3d = false
+	await _image(nom)
+	print("VUE %s : à %.1f blocs de lui, recul %.2f" % [nom, player.global_position.distance_to(g), player.camera_rig.distance])
 
 
 func _image(nom: String) -> void:

@@ -8,6 +8,7 @@ extends Node3D
 ## Couche de la visée du dragon couché : à part, comme celle des rochers des filons.
 const BODY_LAYER := 1
 const TAKE_TEXT := "Ce rocher est tiède."
+const MOUND_TEXT := "Une butte de mousse, toute tiède. Quelqu'un dort dessous."
 const LYING_TEXT := "Il dort à moitié. Laisse-le, il est bien là."
 
 var world: World
@@ -59,6 +60,9 @@ func receive(state: Dictionary) -> void:
 		"walk": GiantWalk.from_network(state.get("walk"))}
 	var way := DragonFlight.from_network(state.get("flight"))
 	var old: DragonFlight = before.get("flight")
+	var due: DragonFlight = before.get("next")
+	if way != null and due != null and way.start > due.start:
+		old = due # refait encore une fois : le serveur suit déjà celui-là
 	# Un chemin refait en plein vol prend la suite à son heure, pas avant.
 	if way != null and way.rolling and old != null and clock.time < way.start:
 		beasts[key]["flight"] = old
@@ -126,24 +130,60 @@ func kept_columns() -> Rect2i:
 	return Rect2i(Vector2i(floori(at.x), floori(at.z)) - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
 
 
-## Le bloc `cell` est-il gardé par son corps ? Le serveur refuserait.
+## Le bloc `cell` est-il gardé par son corps, ou par la place où il va se coucher ? Le
+## serveur refuserait (GreatKeeper.build_refusal).
 func keeps(cell: Vector3i) -> bool:
-	return is_lying() and nest.keeps(cell)
+	if is_lying():
+		return nest.keeps(cell)
+	if not beasts.has(GreatBeasts.DRAGON):
+		return false
+	var d: Dictionary = beasts[GreatBeasts.DRAGON]
+	return (d["flight"] != null or d["scene"] != null) and DragonNest.awaits((d["route"] as GreatRoute).points[0], cell)
 
 
-## Distance du dragon couché sur le rayon de visée, INF s'il n'y est pas.
+## Distance, sur le rayon de visée, du dragon couché ou de la butte du géant ; INF sinon.
 func aim(from: Vector3, dir: Vector3, length: float) -> float:
-	return nest.ray(from, dir.normalized(), length) if is_lying() else INF
+	var lying := nest.ray(from, dir.normalized(), length) if is_lying() else INF
+	return minf(lying, giant.aim_mound(from, dir.normalized(), length)) if giant != null else lying
 
 
-## On l'a touché : une oreille bouge, et c'est tout.
+## Comme `aim`, et le corps du géant debout : la caméra de dos n'y entre pas.
+func aim_camera(from: Vector3, dir: Vector3, length: float) -> float:
+	var at := aim(from, dir, length)
+	return minf(at, giant.aim_body(from, dir.normalized(), length)) if giant != null else at
+
+
+## La case `cell` est-elle dans la butte du géant ? Refusé ici seulement, comme la roche d'un
+## filon : le serveur n'en sait rien.
+func fills_mound(cell: Vector3i) -> bool:
+	return giant != null and giant.fills_mound(cell)
+
+
+## Le point `p` est-il dans son corps, couché ?
+func fills(p: Vector3) -> bool:
+	return is_lying() and nest.fills(p)
+
+
+## Ses pieds, en `p`, sont-ils sur lui ?
+func carries(p: Vector3) -> bool:
+	return is_lying() and absf(p.y - nest.top_at(p.x, p.z)) <= WS.AVATAR_GROUND_PROBE
+
+
+## On l'a touché : une oreille bouge, et c'est tout. Le géant, sous sa mousse, ne bouge pas.
 func touch() -> void:
-	if actor != null:
+	if actor != null and not _by_mound():
 		actor.flick()
 
 
 func touch_text() -> String:
+	if _by_mound():
+		return MOUND_TEXT
 	return LYING_TEXT if is_awake() else TAKE_TEXT
+
+
+## Est-ce la butte du géant que l'on touche, et non le dragon ? Jamais les deux à portée.
+func _by_mound() -> bool:
+	return giant != null and giant.is_mound() and giant._where.distance_to(giant.me.global_position) < WS.GREAT_GIANT_NEAR
 
 
 ## Le relevé de son dos se fait à l'approche, son corps dès qu'il est prêt.
@@ -157,7 +197,8 @@ func _keep_nest() -> void:
 	if nest == null:
 		if Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length() > _view() or not world.is_ready_for_play():
 			return
-		nest = GreatKeeper.nest_at(world, (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).transform_at(clock.time))
+		nest = DragonNest.begin((beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).transform_at(clock.time))
+	elif _laying < 0 and _body == null and GreatKeeper.survey(nest, world):
 		_laying = WorkerThreadPool.add_task(nest.lay, true, "Dos du dragon")
 	elif _laying >= 0 and WorkerThreadPool.is_task_completed(_laying):
 		WorkerThreadPool.wait_for_task_completion(_laying)
@@ -181,7 +222,7 @@ func _view() -> float:
 
 
 func _keep_actor() -> void:
-	if actor != null or nest == null and beasts[GreatBeasts.DRAGON]["flight"] == null:
+	if actor != null or _body == null and beasts[GreatBeasts.DRAGON]["flight"] == null:
 		return
 	if _preparing < 0:
 		_preparing = WorkerThreadPool.add_task(DragonView.prepare.bind(VisualSettings.quality()), true, "Corps du dragon")
