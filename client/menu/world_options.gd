@@ -25,7 +25,7 @@ func _init(world: String, state: Dictionary) -> void:
 		box.toggled.connect(func(on: bool) -> void: changed.emit(key, on))
 		_boxes[key] = box
 		add_child(box)
-		add_child(MenuPage.text(words[1], &"Label"))
+		add_child(MenuPage.text(words[1], UiStyle.NOTE_LABEL))
 		if box.disabled:
 			add_child(MenuPage.text(WorldTexts.why(why, world), UiStyle.AWAY_LABEL))
 
