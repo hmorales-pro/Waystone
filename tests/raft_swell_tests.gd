@@ -955,6 +955,21 @@ func _test_swell_choices() -> void:
 		t.check(most[WS.SWELL_STRONG] <= WS.SWELL_HULL_MAX + 0.0001 and most[WS.SWELL_STRONG] > most[WS.SWELL_SOFT] * 1.2,
 			"%s : un coin s'écarte de %.3f au plus, de %.3f en plus fort" % [what, most[WS.SWELL_SOFT], most[WS.SWELL_STRONG]])
 		t.check(jerk < 0.08, "%s : jamais retenu d'un coup sec (%.3f bloc/s d'un vingtième de seconde à l'autre)" % [what, jerk])
+	# Ce que docs/plan_jalon11.md en dit, sur un cycle entier, à tous les vents et tous les caps.
+	for say: Array in [["origine", WS.SWELL_SOFT, 0.11, 2.4], ["origine", WS.SWELL_STRONG, 0.16, 3.5], ["maison", WS.SWELL_SOFT, 0.05, 1.1], ["maison", WS.SWELL_STRONG, 0.07, 1.6]]:
+		var shape: RaftShape = shapes[say[0]]
+		var middle := Vector3(shape.deck.get_center().x, 0.0, shape.deck.get_center().y)
+		var rises := 0.0
+		var leans := 0.0
+		for turn in 16:
+			for i in 360:
+				var sea := Swell.waves(i * 0.5, Vector2.from_angle(turn * TAU / 16.0), Swell.given(say[1]).x)
+				for cap in 4:
+					var s := Swell.under(shape, Transform3D(Basis(Vector3.UP, cap * TAU / 8.0), Vector3(300, 63.65, 400)), sea)
+					rises = maxf(rises, absf((s * middle).y))
+					leans = maxf(leans, rad_to_deg(s.basis.y.angle_to(Vector3.UP)))
+		t.check(rises <= say[2] and rises > say[2] - 0.015 and leans <= say[3] + 0.05 and leans > say[3] - 0.15,
+			"%s, %s : le milieu monte de %.3f et penche de %.2f° au plus" % [say[0], say[1], rises, leans])
 	t.check(WS.SWELL_HULL_MAX < WS.RAFT_DRAFT and WS.SWELL_HULL_MAX < 1.0 - WS.RAFT_DRAFT, "la coque reste dans l'eau, le pont au-dessus")
 	t.check(Swell.under(RaftShape.original(), Transform3D.IDENTITY, Swell.waves(3.0, Vector2.ONE, Swell.given(WS.SWELL_STRONG).x), Swell.calm_at(0.0)).is_equal_approx(Transform3D.IDENTITY),
 		"échoué, même en plus fort, il ne bouge pas")

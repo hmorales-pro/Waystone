@@ -1355,9 +1355,9 @@ dépend que de la seed et de l'heure du monde : tous voient le même banc au mê
 | qui plonge ou remonte vite (3 et plus) | 3 blocs |
 
 **La houle** (`core/swell.gd`). L'eau et le radeau lisent la même fonction ; affichage seul, tout ce qui se
-joue reste plat. Le pont d'origine monte et descend de 8 cm et penche de 1,4° au plus, une maison de 4 cm et
-0,8° ; aucun coin ne s'écarte de plus de 20 cm. L'œil suit le pont sans pencher. Près d'une rive, un tiers ;
-échoué, rien.
+joue reste plat. Le pont d'origine monte et descend de 11 cm et penche de 2,4° au plus, une maison de 5 cm et
+1,1° (en plus fort : 16 cm et 3,5°, 7 cm et 1,6°) ; aucun coin ne s'écarte de plus de 20 cm. L'œil suit le
+pont sans pencher. Près d'une rive, un tiers ; échoué, rien.
 
 Combien elle balance, chacun le choisit chez soi. Deux films côte à côte, une houle de 0,11 bloc et une de
 0,16, devaient servir à n'en garder qu'une ; la personne qui fait le jeu a répondu : « Je ne sais pas, on peut
