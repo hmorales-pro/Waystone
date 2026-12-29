@@ -1026,9 +1026,12 @@ func _test_swell_button() -> void:
 		var last := [raft.lift_at(where).y, player.camera.position.y]
 		var until: float = 2.0 * WS.SWELL_CHANGE_SECONDS
 		var first := 0.0
+		var ahead := game.get_process_delta_time()
 		while until > 0.0:
+			# On reprend au début d'une image : ce qui a bougé l'a fait pendant celle d'avant.
+			var dt := ahead
 			await t.process_frame
-			var dt := game.get_process_delta_time()
+			ahead = game.get_process_delta_time()
 			until -= dt
 			var now := [raft.lift_at(where).y, player.camera.position.y]
 			fast = maxf(fast, absf(now[0] - last[0]) / maxf(dt, 0.0001))
