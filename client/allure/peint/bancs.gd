@@ -280,9 +280,14 @@ static func bancs_de(shape: WorldShape, f: Array[FastNoiseLite], k: Vector2i) ->
 	return [du_jardin(shape, f, k), du_large(shape, k)].filter(func(b: Dictionary) -> bool: return not b.is_empty())
 
 
+## Ce que le carré `k` tire de la seed ; `de` : le large (0) ou le jardin (1).
+static func _tirage(shape: WorldShape, k: Vector2i, de: int) -> int:
+	return WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.FISH_SALT) + de, k.x, k.y)
+
+
 ## Le banc d'argentins du carré `k`, ou rien : jamais là où l'eau manque.
 static func du_large(shape: WorldShape, k: Vector2i) -> Dictionary:
-	var h := WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.FISH_SALT), k.x, k.y)
+	var h := _tirage(shape, k, 0)
 	if h % 100 >= PART:
 		return {}
 	var p := (Vector2(k) + Vector2(0.2 + 0.6 * float((h >> 8) & 0xFF) / 255.0, 0.2 + 0.6 * float((h >> 16) & 0xFF) / 255.0)) * CASE
@@ -295,7 +300,7 @@ static func du_large(shape: WorldShape, k: Vector2i) -> Dictionary:
 ## point après l'autre, et le premier où l'eau est assez profonde tout autour l'emporte.
 static func du_jardin(shape: WorldShape, f: Array[FastNoiseLite], k: Vector2i) -> Dictionary:
 	const GRILLE := 7 # points par côté
-	var h := WorldFeatures.hash2(WorldShape.derive_seed(shape.world_seed, WS.FISH_SALT) + 1, k.x, k.y)
+	var h := _tirage(shape, k, 1)
 	var mieux := Vector2i.ZERO
 	var moins := 0.0
 	var corail := false
