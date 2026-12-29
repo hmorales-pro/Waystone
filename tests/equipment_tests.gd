@@ -30,6 +30,7 @@ func run() -> void:
 	t._test("sur soi : une pièce par place, gardée et rendue telle quelle", _test_equipment)
 	t._test("sur soi : lanterne et bottes se voient, sans rien d'autre", _test_equipment_mesh)
 	await t._test_async("sur soi : les bottes montent un bloc, pas deux, ni un bord", _test_auto_step)
+	await t._test_async("sur soi, à bord : une marche du pont, jamais le bastingage", _test_raft_edge)
 	await t._test_async("sur soi, en partie : le sac, la lumière, le retour", _test_worn_play)
 	await t._test_async("en main, en partie : la barre, le clic droit, le sac", _test_play)
 
@@ -294,7 +295,7 @@ func _test_equipment() -> void:
 	t.check(Equipment.worn(both, inv) == both and Equipment.worn({WS.EQUIP_FEET: LAMP, WS.EQUIP_BELT: AXE, "pack:dos": BOOTS}, inv) == {}, "chaque pièce à sa place, et là seulement")
 	t.check(Equipment.worn(both, Inventory.new()) == {} and Equipment.worn(null) == {} and Equipment.worn({WS.EQUIP_BELT: 4}) == {}, "rien sans l'avoir, ni d'illisible")
 	t.check(not Items.goes_in_bar(LAMP) and not Items.goes_in_bar(BOOTS) and Hotbar.sanitize([LAMP])[0] == 0, "ce qui se porte ne va pas dans la barre")
-	t.check(Equipment.light(both) == 0.7 and Equipment.climbs(both) and Equipment.light({WS.EQUIP_FEET: BOOTS}) == 0.0 and not Equipment.climbs({WS.EQUIP_BELT: LAMP}), "la lanterne éclaire, les bottes montent")
+	t.check(Equipment.light(both) == 0.85 and Equipment.climbs(both) and Equipment.light({WS.EQUIP_FEET: BOOTS}) == 0.0 and not Equipment.climbs({WS.EQUIP_BELT: LAMP}), "la lanterne éclaire, les bottes montent")
 	var warnings := []
 	var odd := Items.item_def("pack:x", {"wear": "pack:dos", "effect": "pack:voler", "light": "fort"}, warnings)
 	t.check(odd["wear"] == "" and odd["effect"] == "" and odd["light"] == 0.0 and warnings.size() == 2, "place ou effet inconnu : aucun (%s)" % [warnings])
@@ -399,6 +400,8 @@ func _test_worn_play() -> void:
 	t.check(game.server.handle_equip(1, WS.EQUIP_FEET, AXE) != "" and game.server.handle_equip(1, "pack:dos", LAMP) != "" and game.server.handle_equip(99, WS.EQUIP_FEET, "") != ""
 		and me.worn().size() == 2, "le serveur refuse le reste")
 	bag.close_bag()
+	await t.create_timer(WS.NOTE_AFTER_CARD_DELAY + 0.3).timeout
+	t.check(t._count_notifications("clique dessus") == 0, "déjà mises : on ne dit plus comment")
 	# La nuit, elle éclaire autour de soi, et suit ; ce n'est une lumière pour aucune règle.
 	game.server.world_time = 0.0
 	game.sky.sync_time(0.0)
@@ -419,4 +422,50 @@ func _test_worn_play() -> void:
 		t._game.block_lights.refresh()
 		t.check(player.worn() == {WS.EQUIP_FEET: BOOTS} and t._game.block_lights.lit_sources().is_empty(), "ôtée : plus de lumière")
 		await t._stop_game()
+	t._remove_world(t.TEST_WORLD)
+
+
+## Au bord d'un radeau, un muret d'un bloc retient aussi qui porte ses bottes : derrière,
+## c'est l'eau.
+func _test_raft_edge() -> void:
+	t._remove_world(t.TEST_WORLD)
+	var player: Player = await t._start_game(t.TEST_WORLD, WS.RULES_DEFAULT)
+	if player == null:
+		t.check(false, "partie ouverte")
+		return
+	var server: GameServer = t._game.server
+	var center: Vector3 = preload("res://tests/vehicle_tests.gd").open_sea(server.vehicles, 90.0)
+	player.flying = true
+	t._teleport(player, center + Vector3(0, 1, 0))
+	server.handle_summon_raft(WS.SERVER_PEER_ID, center, 0.0)
+	var raft: Raft = t._game.rafts.values()[0]
+	var r := server.vehicles.get_raft(raft.raft_id)
+	player.flying = false
+	server.get_player(WS.SERVER_PEER_ID).inventory.add_item(BOOTS)
+	server._send_inventory(server.get_player(WS.SERVER_PEER_ID))
+	player.toggle_worn(BOOTS)
+	t._teleport(player, raft.global_transform * Vector3(0.9, 1.05, 0.0))
+	await t._frames(10)
+	for z in 4:
+		server._set_raft_block(r, Vector3i(0, 1, z), Blocks.PLANKS)
+	var walk := func(way: Vector3) -> Vector3: # dans le repère du radeau
+		player.rotation.y = raft.global_rotation.y + atan2(-way.x, -way.z)
+		Input.action_press("move_forward")
+		await t.create_timer(1.2).timeout
+		Input.action_release("move_forward")
+		await t._frames(5)
+		return raft.global_transform.affine_inverse() * player.global_position
+	player.set_mouse_captured(true)
+	var at: Vector3 = await walk.call(Vector3.LEFT)
+	t.check(Equipment.climbs(player.worn()) and at.y < 1.3 and at.x > -0.5 and at.x < 0.2, "contre le bastingage : il reste à bord (%s)" % at)
+	server._set_raft_block(r, Vector3i(2, 1, 1), Blocks.PLANKS)
+	t._teleport(player, raft.global_transform * Vector3(1.0, 1.05, 1.5))
+	await t._frames(10)
+	var top := [0.0]
+	var watch := func() -> void: top[0] = maxf(top[0], player.global_position.y - raft.global_position.y)
+	t.physics_frame.connect(watch)
+	await walk.call(Vector3.FORWARD)
+	t.physics_frame.disconnect(watch)
+	t.check(top[0] > 1.9, "une caisse au milieu du pont : il monte dessus (%.2f)" % top[0])
+	await t._stop_game()
 	t._remove_world(t.TEST_WORLD)

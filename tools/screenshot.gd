@@ -149,6 +149,14 @@ const PASSAGE_SHOTS := ["11b1_recette", "11b2_pierre_passage_repos", "11b2_pierr
 	"11b6_arrivee", "11b7_carte", "11b2_pierre_passage_repos_en_cubes", "11b2_pierre_passage_en_cubes", "11b5_nuit_en_cubes"]
 const PASSAGE_CUBE_SHOTS := ["11b2_pierre_passage_repos", "11b2_pierre_passage", "11b5_nuit"]
 const PASSAGE_SHOTS_TIME := 0.36
+## Jalon 11 : en main et sur soi, sur du plat près du départ. 11c1 : une barre où se mêlent
+## blocs et objets ; 11c2 : trois Passeurs, la hache, la longue-vue et la tourte en main ;
+## 11c3 : la pioche dans sa propre main ; 11c4 : bottes et lanterne de poche, de nuit. À
+## prendre aussi avec --style=blocs.
+const HELD_SHOTS := ["11c1_barre_mixte", "11c2_objets_en_main", "11c3_bras_outil", "11c4_equipement"]
+const HELD_SHOTS_KEYS: Array[String] = ["waystone:axe", "waystone:spyglass", "waystone:berry_tart"]
+const HELD_SHOTS_GAP := 1.5
+const HELD_SHOTS_EYE := Vector3(0.0, 1.7, 3.6)
 ## Les bases, la première d'abord ; on n'est jamais allé à la dernière, celle de Léa.
 const PASSAGE_SHOTS_HOMES: Array[String] = ["La cabane du lac", "La tour de guet", "Le moulin", "Le refuge", "Le phare"]
 ## Jusqu'où les bâtir, combien les sépare (leurs noms se lisent sur la carte) et le plat
@@ -673,11 +681,13 @@ func _run() -> void:
 	if _wants(BEAST_SHOTS):
 		await _beast_shots(game, player)
 	# --only : rien d'autre à prendre, le reste du monde n'est pas préparé.
-	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + RAFT_SHOTS + PASSAGE_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
+	if _only_among(ANIMAL_SHOTS + TOUCH_SHOTS + BEAST_SHOTS + LEARN_SHOTS + RAFT_SHOTS + PASSAGE_SHOTS + HELD_SHOTS + ["0a_menu_touches", "8a_menu_regles"]):
 		if _wants(RAFT_SHOTS):
 			await _raft_shots(game, player)
 		if _wants(PASSAGE_SHOTS):
 			await _passage_shots(game, player)
+		if _wants(HELD_SHOTS):
+			await _held_shots(game, player)
 		game.free()
 		_finish()
 		return
@@ -1049,6 +1059,8 @@ func _run() -> void:
 		await _raft_shots(game, player)
 	if _wants(PASSAGE_SHOTS):
 		await _passage_shots(game, player)
+	if _wants(HELD_SHOTS):
+		await _held_shots(game, player)
 
 	game.free() # sauvegarde à la sortie, puis on efface le monde de test
 	_remove_world()
@@ -1241,6 +1253,55 @@ func _passage_shots(game: Node, player: Player) -> void:
 		player.flying = true
 	me.inventory.load_dict(bag)
 	server._send_inventory(me)
+
+
+## Ce qu'on tient et ce qu'on porte (HELD_SHOTS).
+func _held_shots(game: Node, player: Player) -> void:
+	var server: GameServer = game.server
+	var hud: Hud = game.hud
+	var me := server.get_player(WS.SERVER_PEER_ID)
+	var bag := me.inventory.to_save()
+	var bar: Array = player.interaction.hotbar.slots.duplicate()
+	var spot: Variant = _passage_spot(server, me, WaystoneSites.spawn_column(server.spawn_point), [])
+	if spot == null:
+		_failures += 1
+		push_error("11c : pas de plat près du départ")
+		return
+	var foot := Vector3(spot) + Vector3(0.5, 0.0, 0.5)
+	player.flying = true
+	player.camera_rig.set_preferred(CameraRig.Mode.FIRST)
+	player.camera_rig.set_arms_shown(true)
+	me.inventory.load_dict({"waystone:planks": 30, "waystone:cut_stone": 12, "waystone:axe": 1, "waystone:pickaxe": 1, "waystone:berry_tart": 2, "waystone:totem": 1})
+	server._send_inventory(me)
+	player.interaction.setup_hotbar([Blocks.PLANKS, Blocks.CUT_STONE, "waystone:axe", "waystone:pickaxe", "waystone:berry_tart", 0, 0, 0, Blocks.TOTEM], game.inventory)
+	_aim(server, player, foot + HELD_SHOTS_EYE, foot + Vector3(0.0, 1.0, 0.0))
+	await _wait_horizon(game.world, player.head.global_position)
+	hud.clear_notifications()
+	for shot: Array in [["11c1_barre_mixte", 2], ["11c3_bras_outil", 3]]:
+		if _wants([shot[0]]):
+			player.interaction.select_slot(shot[1])
+			await _settle(40)
+			await _shot(shot[0], PASSAGE_SHOTS_TIME)
+	player.camera_rig.set_arms_shown(false)
+	for night: bool in [false, true]:
+		var called := "11c4_equipement" if night else "11c2_objets_en_main"
+		if not _wants([called]):
+			continue
+		for i in HELD_SHOTS_KEYS.size():
+			var at := foot + Vector3((i - 1) * HELD_SHOTS_GAP, 0.0, 0.0)
+			at.y = game.world.feet_y(at.x, at.z, floori(at.y))
+			var worn := {WS.EQUIP_BELT: "waystone:pocket_lantern", WS.EQUIP_FEET: "waystone:walking_boots"} if night and i == 1 else {}
+			game.receive_player_joined({"id": 50 + i, "nickname": CUSTOM_NAMES[i], "appearance": CUSTOM_LOOKS[i], "equipment": worn,
+				"state": [50 + i, at, PI + (i - 1) * 0.35, 0.0, Blocks.AIR if night else HELD_SHOTS_KEYS[i]]})
+		await _settle(60)
+		hud.clear_notifications()
+		await _shot(called, NIGHT_TIME if night else PASSAGE_SHOTS_TIME)
+		for i in HELD_SHOTS_KEYS.size():
+			game.receive_player_left(50 + i)
+		await _settle(2)
+	me.inventory.load_dict(bag)
+	server._send_inventory(me)
+	player.interaction.setup_hotbar(bar, game.inventory)
 
 
 ## La vasque `stone`, à l'heure `t` ; en cubes, sous l'autre nom de la capture.

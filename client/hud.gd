@@ -1049,12 +1049,20 @@ static func _after_card_ms() -> int:
 	return Time.get_ticks_msec() + int(WS.NOTE_AFTER_CARD_DELAY * 1000.0)
 
 
+## Vrai si l'on a déjà sur soi, ou dans la barre, l'objet `key` qui le demande.
+func _is_put_to_use(key: String) -> bool:
+	return Items.kind(key) == WS.ITEM_KIND_GEAR and (player.interaction.hotbar.find(key) >= 0 or player.worn().values().has(key))
+
+
 func _update_notes_after_card() -> void:
 	if _text_card.visible or is_panel_open():
 		return
 	while _text_queue.is_empty() and not _notes_after_card.is_empty() and Time.get_ticks_msec() >= int(_notes_after_card[0][1]):
 		var note: Array = _notes_after_card.pop_front()
-		if note.size() > 2:
+		if note.size() > 3: # à quoi sert un objet : inutile à qui l'a déjà mis ou rangé
+			if not _is_put_to_use(note[3]):
+				notify(note[0])
+		elif note.size() > 2:
 			queue_text_card(note[2], note[0])
 		else:
 			notify(note[0])
@@ -1846,7 +1854,7 @@ func _check_new_items() -> void:
 			# Un outil ne se tient pas en main : sans cette phrase, on cherche comment s'en
 			# servir. Elle attend que le sac se ferme, où on ne la verrait pas.
 			if not Items.use_of(key).is_empty():
-				notify_after_card(KeyLabels.fill(Items.use_of(key)))
+				_notes_after_card.append([KeyLabels.fill(Items.use_of(key)), _after_card_ms(), "", key])
 	remember_current_items()
 
 
