@@ -511,6 +511,7 @@ func receive_vehicle_placed(state: Array, info: Dictionary) -> void:
 	var raft: Raft = rafts.get(id)
 	if raft == null:
 		raft = Raft.new()
+		raft.world = world
 		raft.setup(id, str(info.get("owner_name", "")))
 		vehicles.add_child(raft)
 		rafts[id] = raft

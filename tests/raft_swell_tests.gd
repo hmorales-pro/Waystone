@@ -49,6 +49,7 @@ func run() -> void:
 	t._test("ancre et courant : sauvé en filant, rouvert à l'ancre, le fichier d'avant", _test_saved_adrift)
 	await t._test_async("radeau à la dérive en partie : l'aide de la barre, l'ancre, le voyage", _test_drift_play)
 	await t._test_async("radeau en partie : lâcher la barre en avançant, la touche encore tenue, sans tomber à l'eau", _test_key_still_held)
+	await t._test_async("ancre en partie, en cubes : elle se voit aussi", _test_anchor_cubes)
 	await t._test_async("houle en partie : l'horizon droit, l'option, se hisser au creux et à la crête", _test_swell_play)
 
 
@@ -651,6 +652,7 @@ func _test_drift_play() -> void:
 	var moored_at: Vector3 = r.position
 	await t._frames(60)
 	t.check(r.position == moored_at and raft.is_moored() and not _heard(hud, "L'ancre est jetée"), "il ne bouge plus, et rien ne se dit")
+	_check_rope(raft, game.world)
 	# En avançant, la touche tenue : ce que dit l'aide est ce que fait E.
 	t.check(server.handle_drive(me, raft.raft_id) == "", "la barre reprise")
 	Input.action_press("move_forward")
@@ -688,6 +690,16 @@ func _test_drift_play() -> void:
 	t._stop_game()
 	await t.process_frame
 	t._cleanup_test_world()
+
+
+## La corde de l'ancre va du flotteur au fond que l'on voit : jamais un bout qui pend dans l'eau.
+func _check_rope(raft: Raft, world: World) -> void:
+	var rope: MeshInstance3D = raft.afloat.get_node("Ancre/Corde")
+	var box := rope.mesh.get_aabb()
+	var end := rope.global_transform * Vector3(0.0, box.position.y, -AncreMesh.MOU)
+	var bottom := world.shown_floor(end.x, end.z, WS.SEA_LEVEL)
+	t.check(rope.is_visible_in_tree() and end.y < bottom and end.y > bottom - 2.0 and absf((rope.global_transform * Vector3.ZERO).y - WS.SEA_LEVEL) < 0.3,
+		"la corde va de la surface au fond (%.2f, le fond à %.2f)" % [end.y, bottom])
 
 
 ## Un petit pont, son barreur à 1,3 bloc de l'arrière : la touche « avancer » gardée une
@@ -738,6 +750,31 @@ func _test_key_still_held() -> void:
 	var walked := raft.global_transform.affine_inverse() * player.global_position
 	t.check(walked.z < side.z - 0.3, "relâchée puis reprise, elle le fait marcher (%.2f)" % (side.z - walked.z))
 	t._stop_game()
+	await t.process_frame
+	t._cleanup_test_world()
+
+
+func _test_anchor_cubes() -> void:
+	VisualSettings.relief() # lu une fois, au lancement
+	var keep: Variant = VisualSettings._relief
+	VisualSettings._relief = false
+	if await t._start_game():
+		var game: Node = t._game
+		var server: GameServer = game.server
+		var center: Vector3 = v.open_sea(server.vehicles, 60.0)
+		game.local_player.flying = true
+		t._teleport(game.local_player, center + Vector3(0, 1, 0))
+		server.handle_summon_raft(WS.SERVER_PEER_ID, center, 0.0)
+		var raft: Raft = game.rafts.values()[0]
+		await t._frames(10)
+		_check_rope(raft, game.world)
+		var anchor: MeshInstance3D = raft.afloat.get_node("Ancre")
+		t.check(raft.is_moored() and anchor.is_visible_in_tree() and anchor.mesh == AncreMesh.maillage(true), "à l'ancre : le flotteur")
+		raft.driver_peer = 5
+		raft.set_state([raft.raft_id, raft.position, 0.0, 5, 99, Raft.Pace.ROW])
+		t.check(anchor.mesh == AncreMesh.maillage(false) and not raft.afloat.get_node("Ancre/Corde").visible, "en route : la pierre pendue, plus de corde")
+	t._stop_game()
+	VisualSettings._relief = keep
 	await t.process_frame
 	t._cleanup_test_world()
 

@@ -55,26 +55,48 @@ func _show(drawing: BlockStructure.Drawing) -> void:
 
 
 ## L'ancre à la proue, au fond ou pendue (AncreMesh) : le bord de l'avant, à la planche la
-## plus proche du milieu.
+## plus proche du milieu ; en cubes aussi, c'est elle qui dit qu'il ne filera pas.
 var _anchor: MeshInstance3D
+var _rope: MeshInstance3D # du flotteur au fond
+var _roped := Vector3.INF # où l'on était quand on l'a mesurée
+## Le pays, pour la longueur de cette corde (Game) ; null : la plus courte.
+var world: World
 var _bow := Vector3.ZERO
 var _swing := 0.0 # part du balancement à l'ancre, prise et quittée en douceur
 
 func _show_anchor() -> void:
-	if not VisualSettings.relief():
-		return
 	if _anchor == null:
 		_anchor = MeshInstance3D.new()
 		_anchor.name = "Ancre"
 		_anchor.material_override = VisualSettings.allure().matiere_voile()
 		afloat.add_child(_anchor)
+		_rope = MeshInstance3D.new()
+		_rope.name = "Corde"
+		_rope.mesh = AncreMesh.corde()
+		_rope.material_override = _anchor.material_override
+		_rope.position = AncreMesh.FLOTTEUR
+		_anchor.add_child(_rope)
 	_anchor.mesh = AncreMesh.maillage(is_moored())
+	_rope.visible = is_moored()
 	var bow := Vector2i(0, 99)
 	for c: Vector3i in shape.cells:
 		if c.y == 0 and (c.z < bow.y or c.z == bow.y and absi(c.x) < absi(bow.x)):
 			bow = Vector2i(c.x, c.z)
 	_bow = Vector3(bow.x + 0.5, 1.0, bow.y) + cell_offset()
 	_anchor.position = _bow
+	_roped = Vector3.INF
+	if is_inside_tree():
+		_reach_bottom(global_transform)
+
+
+## La corde descend jusqu'au fond, sous le flotteur ; `at` : où le radeau est à l'ancre.
+func _reach_bottom(at: Transform3D) -> void:
+	if not is_moored() or at.origin.is_equal_approx(_roped):
+		return
+	_roped = at.origin
+	var float_at := at * (_bow + AncreMesh.FLOTTEUR)
+	var bottom := world.shown_floor(float_at.x, float_at.z, WS.SEA_LEVEL) if world != null else NAN
+	_rope.scale.y = maxf(float_at.y - bottom, 0.0) + AncreMesh.ENFOUI if is_finite(bottom) else AncreMesh.COURTE
 
 
 ## Où elle est tombée, dans le monde : là où l'on voit son flotteur.
@@ -277,3 +299,5 @@ func set_state(state: Array, snap: bool = false) -> void:
 		pace = clampi(int(state[5]), Pace.REST, Pace.DRIFT) as Pace if state.size() > 5 else Pace.REST
 		if _anchor != null and _anchor.mesh != AncreMesh.maillage(is_moored()):
 			_show_anchor()
+		if _anchor != null:
+			_reach_bottom(transform_at(state[1], state[2]))

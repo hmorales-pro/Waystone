@@ -44,5 +44,5 @@ void fragment() {
 	pe_touche = t * 0.2;
 	pe_feuille = vec4(c * (toile || sorte > 3.5 ? 0.62 : 0.0), 0.45);
 	IRRADIANCE = vec4(pe_ambiance(n, ALBEDO), 1.0);
-	FOG = pe_brume(monde, CAMERA_POSITION_WORLD);
+	FOG = pe_brume_mer(monde, CAMERA_POSITION_WORLD); // la corde de l'ancre descend sous la mer
 }

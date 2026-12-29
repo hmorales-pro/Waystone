@@ -11,10 +11,31 @@ const PIERRE := Color("8d8b84")
 const PIERRE_BAS := Color("6f6c69")
 const LIEGE := Color("d9b483")
 const BANDE := Color("c4553f")
-## Du bord au flotteur (blocs).
+## Du bord au flotteur (blocs), et sa place dans ce repère.
 const LOIN := 1.4
+const FLOTTEUR := Vector3(-0.0413, WS.RAFT_DRAFT - 1.0 + 0.085, -LOIN)
+## La corde plonge un peu dans le fond, où on la perd ; sa longueur quand on ne sait rien de lui.
+const ENFOUI := 0.6
+const COURTE := 3.0
+## Ce qu'elle s'écarte en descendant (blocs).
+const MOU := 0.8
 
 static var _garde := {}
+
+
+## Du flotteur (à l'origine) au fond, un bloc plus bas : à étirer en hauteur. Coupée en
+## pleine eau, on la verrait pendre du vide.
+static func corde() -> ArrayMesh:
+	if not _garde.has("corde"):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pts: Array[Vector3] = []
+		for i in 7:
+			var u := i / 6.0
+			pts.append(Vector3(0.10 * sin(u * 4.0), -u, -MOU * u * u))
+		_corde(st, pts, 0.021)
+		_garde["corde"] = st.commit()
+	return _garde["corde"]
 
 
 ## `mouillee` : à l'ancre. L'eau est à WS.RAFT_DRAFT - 1 sous le dessus du pont.
@@ -38,8 +59,7 @@ static func _fabrique(mouillee: bool) -> ArrayMesh:
 			var u := i / 10.0
 			pts.append(Vector3(0.16 * sin(u * 3.4), lerpf(eau + 0.035, 0.03, pow(1.0 - u, 3.2)), -0.05 - 1.25 * u))
 		_corde(st, pts, 0.021)
-		var a := pts[-1] + Vector3(0.0, 0.05, -0.10)
-		_corde(st, [a, a + Vector3(0.02, -0.75, -0.35)], 0.021)
+		var a := FLOTTEUR
 		_boule(st, a, Vector3(0.19, 0.17, 0.19), LIEGE, LIEGE.darkened(0.3))
 		_boule(st, a + Vector3(0, 0.03, 0), Vector3(0.197, 0.045, 0.197), BANDE, BANDE)
 		_boule(st, a + Vector3(0, 0.17, 0), Vector3(0.045, 0.045, 0.045), CORDE, CORDE)
