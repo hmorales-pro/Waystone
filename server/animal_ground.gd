@@ -111,7 +111,7 @@ func column(c: Vector2i, force := false) -> int:
 		if v < 0:
 			return v
 	v &= ~_ZONE
-	if _forbidden(c, v & _FEET_MASK):
+	if forbidden(c, v & _FEET_MASK):
 		v |= _ZONE
 	v |= _ZONE_KNOWN
 	_columns[c] = v
@@ -258,7 +258,9 @@ func free_around(center: Vector2i, radius: int) -> void:
 
 # --- Calcul ----------------------------------------------------------------------------
 
-func _forbidden(c: Vector2i, feet: int) -> bool:
+## Colonne interdite aux bêtes, des pieds en `feet` : garde du départ, base, zone
+## protégée d'une pierre.
+func forbidden(c: Vector2i, feet: int) -> bool:
 	if near_spawn(c):
 		return true
 	if bases != null and bases.base_at(c.x, c.y) != null:

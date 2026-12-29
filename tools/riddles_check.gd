@@ -6,7 +6,9 @@ extends SceneTree
 ## tout droit jusqu'à la pierre, en l'attendant quand il traîne ; combien arrivent du
 ## premier coup, et sinon combien en tout, en comptant les autres daguets du troupeau.
 ## Code de sortie 0 : assez de mousse partout, et la pierre de la forêt se rallume dans
-## chaque monde qui a son énigme. `--from=k` : à partir de la k-ième graine.
+## chaque monde qui a son énigme. `--from=k` : à partir de la k-ième graine. Et ce que
+## coûte, au fil principal, de rejuger chaque énigme quand une base change (celle des
+## daguets : REVIEW_MAX_MS au plus), et de chercher un troupeau, trouvé ou non.
 
 const TESTS_PATH := "res://tests/run_tests.gd"
 const WORLD := "__enigmes"
@@ -15,6 +17,7 @@ const MOSS_AROUND := 48
 ## Allure du joueur (blocs par seconde), et temps qu'il donne à un daguet (s).
 const WALK := 3.5
 const PATIENCE := WS.ANIMAL_FOLLOW_SECONDS
+const REVIEW_MAX_MS := 10.0
 
 var _count := 20
 var _from := 0
@@ -38,6 +41,8 @@ func _run() -> void:
 	var deer := 0
 	var first := 0
 	var stuck := 0
+	var review := {StoneRiddles.MOSS_PATH: 0.0, StoneRiddles.DEER_FOLLOWS: 0.0}
+	var search := 0.0
 	for i in range(_from, _from + _count):
 		var line := "graine %d" % seeds[i]
 		_forget()
@@ -51,6 +56,13 @@ func _run() -> void:
 			return
 		for key: String in server.waystone_keeper.state.stones:
 			var s: Waystones.Stone = server.waystone_keeper.state.stones[key]
+			var from_us := Time.get_ticks_usec()
+			if review.has(s.riddle):
+				server.waystone_keeper._is_feasible(s)
+				review[s.riddle] = maxf(review[s.riddle], (Time.get_ticks_usec() - from_us) / 1000.0)
+			elif s.biome == WaystoneSites.biome_key(Biomes.FOREST):
+				server.waystone_keeper.deer_herd(s.pos)
+				search = maxf(search, (Time.get_ticks_usec() - from_us) / 1000.0)
 			if s.riddle == StoneRiddles.MOSS_PATH:
 				moss += 1
 				var r := _moss(world.shape, s.pos)
@@ -70,7 +82,9 @@ func _run() -> void:
 	_forget()
 	print("ÉNIGMES : %d graines ; marais %d (trop peu de mousse : %d) ; forêt %d (du premier coup : %d, jamais : %d)"
 		% [_count, moss, moss_poor, deer, first, stuck])
-	quit(0 if moss_poor == 0 and stuck == 0 else 1)
+	print("  rejuger celle du marais : %.1f ms au plus, celle de la forêt : %.1f (limite %.0f) ; chercher un troupeau : %.1f ms" % [
+		review[StoneRiddles.MOSS_PATH], review[StoneRiddles.DEER_FOLLOWS], REVIEW_MAX_MS, search])
+	quit(0 if moss_poor == 0 and stuck == 0 and review[StoneRiddles.DEER_FOLLOWS] <= REVIEW_MAX_MS else 1)
 
 
 func _forget() -> void:

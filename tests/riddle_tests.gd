@@ -28,6 +28,8 @@ func run() -> void:
 	t._test("énigme : il y a toujours une façon de rallumer la pierre", _test_way_out)
 	t._test("énigme : rien ne s'écrase, et la nuit passe d'un pas", _test_guards)
 	t._test("énigme : on dort, on ferme le monde, le chemin attend", _test_half_way)
+	t._test("énigme : le chemin d'une bête contourne un mur", _test_path)
+	t._test("énigme : donnée par la version d'avant, elle reste à sa pierre", _test_given_before)
 
 
 func _test_rule() -> void:
@@ -159,6 +161,11 @@ func _test_deer() -> void:
 	animals._feed(p, deer)
 	keeper.player_sampled(p)
 	t.check(not s.lit, "nourri loin d'elle : rien encore")
+	var shut := 0
+	for c: Vector2i in [Vector2i(floori(server.spawn_point.x), floori(server.spawn_point.z)), Vector2i(s.pos.x + 1, s.pos.z)]:
+		animals.ground.column(c, true)
+		shut += int(animals._path_probe(c, deer, INF) == AnimalGround.CLOSED)
+	t.check(shut == 2 and animals._path_probe(deer.column, deer, INF) == deer.feet, "son chemin ne passe ni par le départ, ni par la zone d'une pierre")
 	# Nourri au pied de la pierre, il n'a encore suivi personne.
 	var home := deer.column
 	var feet := deer.feet
@@ -171,6 +178,17 @@ func _test_deer() -> void:
 	animals._put(deer, home, feet)
 	p.position = far
 	var goal := Vector2(s.pos.x + 0.5, s.pos.z + 0.5)
+	# Un mur de pierre en travers, à quelques pas du départ : le joueur passe,
+	# le daguet doit en faire le tour.
+	var ahead := (goal - center).normalized()
+	var middle := Vector2(deer.pos.x, deer.pos.z) + ahead * 4.0
+	var wall := {}
+	for i in range(-8, 9):
+		var c := Vector2i((middle + ahead.orthogonal() * (i * 0.5)).floor())
+		for y in range(0, 3):
+			wall[Vector3i(c.x, shape.surface_height(c.x, c.y) + y, c.y)] = true
+	for b: Vector3i in wall:
+		server.world.apply_block_change(b, Blocks.STONE)
 	# À la pierre, puis, le daguet retenu par le terrain, des tours autour d'elle
 	# comme un joueur en ferait pour le débloquer.
 	var way: Array[Vector2] = [goal]
@@ -181,7 +199,7 @@ func _test_deer() -> void:
 	var at := Vector2(p.position.x, p.position.z)
 	var now := 1000
 	var stalled := 0
-	for i in 1450:
+	for i in 3000:
 		now += 100
 		# Le joueur avance, et attend un peu le daguet s'il traîne.
 		var gap := Vector2(deer.pos.x, deer.pos.z).distance_to(at)
@@ -363,8 +381,16 @@ func _test_way_out() -> void:
 	t.check(not (JSON.parse_string(FileAccess.get_file_as_string(t._ws_file()))["stones"][moss.key] as Dictionary).has("riddle"),
 		"c'est écrit")
 	t.check(not t.RpcLog.of(log.take(), "receive_waystone").is_empty(), "les joueurs l'apprennent")
-	# Une base entre les daguets et leur pierre.
+	# Une base entre les daguets et leur pierre : rejugée sans tout rechercher tant que le
+	# chemin trouvé reste ouvert, jamais sur un chemin qui ne l'est plus.
 	var anchor: Vector3i = keeper.deer_herd(deer.pos)["anchor"]
+	var way: Array = keeper._deer_ways[deer.pos]
+	t.check(way[0] == anchor and not (way[1] as Array).is_empty(), "le chemin des daguets est gardé (%d pas)" % (way[1] as Array).size())
+	var middle: Vector2i = way[1][(way[1] as Array).size() / 2]
+	server.bases.create(eve, Vector3i(middle.x, server.world.shape.surface_height(middle.x, middle.y), middle.y))
+	keeper.bases_changed()
+	t.check(not Waystones.has_riddle(deer) or keeper._deer_ways[deer.pos][1] != way[1] or keeper._is_straight(anchor, deer.pos),
+		"une base sur leur chemin : un autre, ou l'offrande")
 	server.bases.create(eve, anchor)
 	keeper.bases_changed()
 	t.check(not Waystones.has_riddle(deer) or not keeper.deer_herd(deer.pos).is_empty(),
@@ -478,3 +504,83 @@ func _test_half_way() -> void:
 	keeper.player_sampled(p)
 	t.check(again.lit, "la nuit venue, elle se rallume")
 	t._stop_server_only()
+
+
+## Un mur droit entre la bête et son but, ouvert à un bout : le pas au plus près
+## s'y arrêterait ; le chemin en fait le tour, sans couper de coin.
+func _test_path() -> void:
+	var wall := func(c: Vector2i) -> int:
+		return AnimalGround.CLOSED if c.x == 5 and c.y > -12 and c.y < 9 else 10
+	var found := AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 900)
+	var path: Array[Vector2i] = found["path"]
+	t.check(found["reached"] and path.back() == Vector2i(10, 0), "arrivé derrière le mur")
+	var at := Vector2i.ZERO
+	var ok := true
+	for c in path:
+		var d := c - at
+		ok = ok and maxi(absi(d.x), absi(d.y)) == 1 and wall.call(c) >= 0
+		if d.x != 0 and d.y != 0:
+			ok = ok and wall.call(at + Vector2i(d.x, 0)) >= 0 and wall.call(at + Vector2i(0, d.y)) >= 0
+		at = c
+	t.check(ok, "pas à pas, ni dans le mur ni par un coin")
+	t.check(AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 900)["path"] == path, "même demande, même chemin")
+	var short := AnimalPath.find(Vector2i.ZERO, 10, Vector2i(10, 0), wall, 5)
+	t.check(not short["reached"] and (short["path"] as Array).size() <= 5, "recherche bornée")
+	var cliff := func(c: Vector2i) -> int: return 14 if c.x >= 3 else 10
+	t.check(not AnimalPath.find(Vector2i.ZERO, 10, Vector2i(6, 0), cliff, 900)["reached"], "une falaise ne se monte pas")
+	var pending := func(_c: Vector2i) -> int: return AnimalGround.PENDING
+	t.check(AnimalPath.find(Vector2i.ZERO, 10, Vector2i(6, 0), pending, 900)["pending"], "colonne pas encore calculée : on attend")
+	var beside := AnimalPath.find(Vector2i.ZERO, 10, Vector2i(5, 0), wall, 900)
+	t.check(beside["reached"] and (beside["path"] as Array).back() == Vector2i(4, 0) and (beside["path"] as Array).size() == 4,
+		"un but fermé : à côté, sans fouiller tout le pays (%s)" % [beside["path"]])
+	# Par morceaux, des colonnes calculées peu à peu : le même chemin qu'en une fois.
+	var known := {}
+	var budget := [0]
+	var slowly := func(c: Vector2i) -> int:
+		if not known.has(c):
+			if budget[0] <= 0:
+				return AnimalGround.PENDING
+			budget[0] -= 1
+			known[c] = wall.call(c)
+		return known[c]
+	var search := AnimalPath.new(Vector2i.ZERO, 10, Vector2i(10, 0), slowly, 900)
+	var turns := 0
+	var most := 0
+	while not search.finished and turns < 1000:
+		turns += 1
+		budget[0] = 5
+		most = maxi(most, search.advance(7))
+	t.check(search.finished and search.reached and search.path == path and turns > 10 and most <= 7,
+		"par morceaux (%d) : le même chemin, jamais plus de 7 colonnes à la fois (%d)" % [turns, most])
+
+
+## Une énigme de la forêt donnée par la 0.15.0 (daguets à 32 blocs ou moins, tout droit),
+## même à une pierre que personne ne choisirait plus : elle y reste, et n'est pas donnée
+## une seconde fois.
+func _test_given_before() -> void:
+	t._cleanup_test_world()
+	var server: GameServer = t._start_server_only(WS.RULES_DEFAULT, false, true, DEER_SEED)
+	var keeper := server.waystone_keeper
+	var given := {} # clé de la pierre -> distance du troupeau
+	var chosen := _riddled(server, StoneRiddles.DEER_FOLLOWS)
+	for key: String in keeper.state.stones:
+		var s: Waystones.Stone = keeper.state.stones[key]
+		if s.biome != "waystone:forest" or s.lit:
+			continue
+		for herd in keeper._deer_near(s.pos):
+			if keeper._is_straight(herd["anchor"], s.pos):
+				given[key] = Waystones.horizontal_distance(Vector3(herd["anchor"]), s.pos)
+	t._stop_server_only()
+	t.check(not given.is_empty() and chosen != null, "des pierres que la 0.15.0 pouvait choisir (%d)" % given.size())
+	for key: String in given:
+		_rewrite(func(d: Dictionary) -> void:
+			for k: String in d["stones"]:
+				if d["stones"][k].get("riddle", "") == StoneRiddles.DEER_FOLLOWS:
+					d["stones"][k].erase("riddle")
+			d["stones"][key]["riddle"] = StoneRiddles.DEER_FOLLOWS)
+		server = t._start_server_only(WS.RULES_DEFAULT, false, true, DEER_SEED)
+		var holders := (server.waystone_keeper.state.stones as Dictionary).values().filter(func(s: Waystones.Stone) -> bool:
+			return s.riddle == StoneRiddles.DEER_FOLLOWS)
+		t.check(holders.size() == 1 and (holders[0] as Waystones.Stone).key == key and Waystones.has_riddle(holders[0]),
+			"%s, daguets à %.0f blocs : l'énigme lui reste" % [key, given[key]])
+		t._stop_server_only()

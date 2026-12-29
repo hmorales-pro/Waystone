@@ -12,9 +12,12 @@ extends SceneTree
 ## premiers troupeaux éveillés, puis le réveil à froid à part. À part aussi : la
 ## fabrication des instantanés des joueurs (WS.ANIMAL_SYNC_RATE fois par
 ## seconde, étape 4) et leur poids ; et le retour près du départ quand on a bâti à
-## la place du troupeau d'accueil, qui doit en choisir une autre.
+## la place du troupeau d'accueil, qui doit en choisir une autre ; et chaque joueur
+## suivi de toutes les bêtes à pied qu'il a pu nourrir, qui cherchent leur chemin
+## (AnimalPath), là où il y en a un comme là où il n'y en a pas.
 ## Limites : moyenne d'au plus MEAN_MAX_MS, 95e centile d'au plus P95_MAX_MS ; au
-## retour, pire image d'au plus RETURN_MAX_MS (une image dure 16,7 ms).
+## retour, pire image d'au plus RETURN_MAX_MS ; suivis, FED_MEAN_MAX_MS et
+## FED_P95_MAX_MS (une image dure 16,7 ms).
 ## Au-delà : replis (plafond 96, décision à 1 Hz), qui sont des constantes de
 ## WS. Code de sortie 0 = dans les limites.
 
@@ -23,6 +26,9 @@ const MEAN_MAX_MS := 1.0
 const P95_MAX_MS := 3.0
 const RETURN_MAX_MS := 8.0
 const RETURN_FRAMES := 240
+const FED_MEAN_MAX_MS := 2.0
+const FED_P95_MAX_MS := 6.0
+const FED_FRAMES := 1800
 const DELTA := 1.0 / 60.0
 ## Images de mise en route (non comptées dans la moyenne), puis mesurées.
 const WARM_FRAMES := 900
@@ -107,9 +113,17 @@ func _run() -> void:
 	var c := _stats(cold[0])
 	print("  mise en route (%d images, réveil à froid) : moyenne %.3f ms, 95e centile %.3f ms, pire %.3f ms" % [
 		WARM_FRAMES, c["mean"], c["p95"], c["max"]])
+	var nodes := keeper.path_nodes
+	var fed := _feed_all(server)
+	var followed := _simulate(server, FED_FRAMES, WARM_FRAMES + _frames, true)
+	var f := _stats(followed[0])
+	print("  %d bêtes nourries qui suivent (%d images) : moyenne %.3f ms (au plus %.1f), 95e centile %.3f ms (au plus %.1f), 99e %.3f, pire %.3f ; %.1f colonnes dépliées par image (au plus %d)" % [
+		fed, FED_FRAMES, f["mean"], FED_MEAN_MAX_MS, f["p95"], FED_P95_MAX_MS, f["p99"], f["max"],
+		float(keeper.path_nodes - nodes) / FED_FRAMES, WS.ANIMAL_PATH_PER_FRAME])
 	var back := _come_back(server)
 	print("  retour près d'une place d'accueil bâtie : pire image %.3f ms (au plus %.1f)" % [back, RETURN_MAX_MS])
-	var ok: bool = stats["mean"] <= MEAN_MAX_MS and stats["p95"] <= P95_MAX_MS and back <= RETURN_MAX_MS
+	var ok: bool = stats["mean"] <= MEAN_MAX_MS and stats["p95"] <= P95_MAX_MS and back <= RETURN_MAX_MS \
+		and fed > 0 and f["mean"] <= FED_MEAN_MAX_MS and f["p95"] <= FED_P95_MAX_MS
 	print("Porte de décision (§2.3) : %s" % ("dans les limites" if ok else "DÉPASSÉE"))
 	server.shutdown()
 	server.free()
@@ -142,7 +156,7 @@ func _come_back(server: GameServer) -> float:
 	var p: ServerPlayer = server.players[1]
 	server.players.clear()
 	server.players[1] = p
-	var now_ms := int((WARM_FRAMES + _frames) * DELTA * 1000.0) + 10000
+	var now_ms := int((WARM_FRAMES + _frames + FED_FRAMES) * DELTA * 1000.0) + 10000
 	var worst := 0.0
 	for leg: Array in [[Vector3(WS.WORLD_SIZE * 0.25, 80, WS.WORLD_SIZE * 0.25), false], [server.spawn_point, true]]:
 		p.position = leg[0]
@@ -159,6 +173,34 @@ func _come_back(server: GameServer) -> float:
 	if not keeper._welcome_awake():
 		printerr("Banc : le troupeau d'accueil ne s'est pas réveillé ailleurs")
 	return worst
+
+
+## Chaque joueur va au troupeau à pied le plus proche de lui et en nourrit toutes les
+## bêtes. Rend le nombre de bêtes nourries.
+func _feed_all(server: GameServer) -> int:
+	var keeper := server.animal_keeper
+	var fed := {}
+	for id: int in server.players:
+		var p: ServerPlayer = server.players[id]
+		var best: AnimalKeeper.Herd = null
+		for k: String in keeper.herds:
+			var h: AnimalKeeper.Herd = keeper.herds[k]
+			if h.beasts[0].moves != AnimalGround.Moves.SWIM and not fed.has(k) and (best == null
+					or _to_herd(p, h) < _to_herd(p, best)):
+				best = h
+		if best == null:
+			continue
+		p.position = best.beasts[0].pos + Vector3(2.0, 0.0, 0.0)
+		# Déjà fait un bout de chemin ensemble : le banc n'a personne à qui l'annoncer.
+		p.journal.note(Journal.ETAPES, Journal.ANIMAL_FOLLOWS, {})
+		for b in best.beasts:
+			keeper._feed(p, b)
+		fed[best.key] = best.beasts.size()
+	return fed.values().reduce(func(a: int, b: int) -> int: return a + b, 0)
+
+
+func _to_herd(p: ServerPlayer, h: AnimalKeeper.Herd) -> float:
+	return h.center.distance_to(Vector2(p.position.x, p.position.z))
 
 
 ## Joueurs dispersés : chacun près d'un troupeau, à SPREAD blocs ou plus des
@@ -180,8 +222,8 @@ func _place_players(server: GameServer) -> void:
 
 
 ## [durées (ms), bêtes éveillées en moyenne, au plus, colonnes nouvelles au
-## plus par image].
-func _simulate(server: GameServer, frames: int, first: int) -> Array:
+## plus par image]. `led` : chacun au pas, assez près pour être suivi.
+func _simulate(server: GameServer, frames: int, first: int, led := false) -> Array:
 	var keeper := server.animal_keeper
 	var times := PackedFloat32Array()
 	var awake_sum := 0.0
@@ -191,7 +233,7 @@ func _simulate(server: GameServer, frames: int, first: int) -> Array:
 		var now_ms := int(f * DELTA * 1000.0)
 		if f % REPORT_EVERY == 0:
 			for id: int in server.players:
-				_walk(server.players[id], id, f, now_ms)
+				_walk(server.players[id], id, f, now_ms, led)
 		server.world_time += DELTA / WS.DAY_LENGTH
 		_sail(server)
 		var columns := keeper.ground.columns_computed
@@ -205,10 +247,10 @@ func _simulate(server: GameServer, frames: int, first: int) -> Array:
 
 
 ## Le joueur avance (allure et direction par étapes, décalées entre joueurs).
-func _walk(p: ServerPlayer, id: int, frame: int, now_ms: int) -> void:
+func _walk(p: ServerPlayer, id: int, frame: int, now_ms: int, led := false) -> void:
 	var leg := (frame + id * 97) / LEG_FRAMES
 	var h := WorldFeatures.hash2(_seed, id, leg)
-	var pace := PACES[(leg + id) % PACES.size()]
+	var pace := PACES[0] if led else PACES[(leg + id) % PACES.size()]
 	var step := Vector2.from_angle((h % 360) * TAU / 360.0) * pace * REPORT_EVERY * DELTA
 	var to := WorldShape.clamp_to_world(p.position + Vector3(step.x, 0.0, step.y))
 	p.accept_reported_position(to, now_ms)

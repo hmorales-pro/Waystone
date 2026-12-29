@@ -1256,10 +1256,16 @@ const RIDDLE_REACH := 24
 const RIDDLE_WATER_MIN := 6
 const RIDDLE_WATER_MAX := 16
 ## Le compagnon (forêt) : la pierre choisie a un troupeau de daguets à
-## RIDDLE_HERD_MAX blocs ou moins de son ancre (un daguet nourri va jusqu'à
-## deux fois sa laisse : 28 ; au-delà d'une trentaine de blocs, le relief
-## l'arrête souvent) ; il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
-const RIDDLE_HERD_MAX := 32.0
+## RIDDLE_HERD_MAX blocs ou moins de son ancre, avec un chemin jusqu'à elle
+## (cherché sur RIDDLE_PATH_NODES colonnes au plus) ; un daguet nourri peut
+## s'éloigner de son troupeau jusqu'à elle, avec RIDDLE_DETOUR blocs de marge
+## pour contourner. Il la réveille à RIDDLE_BEAST_NEAR blocs ou moins.
+## RIDDLE_HERD_STRAIGHT : la règle d'avant la 0.16 (à tant de blocs, tout droit) ;
+## une énigme donnée d'après elle le reste.
+const RIDDLE_HERD_MAX := 64.0
+const RIDDLE_HERD_STRAIGHT := 32.0
+const RIDDLE_PATH_NODES := 6000
+const RIDDLE_DETOUR := 12.0
 const RIDDLE_BEAST_NEAR := 8.0
 ## Relire une gravure n'en dit plus que si l'on s'est éloigné de plus de tant de blocs, ou si
 ## la nuit est tombée, ou le jour levé, depuis.
@@ -1626,6 +1632,17 @@ const ANIMAL_FOLLOW_GAP := 2.5
 const ANIMAL_FOLLOW_LEASH_FACTOR := 2.0
 const ANIMAL_FOLLOW_MAX := 28.0
 const ANIMAL_FOLLOW_NOTED := 5.0
+## Une bête nourrie cherche son chemin (AnimalPath) : au plus ANIMAL_PATH_NODES
+## colonnes dépliées, dont ANIMAL_PATH_PER_FRAME par image physique pour toutes les
+## bêtes ensemble (la suite aux images d'après) ; elle le refait quand son but s'est
+## écarté de plus d'ANIMAL_PATH_STALE colonnes, et attend ANIMAL_PATH_REST secondes
+## après une recherche sans issue. En rentrant, elle peut s'éloigner de
+## ANIMAL_PATH_DETOUR blocs de plus de son ancre, pour contourner.
+const ANIMAL_PATH_NODES := 900
+const ANIMAL_PATH_PER_FRAME := 96
+const ANIMAL_PATH_STALE := 2
+const ANIMAL_PATH_REST := 1.0
+const ANIMAL_PATH_DETOUR := 12.0
 
 ## Bêtes du carnet (serveur, relevé toutes les WS.JOURNAL_SAMPLE_INTERVAL
 ## secondes ; distances à l'horizontale, et autant au plus en hauteur ; jamais
