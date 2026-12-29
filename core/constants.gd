@@ -87,18 +87,15 @@ const WORLDGEN_VERSION := 2
 ## versions qui la liraient autrement laisseraient des rondins fantômes ;
 ## 41 : aucun message nouveau, mais le sol remué ne se lit plus pareil (ShownGround) : entre deux
 ## versions, une chute serait mal comptée et un bloc posé tout près de soi refusé à tort ;
-<<<<<<< HEAD
-## 42 : les grandes créatures, receive_great, request_great et world_info["great"]).
-const PROTOCOL_VERSION := 42
-=======
 ## 42 : jamais mis en ligne ;
 ## 43 : voyager entre pierres de chemin rallumées, request_waystone_travel et sa règle dans
 ## world_info["rules"] ; pierres à énigme (champ « riddle » d'une pierre envoyée aux joueurs,
 ## core/stone_riddles.gd) ;
 ## 44 : un arbre abattu repousse, receive_tree_back, le jour de la chute à la fin de
-## receive_tree_fell, et world_info["stumps"]).
-const PROTOCOL_VERSION := 44
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+## receive_tree_fell, et world_info["stumps"] ;
+## 46 : provisoire (45 est gardé pour la mer), les grandes créatures : receive_great,
+## request_great et world_info["great"]).
+const PROTOCOL_VERSION := 46
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -849,17 +846,11 @@ const RULE_GREAT_BEASTS := "waystone:great_beasts"
 ## Valeur de chaque réglage selon le préréglage.
 const RULES_PRESETS := {
 	RULES_BALADE: {RULE_FREE_FLIGHT: true, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [4, 6],
-<<<<<<< HEAD
-		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true,
+		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false,
 		RULE_GREAT_BEASTS: false},
 	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true,
+		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false,
 		RULE_GREAT_BEASTS: false},
-=======
-		RULE_BODY: false, RULE_APPETITE: false, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
-	RULES_VOYAGE: {RULE_FREE_FLIGHT: false, RULE_WAYSTONES: true, RULE_OFFERING_RANGE: [5, 8],
-		RULE_BODY: true, RULE_APPETITE: true, RULE_ANIMALS: true, RULE_WAYSTONE_TRAVEL: false},
->>>>>>> origin/claude/wonderful-hopper-0hpd53
 }
 ## Préréglage d'un nouveau monde (et d'un monde d'avant les règles).
 const RULES_DEFAULT := RULES_BALADE
@@ -2099,11 +2090,7 @@ const QUALITY_KEYS: Array[String] = ["props_radius", "props_density", "props_sma
 	"props_shadow_chunks", "edge_samples", "ssao_quality", "glow", "glow_smooth", "halo", "sun_shadow_distance",
 	"shadow_atlas", "soft_shadow_quality", "avatar_lod_distance", "avatar_shadow_distance", "beam_distance",
 	"animal_distance", "animal_lod_distance", "animal_shadow_distance", "animal_near_max",
-<<<<<<< HEAD
-	"relief_jobs", "relief_per_frame", "tree_lod_distance", "great_distance", "great_lod_distance"]
-=======
-	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices"]
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+	"relief_jobs", "relief_per_frame", "tree_lod_distance", "sound_voices", "great_distance", "great_lod_distance"]
 const QUALITY_PRESETS := {
 	QUALITY_LOW: {
 		"props_radius": 4, "props_density": 500, "props_small_visibility": 24.0,
@@ -2113,12 +2100,8 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 28.0, "avatar_shadow_distance": 16.0, "beam_distance": 768.0,
 		"animal_distance": 56.0, "animal_lod_distance": 16.0, "animal_shadow_distance": 0.0,
-<<<<<<< HEAD
-		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0,
-		"great_distance": 600.0, "great_lod_distance": 32.0,
-=======
 		"animal_near_max": 8, "relief_jobs": 2, "relief_per_frame": 2, "tree_lod_distance": 40.0, "sound_voices": 14,
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+		"great_distance": 600.0, "great_lod_distance": 32.0,
 	},
 	QUALITY_MEDIUM: {
 		"props_radius": 5, "props_density": 750, "props_small_visibility": 32.0,
@@ -2129,12 +2112,8 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"avatar_lod_distance": 40.0, "avatar_shadow_distance": 32.0, "beam_distance": 1280.0,
 		"animal_distance": 80.0, "animal_lod_distance": 24.0, "animal_shadow_distance": 16.0,
-<<<<<<< HEAD
-		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0,
-		"great_distance": 1000.0, "great_lod_distance": 48.0,
-=======
 		"animal_near_max": 16, "relief_jobs": 4, "relief_per_frame": 4, "tree_lod_distance": 52.0, "sound_voices": 22,
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+		"great_distance": 1000.0, "great_lod_distance": 48.0,
 	},
 	QUALITY_HIGH: {
 		"props_radius": 6, "props_density": PER_MILLE, "props_small_visibility": 40.0,
@@ -2145,12 +2124,8 @@ const QUALITY_PRESETS := {
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"avatar_lod_distance": 56.0, "avatar_shadow_distance": 48.0, "beam_distance": 2900.0,
 		"animal_distance": 96.0, "animal_lod_distance": 32.0, "animal_shadow_distance": 24.0,
-<<<<<<< HEAD
-		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0,
-		"great_distance": 1200.0, "great_lod_distance": 64.0,
-=======
 		"animal_near_max": 24, "relief_jobs": 6, "relief_per_frame": 6, "tree_lod_distance": 64.0, "sound_voices": 32,
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+		"great_distance": 1200.0, "great_lod_distance": 64.0,
 	},
 }
 ## Allure « l'aventure peinte » : ce que chaque réglage de qualité montre en plus
@@ -3104,7 +3079,6 @@ const PASSAGE_BOAT_SECONDS := 1.2
 const PASSAGE_JUMP_FROM := 8.0
 const PASSAGE_JUMP_TO := 4.0
 
-<<<<<<< HEAD
 # --- Grandes créatures (docs/plan_creatures.md) --------------------------------
 
 ## Sel de leurs tirages (WorldShape.derive_seed). Aucun bloc n'en dépend.
@@ -3185,7 +3159,8 @@ const GREAT_CLOCK_JUMP := 5.0
 ## Format de great_beasts.json (sauvegarde), et ce qu'un joueur peut leur demander.
 const GREAT_SAVE_FORMAT := 1
 const GREAT_REQUESTS: Array[String] = ["greet", "mount", "point", "leave"]
-=======
+
+
 # --- Son (jalon 12) : client seul, aucune règle de jeu n'en dépend ---------------------
 
 ## Pas de celui qui marche, et de celui qui court (blocs entre deux pas à l'oreille), et
@@ -3223,4 +3198,3 @@ const SOUND_VOICE_EVERY := Vector2(35.0, 90.0)
 const SOUND_VOICE_GAP := 9.0
 ## Un arbre qui tombe touche le sol après (secondes, voir ArbreChute).
 const SOUND_TREE_LANDS := 1.8
->>>>>>> origin/claude/wonderful-hopper-0hpd53

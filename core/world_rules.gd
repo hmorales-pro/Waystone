@@ -132,12 +132,12 @@ func animals_enabled() -> bool:
 	return _bool_setting(WS.RULE_ANIMALS)
 
 
-<<<<<<< HEAD
 ## Grandes créatures ? Une valeur qui n'est pas un booléen compte comme celle du
 ## préréglage (faux partout pour l'instant).
 func great_beasts_enabled() -> bool:
 	return _bool_setting(WS.RULE_GREAT_BEASTS)
-=======
+
+
 ## Voyager entre pierres de chemin rallumées (jalon 11) ? Jamais sans les pierres. Une
 ## valeur qui n'est pas un booléen compte comme celle du préréglage.
 func waystone_travel() -> bool:
@@ -180,7 +180,6 @@ static func options_of(current: Variant) -> Dictionary:
 	for key: String in OPTIONS:
 		out[key] = r._bool_setting(key)
 	return out
->>>>>>> origin/claude/wonderful-hopper-0hpd53
 
 
 ## Réglage booléen : la valeur explicite si c'est un booléen, sinon celle du
@@ -246,11 +245,8 @@ func to_network() -> Dictionary:
 	values[WS.RULE_BODY] = body_enabled()
 	values[WS.RULE_APPETITE] = appetite_enabled()
 	values[WS.RULE_ANIMALS] = animals_enabled()
-<<<<<<< HEAD
 	values[WS.RULE_GREAT_BEASTS] = great_beasts_enabled()
-=======
 	values[WS.RULE_WAYSTONE_TRAVEL] = waystone_travel()
->>>>>>> origin/claude/wonderful-hopper-0hpd53
 	var r := offering_range()
 	values[WS.RULE_OFFERING_RANGE] = [r.x, r.y]
 	return {"preset": preset, "values": values}

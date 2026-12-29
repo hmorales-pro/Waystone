@@ -14107,11 +14107,7 @@ func _test_world_rules() -> void:
 	var net := voyage.to_network()
 	check(net == {"preset": WS.RULES_VOYAGE, "values": {WS.RULE_FREE_FLIGHT: false, WS.RULE_WAYSTONES: true,
 		WS.RULE_OFFERING_RANGE: [5, 8], WS.RULE_BODY: true, WS.RULE_APPETITE: true,
-<<<<<<< HEAD
-		WS.RULE_ANIMALS: true, WS.RULE_GREAT_BEASTS: false}}, "to_network (%s)" % [net])
-=======
-		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false}}, "to_network (%s)" % [net])
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+		WS.RULE_ANIMALS: true, WS.RULE_WAYSTONE_TRAVEL: false, WS.RULE_GREAT_BEASTS: false}}, "to_network (%s)" % [net])
 	check(f.to_network()["values"][WS.RULE_FREE_FLIGHT] == true, "to_network d'un préréglage inconnu : valeurs de Balade")
 	var back := WorldRules.from_network(net)
 	check(back.preset == WS.RULES_VOYAGE and not back.free_flight() and back.display_name() == "Voyage",
@@ -24443,11 +24439,7 @@ func _test_solo_rules_and_days() -> void:
 	var info := server.world_info_for(sp, [])
 	check(info.get("rules") == {"preset": WS.RULES_BALADE, "values": {WS.RULE_FREE_FLIGHT: true,
 		WS.RULE_WAYSTONES: true, WS.RULE_OFFERING_RANGE: [4, 6], WS.RULE_BODY: false, WS.RULE_APPETITE: false,
-<<<<<<< HEAD
-		WS.RULE_ANIMALS: false, WS.RULE_GREAT_BEASTS: false}},
-=======
-		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false}},
->>>>>>> origin/claude/wonderful-hopper-0hpd53
+		WS.RULE_ANIMALS: false, WS.RULE_WAYSTONE_TRAVEL: false, WS.RULE_GREAT_BEASTS: false}},
 		"world_info : règles du monde (%s)" % [info.get("rules")])
 	check(_game.world_rules.preset == WS.RULES_BALADE and player.rules.free_flight(), "client : Balade reçue")
 	check(hud.get_rules_line() == "Règles du monde : Balade", "menu pause : « %s »" % hud.get_rules_line())

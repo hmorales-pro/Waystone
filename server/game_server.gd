@@ -206,16 +206,13 @@ func start(world_name: String, requested_seed: Variant, rules_preset: String = W
 	animal_keeper.server = self
 	add_child(animal_keeper)
 	animal_keeper.setup(_bases_unreadable)
-<<<<<<< HEAD
+	waystone_keeper.settle_riddles()
 	if rules().great_beasts_enabled():
 		great_keeper = GreatKeeper.new()
 		great_keeper.name = "GreatKeeper"
 		great_keeper.server = self
 		add_child(great_keeper)
 		great_keeper.setup(_bases_unreadable)
-=======
-	waystone_keeper.settle_riddles()
->>>>>>> origin/claude/wonderful-hopper-0hpd53
 	journal_keeper = JournalKeeper.new()
 	journal_keeper.name = "JournalKeeper"
 	journal_keeper.server = self
@@ -2593,12 +2590,8 @@ func save_all() -> Error:
 	# waystones.json avant les chunks (voir WaystoneKeeper.store_now).
 	var errors: Array[Error] = [save.store_unwritten(), _store_world(true),
 		waystone_keeper.store_file() if waystone_keeper != null else OK,
-<<<<<<< HEAD
 		great_keeper.store_file() if great_keeper != null else OK,
-		save.store_chunk_edits(world.edits)]
-=======
 		store_blocks(true)]
->>>>>>> origin/claude/wonderful-hopper-0hpd53
 	# Les blocs des radeaux d'abord : coupée entre les deux, la sauvegarde a toujours
 	# de quoi rendre chaque radeau entier.
 	if not _vehicles_unreadable:
