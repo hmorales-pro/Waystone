@@ -39,8 +39,10 @@ float fr_ecume(vec2 l, float d, float t, float fin, float touche, float monte) {
 	float ronds = sin(d * 5.2 - t * 7.0 + grain * 1.6) * (1.0 - smoothstep(0.5, 5.5, d)) * fremit;
 	e = max(e, 0.75 * smoothstep(0.52, 0.80, ronds + (touche - 0.5) * 0.7));
 	if (abs(quai) > 0.5 && fr_un < 0.5) { // GreatShape.QUAY
-		vec2 v = l - vec2(8.2 * sign(quai), -2.6);
-		vec2 b = vec2(3.85, 1.85);
+		vec2 v = l - vec2(8.1 * sign(quai), -2.3);
+		vec2 b = vec2(4.08, 2.38);
+		float u = max(v.x * sign(quai) / b.x, 0.0);
+		v.y -= 0.15 * u * u;
 		float q = max(length(v / b), 0.001);
 		float n = (q - 1.0) * length(v) / q;
 		e = max(e, (1.0 - smoothstep(0.10 + grain * 0.2, 0.17 + grain * 0.2, n)) * smoothstep(0.5, 1.0, abs(quai)));

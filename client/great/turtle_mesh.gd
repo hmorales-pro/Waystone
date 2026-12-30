@@ -17,9 +17,9 @@ const FAMILY := 4
 ## leaf : côtés et rangs d'une boule de feuilles ; grass : touffes.
 const FINE := [
 	[{"shell": [9, 2, 0], "head": 4, "rings": 4, "fin": [], "leaf": [4, 2], "leaves": 1, "grass": 0}, {"shell": [6, 1, 0], "head": 0, "rings": 0, "fin": [], "leaf": [4, 2], "leaves": 1, "grass": 0}],
-	[{"shell": [14, 4, 1], "head": 6, "rings": 2, "fin": [5, 3], "leaf": [6, 3], "leaves": 2, "grass": 0}, {"shell": [7, 2, 1], "head": 4, "rings": 3, "fin": [4, 2], "leaf": [5, 2], "leaves": 1, "grass": 0}],
-	[{"shell": [22, 8, 3], "head": 9, "rings": 1, "fin": [8, 5], "leaf": [8, 4], "leaves": 4, "grass": 14}, {"shell": [10, 3, 1], "head": 6, "rings": 2, "fin": [4, 3], "leaf": [5, 3], "leaves": 1, "grass": 0}],
-	[{"shell": [28, 11, 3], "head": 11, "rings": 1, "fin": [9, 7], "leaf": [9, 5], "leaves": 5, "grass": 40}, {"shell": [13, 4, 1], "head": 7, "rings": 2, "fin": [5, 3], "leaf": [6, 3], "leaves": 1, "grass": 0}],
+	[{"shell": [13, 4, 1], "head": 5, "rings": 2, "fin": [4, 3], "leaf": [4, 3], "leaves": 2, "grass": 0}, {"shell": [6, 2, 1], "head": 4, "rings": 3, "fin": [4, 2], "leaf": [5, 2], "leaves": 1, "grass": 0}],
+	[{"shell": [21, 8, 3], "head": 9, "rings": 1, "fin": [8, 5], "leaf": [7, 4], "leaves": 3, "grass": 4}, {"shell": [10, 3, 1], "head": 6, "rings": 2, "fin": [4, 3], "leaf": [5, 3], "leaves": 1, "grass": 0}],
+	[{"shell": [28, 11, 3], "head": 11, "rings": 1, "fin": [9, 7], "leaf": [9, 5], "leaves": 5, "grass": 40}, {"shell": [13, 4, 1], "head": 7, "rings": 2, "fin": [5, 3], "leaf": [6, 3], "leaves": 2, "grass": 0}],
 	[{"shell": [36, 13, 4], "head": 13, "rings": 1, "fin": [10, 8], "leaf": [10, 6], "leaves": 5, "grass": 70}, {"shell": [15, 5, 1], "head": 8, "rings": 2, "fin": [5, 4], "leaf": [7, 4], "leaves": 2, "grass": 0}],
 ]
 ## Ses écailles : milieu (de -1 à 1, en travers et en long) et rayon (blocs). Le shader les
@@ -244,7 +244,7 @@ func _fin(f: int) -> void:
 			var t := TAU * (k % n) / n
 			var y := sin(t)
 			var tall: float = h.y if y > 0.0 else float(GreatShape.QUAY[2])
-			var p := o + Vector3(u * h.x, y * tall * maxf(r, 0.55 * root), cos(t) * h.z * maxf(r, 0.62 * root) + 0.45 * maxf(u, 0.0) * maxf(u, 0.0))
+			var p := o + Vector3(u * h.x, y * tall * maxf(r, 0.55 * root), cos(t) * h.z * maxf(r, 0.62 * root) + 0.15 * maxf(u, 0.0) * maxf(u, 0.0))
 			var normal := Vector3(u / h.x, y / tall, cos(t) * r / h.z)
 			_vertex(p * Vector3(s, 1, 1), normal * Vector3(s, 1, 1), Vector3(bone, bone + 1, smoothstep(7.3, 9.3, p.x)))
 		if before >= 0:

@@ -9,8 +9,8 @@ enum {BODY, NECK, NAPE, HEAD, FIN, TIP, FIN_R, TIP_R, REAR, REAR_R, BONES}
 
 const NECK_AT := Vector3(0, -0.40, -5.2)
 const NECK_LONG := 1.9 # deux fois : la nuque suit le cou
-const FIN_AT := Vector3(4.5, 0.05, -2.6)
-const TIP_AT := Vector3(8.3, 0.05, -2.6)
+const FIN_AT := Vector3(4.5, 0.05, -2.3)
+const TIP_AT := Vector3(8.3, 0.05, -2.3)
 const REAR_AT := Vector3(3.3, -0.85, 5.3)
 const TUCK := 6.7 # ce dont la tête rentre
 const STROKE := 4.6 # blocs qu'elle avance d'un battement au suivant
@@ -72,10 +72,10 @@ func _fin(b: Array[Transform3D], f: int) -> void:
 	var t := TAU * beat
 	# Elle vole dans l'eau : la rame descend en poussant vers l'arrière, remonte à plat.
 	var back := lerpf(0.42 + 0.05 * sin(idle * 0.5 + f), 0.42 - 0.50 * cos(t), swim)
-	var down := lerpf(0.10 + 0.04 * sin(idle * 0.7 + f * 1.4), 0.27 + 0.27 * sin(t), swim)
+	var down := lerpf(0.14 + 0.04 * sin(idle * 0.7 + f * 1.4), 0.33 + 0.25 * sin(t), swim)
 	var pitch := lerpf(0.0, 0.42 * sin(t), swim)
 	var lag := lerpf(0.10, 0.24 + 0.22 * sin(t - 0.9), swim)
-	var at := FIN_AT * Vector3(s, 1, 1) + Vector3(0, -0.22, 0)
+	var at := FIN_AT * Vector3(s, 1, 1) + Vector3(0, -0.50, 0)
 	var open := Basis(Vector3.UP, -s * back) * Basis(Vector3.BACK, -s * down) * Basis(Vector3.RIGHT, pitch)
 	# Rentrées : couchées sous le dos, on ne les voit plus.
 	var shut := Basis(Vector3.UP, -s * 1.62) * Basis(Vector3.BACK, -s * 0.05)

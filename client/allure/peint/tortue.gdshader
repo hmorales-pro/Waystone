@@ -15,7 +15,7 @@ const vec3 HERBE = vec3(0.150, 0.330, 0.070);
 const vec3 HERBE_CLAIRE = vec3(0.370, 0.530, 0.115);
 const vec3 PEAU = vec3(0.115, 0.205, 0.150);
 const vec3 PEAU_CLAIRE = vec3(0.300, 0.370, 0.215);
-const vec3 VENTRE = vec3(0.640, 0.530, 0.350);
+const vec3 VENTRE = vec3(0.740, 0.600, 0.380);
 
 vec4 pose(vec3 p, vec3 n, float e) { // le pinceau, posé de trois côtés
 	vec3 w = pow(abs(n), vec3(4.0));
@@ -63,8 +63,8 @@ void fragment() {
 		nn = normalize(nn + pousse / max(length(pousse), 0.01) * bombe);
 	} else if (genre == 1) {
 		c = VENTRE * (0.72 + 0.35 * t.g + 0.18 * g.g);
-		vec2 q = abs(fract(vec2(to_corps.x * 0.24 + 0.5, to_corps.z * 0.27 + (g.r - 0.5) * 0.12)) - 0.5);
-		c = mix(c, c * vec3(0.62, 0.55, 0.50), smoothstep(0.455, 0.49, max(q.x, q.y)) * 0.7);
+		vec2 q = abs(fract(vec2(to_corps.x * 0.24 + 0.5 + (t.g - 0.5) * 0.10, to_corps.z * 0.27 + (t.r - 0.5) * 0.16)) - 0.5);
+		c = mix(c, c * vec3(0.62, 0.55, 0.50), smoothstep(0.445, 0.49, max(q.x, q.y)) * 0.6);
 	} else if (genre == 2 || genre == 3) {
 		c = mix(PEAU, PEAU_CLAIRE, smoothstep(0.35, 0.80, t.g * 0.6 + g.g * 0.35));
 		// Mouchetée : de larges taches claires, rondes, serrées sur le dessus.

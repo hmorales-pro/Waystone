@@ -11,7 +11,7 @@ extends RefCounted
 ## Son dessin (TurtleMesh) part de ces nombres : on marche sur ce que l'on voit.
 const TURTLE := [[Vector3(0.0, -0.3, 0.0), Vector3(6.0, 2.7, 7.6), 2.2]]
 ## Sa nageoire droite posée en quai : large, plate, au ras du pont d'un radeau.
-const QUAY := [Vector3(8.2, 0.05, -2.6), Vector3(3.9, 0.6, 1.9), 0.45]
+const QUAY := [Vector3(8.1, 0.05, -2.3), Vector3(4.1, 0.65, 2.4), 0.45]
 ## Points d'un contour, pour les collisions : tours, et rangs au-dessus et au-dessous.
 const HULL_SIDES := 28
 const HULL_UP := 7

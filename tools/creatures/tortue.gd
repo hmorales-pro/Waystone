@@ -31,6 +31,7 @@ const TOUR := 46.0 # rayon de son virage dans les vues en route
 var acteur: TurtleActor
 var moment := TurtleMoment.new()
 var film := ""
+var sans_eau := false # --sans-eau : sans l'écume ni l'ombre autour d'elle
 var _vues := PackedStringArray()
 var _horloge := 40.0
 var _la := Transform3D.IDENTITY
@@ -40,6 +41,8 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--tortue="):
 			_vues = a.trim_prefix("--tortue=").split(",", false)
+		elif a == "--sans-eau":
+			sans_eau = true
 		elif a.begins_with("--film="):
 			film = a.trim_prefix("--film=")
 	super()
@@ -84,6 +87,8 @@ func _jouer() -> void:
 	moment.place = _la
 	moment.trail = _derriere
 	acteur.play(moment, _horloge, delta)
+	if sans_eau:
+		acteur.view.fringe.visible = false
 
 
 ## Elle vient de tourner : ses petits suivent la courbe.

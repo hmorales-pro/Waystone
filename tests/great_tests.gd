@@ -226,23 +226,11 @@ func _test_shape() -> void:
 	t.check(absf(110.0 - down - GreatShape.top_at(asleep, place, 700.5, 640.5, 90.0)) < 0.01, "la visée touche ce dessus (%.2f)" % down)
 	t.check(GreatShape.ray(asleep, place, Vector3(700.5, 110, 640.5), Vector3.UP) == INF
 		and GreatShape.ray(asleep, place, Vector3(730, 91, 640.5), Vector3.LEFT) < 30.0, "vers le ciel, rien ; de côté, son flanc")
-	# D'accord avec les dessins retenus, là où l'on marche.
-	var drawn: GDScript = load("res://tools/creatures/retenues.gd")
-	for pair: Array in [["tortue", asleep]]:
-		var faces: PackedVector3Array = drawn.fait(pair[0], "dort").maillage().get_faces()
-		var gaps: Array[float] = []
-		for z in range(-7, 8):
-			for x in range(-5, 6):
-				var body := GreatShape.top(pair[1], x, z)
-				var top := -INF
-				for i in range(0, faces.size(), 3):
-					var hit: Variant = Geometry3D.segment_intersects_triangle(Vector3(x + 0.01, 3.9, z + 0.02), Vector3(x + 0.01, 0.4, z + 0.02), faces[i], faces[i + 1], faces[i + 2])
-					top = maxf(top, hit.y) if hit != null else top
-				if body > 0.8 and top > 0.4:
-					gaps.append(absf(body - top))
-		gaps.sort()
-		t.check(gaps.size() > 40 and gaps[gaps.size() / 2] < 0.6 and gaps[int(gaps.size() * 0.9)] < 1.3,
-			"%s : à %.2f bloc du dessin (moitié des points), %.2f (neuf sur dix)" % [pair[0], gaps[gaps.size() / 2], gaps[int(gaps.size() * 0.9)]])
+	# Elle flotte : gardée jusqu'à son ventre, pas au-dessous ; et sa nageoire posée porte.
+	t.check(GreatShape.keeps(asleep, place, Vector3i(700, 88, 640)) and not GreatShape.keeps(asleep, place, Vector3i(700, 86, 640)), "sans sol sous elle, jusqu'à son ventre")
+	for side: int in [-1, 1]:
+		t.check(GreatShape.top(GreatShape.turtle(side), side * 9.5, -2.3) > 0.4 and GreatShape.top(GreatShape.turtle(side), side * -9.5, -2.3) == -INF, "sa nageoire en quai, de ce côté seulement (%d)" % side)
+	t.check(GreatShape.turtle(0) == asleep, "sans quai, son dos seul")
 
 
 ## Les critères de tools/great_sites_check.gd (sol, arbres, pierre la plus proche, accès à

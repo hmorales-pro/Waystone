@@ -13,11 +13,14 @@ const LOOK_MOST := 1.25
 ## Un petit s'écarte de qui arrive : place gardée au-delà de son corps ; ce qu'il peut faire en
 ## une seconde, pour rejoindre sa place.
 const SHY := 1.8
+const RAFT_WIDE := 2.5
 const HURRY := 3.2
 const TURN := 1.1
 
 var field: GreatField
 var me: Node3D # le joueur d'ici
+## Les radeaux que les petits évitent (Game.rafts : id -> nœud).
+var rafts := {}
 var view := TurtleView.new()
 ## Ce qui se voit en ce moment (tests et captures) : les places des petits, dans le monde.
 var brood: Array[Transform3D] = []
@@ -78,7 +81,7 @@ func play(m: TurtleMoment, clock: float, delta: float) -> void:
 			p.tuck = 0.75 * (1.0 - m.swim) * awake
 			p.high = 0.35 * (1.0 - m.swim)
 			p.look = Vector2(0.45 * sin(clock * 0.21 + luck) * (1.0 - m.swim), 0.0)
-		eyes[i] = smoothstep(0.72, 1.0, awake) * _blink(clock + luck * 5.0) * (0.85 if i == 0 else 1.0)
+		eyes[i] = smoothstep(0.72, 1.0, awake) * _blink(clock + luck * 5.0) * (0.78 if i == 0 else 1.0)
 	view.show_family(m.place, _poses, brood, eyes, smoothstep(0.0, 1.0, m.swim), stir_of(m.awake), m.side * m.quay)
 
 
@@ -130,9 +133,9 @@ static func look_to(place: Transform3D, people: Array[Vector3]) -> Vector2:
 func _keep_brood(m: TurtleMoment, people: Array[Vector3], delta: float, jumped: bool) -> void:
 	var want := TurtleBrood.places(m)
 	var shy: Array = people.map(func(p: Vector3) -> Vector3: return Vector3(p.x, p.z, 0.0))
-	if field != null:
-		for raft: Vector3 in rafts():
-			shy.append(raft)
+	for raft: Variant in rafts.values(): # l'un d'eux peut être parti
+		if is_instance_valid(raft):
+			shy.append(Vector3(raft.global_position.x, raft.global_position.z, RAFT_WIDE))
 	var now: Array[Transform3D] = []
 	for i in 3:
 		var size := TurtleBrood.SIZES[i]
@@ -156,16 +159,3 @@ func _keep_brood(m: TurtleMoment, people: Array[Vector3], delta: float, jumped: 
 		now[i].origin.y = m.place.origin.y
 		now[i].basis = now[i].basis.scaled(Vector3.ONE * TurtleBrood.SIZES[i])
 	brood = now
-
-
-## Les radeaux proches : (x, z, rayon). GreatField les donne s'il les connaît.
-func rafts() -> Array[Vector3]:
-	var out: Array[Vector3] = []
-	for n: Node3D in near_rafts:
-		if is_instance_valid(n):
-			out.append(Vector3(n.global_position.x, n.global_position.z, 2.5))
-	return out
-
-
-## Les radeaux à éviter, tenus par qui la fait jouer (Game.rafts).
-var near_rafts: Array = []

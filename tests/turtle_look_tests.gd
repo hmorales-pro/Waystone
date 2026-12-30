@@ -1,0 +1,281 @@
+extends "res://tests/great_tests.gd"
+## Tests du corps de la tortue-île et de ses petits (docs/plan_creatures.md §9, étape G6) :
+## ce que l'on voit est ce qui porte, ses états, ses petits. "--only=tortue-île".
+
+
+func run() -> void:
+	t._test("tortue-île : on marche sur ce que l'on voit", _test_body)
+	t._test("tortue-île : son corps ne bouge pas, sa tête et ses nageoires si", _test_pose)
+	t._test("tortue-île : son maillage", _test_mesh)
+	t._test("tortue-île : ses formes de collision", _test_hulls)
+	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
+	t._test("tortue-île : ses petits s'écartent", _test_shy)
+	t._test("tortue-île : chez le joueur", _test_actor)
+
+
+static func _pose(awake: float, swim := 0.0, beat := 0.0, side := 0) -> TurtlePose:
+	var p := TurtlePose.new()
+	p.out = awake
+	p.swim = swim
+	p.beat = beat
+	p.side = side
+	p.quay = absf(side)
+	return p
+
+
+## Les triangles de la mère dans cette pose, comme le shader les place.
+static func _faces(mesh: ArrayMesh, pose: TurtlePose, kinds: Array, who := 0) -> PackedVector3Array:
+	var a := mesh.surface_get_arrays(0)
+	var bones := pose.bones()
+	var rest := TurtlePose.rest()
+	var out := PackedVector3Array()
+	for i: int in a[Mesh.ARRAY_INDEX]:
+		var c: PackedFloat32Array = (a[Mesh.ARRAY_CUSTOM0] as PackedFloat32Array).slice(i * 4, i * 4 + 4)
+		if roundi((a[Mesh.ARRAY_COLOR] as PackedColorArray)[i].b * 3.0) != who or not kinds.has(int(c[3])):
+			continue
+		var p: Vector3 = a[Mesh.ARRAY_VERTEX][i]
+		var one := int(c[0]) % TurtlePose.BONES
+		var two := int(c[1]) % TurtlePose.BONES
+		out.append((bones[one] * (rest[one].affine_inverse() * p)).lerp(bones[two] * (rest[two].affine_inverse() * p), c[2]))
+	return out
+
+
+func _test_body() -> void:
+	for level: String in TurtleView.FINE:
+		var mesh := TurtleMesh.build(TurtleView.FINE[level])
+		for side: int in [0, 1, -1]:
+			var faces := _faces(mesh, _pose(1.0, 0.0, 0.0, side), [TurtleMesh.Kind.SHELL, TurtleMesh.Kind.SKIN])
+			var shape := GreatShape.turtle(side)
+			var gaps: Array[float] = []
+			var bare := 0 # il porte, et rien ne s'y voit : le bord d'un polygone
+			for z in range(-14, 15):
+				for x in range(-23, 24):
+					var at := Vector2(x * 0.5 + 0.01, z * 0.5 + 0.02)
+					var body := GreatShape.top(shape, at.x, at.y)
+					if body < 0.3 or Vector2(at.x, at.y + 6.2).length() < 1.8: # sous sa nuque
+						continue
+					var top := -INF
+					for i in range(0, faces.size(), 3):
+						var hit: Variant = Geometry3D.segment_intersects_triangle(Vector3(at.x, 3.2, at.y), Vector3(at.x, -0.6, at.y), faces[i], faces[i + 1], faces[i + 2])
+						top = maxf(top, hit.y) if hit != null else top
+					if top == -INF:
+						bare += 1
+					else:
+						gaps.append(absf(body - top))
+			gaps.sort()
+			t.check(gaps.size() > 200 and gaps[int(gaps.size() * 0.9)] <= 0.3 and gaps[-1] < 0.6 and bare <= 4,
+				"%s, quai %d : à %.2f bloc de ce qui se voit (neuf points sur dix), %.2f au pire, %d points de bord sans rien" % [level, side, gaps[int(gaps.size() * 0.9)], gaps[-1], bare])
+
+
+func _test_pose() -> void:
+	var asleep := _pose(0.0).bones()
+	var shape := GreatShape.turtle(0)
+	var mesh := TurtleMesh.build(3)
+	t.check(asleep[TurtlePose.BODY] == Transform3D.IDENTITY and _pose(1.0, 1.0, 0.4).bones()[TurtlePose.BODY] == Transform3D.IDENTITY, "le dos ne bouge jamais")
+	# Endormie : un îlot. Rien de la tête ni des nageoires ne se voit au-dessus de l'eau.
+	var seen := 0
+	for p in _faces(mesh, _pose(0.0), [TurtleMesh.Kind.SKIN, TurtleMesh.Kind.HEAD, TurtleMesh.Kind.EYE]):
+		seen += int(p.y > 0.0 and p.y > GreatShape.top(shape, p.x, p.z) - 0.05)
+	t.check(seen == 0, "endormie, ni tête ni nageoire (%d points dehors)" % seen)
+	t.check(_pose(1.0).bones()[TurtlePose.HEAD].origin.y > 1.4 and _pose(1.0).bones()[TurtlePose.HEAD].origin.z < -7.0, "éveillée, la tête haute, devant elle")
+	var up := _pose(1.0)
+	up.high = 1.0
+	t.check(up.bones()[TurtlePose.HEAD].origin.y > _pose(1.0).bones()[TurtlePose.HEAD].origin.y + 0.5, "elle la lève pour regarder")
+	# Rien ne saute : d'un centième à l'autre, chaque os bouge peu.
+	var jump := 0.0
+	for k in 100:
+		var a := _pose(k / 100.0).bones()
+		var b := _pose((k + 1) / 100.0).bones()
+		for i in TurtlePose.BONES:
+			jump = maxf(jump, a[i].origin.distance_to(b[i].origin))
+	t.check(jump < 0.5, "elle s'éveille sans à-coup (%.2f)" % jump)
+	# En route, elle ne sort pas de l'eau : ses nageoires battent dessous.
+	var high := -INF
+	for k in 12:
+		for p in _faces(mesh, _pose(1.0, 1.0, k / 12.0), [TurtleMesh.Kind.SKIN]):
+			high = maxf(high, p.y if absf(p.x) > 6.5 else -INF)
+	t.check(high < 0.6, "ses nageoires battent au ras de l'eau (%.2f au plus haut)" % high)
+	# Le quai, posé, est celui qui porte, quelle que soit la nage.
+	var laid := _pose(1.0, 0.6, 0.3, -1).bones()
+	t.check(laid[TurtlePose.FIN].is_equal_approx(TurtlePose.rest()[TurtlePose.FIN]) and laid[TurtlePose.TIP].is_equal_approx(TurtlePose.rest()[TurtlePose.TIP]), "sa nageoire en quai ne bouge plus")
+
+
+func _test_mesh() -> void:
+	var most := [160, 900, 2200, 3500, 5000]
+	var code := FileAccess.get_file_as_string("res://client/great/tortue_os.gdshaderinc")
+	for s in TurtleMesh.SCUTES:
+		var want := Vector3(s.x * 6.0, s.y * 7.6, s.z)
+		var found := false
+		for piece in code.get_slice("vec3[](", 1).get_slice(";", 0).split("vec3("):
+			var n := piece.split_floats(",")
+			found = found or n.size() >= 3 and Vector3(n[0], n[1], n[2]).distance_to(want) < 0.01
+		t.check(found, "le shader connaît l'écaille %s" % want)
+	var before := 0
+	for f in TurtleMesh.FINE.size():
+		var mesh := TurtleMesh.build(f)
+		var n := mesh.surface_get_array_index_len(0) / 3
+		t.check(mesh.get_surface_count() == 1 and n <= most[f] and n > before, "finesse %d : %d triangles, d'un seul dessin" % [f, n])
+		before = n
+		var a := mesh.surface_get_arrays(0)
+		var bad := 0
+		for p: Vector3 in a[Mesh.ARRAY_NORMAL]:
+			bad += int(not p.is_finite() or absf(p.length() - 1.0) > 0.01)
+		t.check(bad == 0, "finesse %d : ses normales" % f)
+	# Fermée dessous : du fond, on ne voit pas au travers.
+	var under := _faces(TurtleMesh.build(2), _pose(1.0), [TurtleMesh.Kind.BELLY, TurtleMesh.Kind.SHELL])
+	for x in range(-4, 5, 2):
+		for z in range(-5, 6, 2):
+			var hits := 0
+			for i in range(0, under.size(), 3):
+				hits += int(Geometry3D.segment_intersects_triangle(Vector3(x + 0.03, -6, z + 0.04), Vector3(x + 0.03, -0.5, z + 0.04), under[i], under[i + 1], under[i + 2]) != null)
+			t.check(hits > 0, "un ventre en %d, %d" % [x, z])
+
+
+func _test_hulls() -> void:
+	for side: int in [0, 1]:
+		var shape := GreatShape.turtle(side)
+		var hulls := GreatShape.hulls(shape)
+		t.check(hulls.size() == shape.size(), "une forme par boule")
+		for i in hulls.size():
+			var h := hulls[i]
+			var worst := 0.0
+			for q in h:
+				var p := (shape[i][0] as Vector3).lerp(q, 0.99)
+				if q.y > 0.1:
+					worst = maxf(worst, q.y - GreatShape.top(shape, p.x, p.z))
+			t.check(h.size() < 320 and worst < 0.12, "ses points sont sur son dos (%.3f)" % worst)
+
+
+func _moment(swim: float, turn := 0.0) -> TurtleMoment:
+	var m := TurtleMoment.new()
+	m.place = Transform3D(Basis(Vector3.UP, 0.7), Vector3(300, WS.SEA_LEVEL, 400))
+	m.swim = swim
+	m.awake = 1.0
+	m.trail = func(back: float) -> Array:
+		var a := back * turn
+		var at := Vector3((1.0 - cos(a)) / turn, 0, sin(a) / turn) if turn != 0.0 else Vector3(0, 0, back)
+		return [m.place * at, 0.7 + a]
+	return m
+
+
+func _apart(places: Array[Transform3D], m: TurtleMoment) -> float:
+	var out := INF
+	for i in 3:
+		out = minf(out, TurtleBrood.apart(places[i].orthonormalized(), TurtleBrood.SIZES[i], m.place, 1.0))
+		for j in i:
+			out = minf(out, TurtleBrood.apart(places[i].orthonormalized(), TurtleBrood.SIZES[i], places[j].orthonormalized(), TurtleBrood.SIZES[j]))
+	return out
+
+
+func _test_brood() -> void:
+	var worst := INF
+	var far := 0.0
+	var step := 0.0
+	for turn: float in [0.0, 1.0 / 24.0, -1.0 / 24.0, 1.0 / 80.0]:
+		var before: Array[Transform3D] = []
+		for k in 101:
+			var m := _moment(k / 100.0, turn)
+			var places := TurtleBrood.places(m)
+			worst = minf(worst, _apart(places, m))
+			for i in 3:
+				far = maxf(far, places[i].origin.distance_to(m.place.origin))
+				t.check(places[i].origin.y == m.place.origin.y and absf(places[i].basis.get_scale().x - TurtleBrood.SIZES[i]) < 0.001, "à flot, à sa taille") if k % 50 == 0 else null
+				if not before.is_empty():
+					step = maxf(step, places[i].origin.distance_to(before[i].origin))
+			before = places
+	t.check(worst > -0.05, "ni dans leur mère, ni l'un dans l'autre (%.2f)" % worst)
+	t.check(far < 31.0, "jamais loin d'elle (%.1f)" % far)
+	t.check(step < 1.5, "de la file au nid sans sauter (%.2f par centième)" % step)
+	t.check(TurtleBrood.places(_moment(0.4, 0.02)) == TurtleBrood.places(_moment(0.4, 0.02)), "le même instant, les mêmes places")
+	var still := TurtleMoment.new()
+	t.check(TurtleBrood.places(still).size() == 3, "sans chemin parcouru, ils sont là")
+	# Au repos, ils ne sont pas du côté où elle tend sa nageoire droite, ni sous la gauche.
+	for side: int in [1, -1]:
+		var tip := _moment(0.0).place * Vector3(side * 12.0, 0, -2.3)
+		for p in TurtleBrood.places(_moment(0.0)):
+			t.check(p.origin.distance_to(tip) > 5.5, "la place d'un radeau reste libre (%.1f)" % p.origin.distance_to(tip))
+
+
+func _actor() -> TurtleActor:
+	TurtleView.prepare(VisualSettings.quality())
+	var a := TurtleActor.new()
+	a.me = Node3D.new()
+	t.root.add_child(a.me)
+	a.me.global_position = Vector3(300, 70, 480)
+	t.root.add_child(a)
+	return a
+
+
+func _test_shy() -> void:
+	var a := _actor()
+	var m := _moment(0.0)
+	a.play(m, 0.0, 0.1)
+	var calm := a.brood[0].origin
+	a.me.global_position = calm + Vector3(1.0, 0, 0.5)
+	var before := a.brood.duplicate()
+	var fast := 0.0
+	var worst := INF
+	for k in 80:
+		a.play(m, k * 0.1, 0.1)
+		for i in 3:
+			fast = maxf(fast, a.brood[i].origin.distance_to(before[i].origin) / 0.1)
+		worst = minf(worst, _apart(a.brood, m))
+		before = a.brood.duplicate()
+	var away := a.brood[0].origin.distance_to(a.me.global_position)
+	t.check(away > 3.0, "un nageur arrive : le petit s'écarte (%.1f blocs)" % away)
+	t.check(fast < 9.0 and worst > -0.4, "sans sauter (%.1f blocs/s), sans entrer dans personne (%.2f)" % [fast, worst])
+	a.me.global_position = Vector3(300, 70, 480)
+	for k in 200:
+		a.play(m, 8.0 + k * 0.1, 0.1)
+	t.check(a.brood[0].origin.distance_to(calm) < 0.3, "il revient quand on s'en va")
+	var raft := Node3D.new()
+	t.root.add_child(raft)
+	raft.global_position = calm
+	a.rafts = {7: raft}
+	for k in 80:
+		a.play(m, 30.0 + k * 0.1, 0.1)
+	t.check(a.brood[0].origin.distance_to(calm) > 3.0, "un radeau aussi (%.1f)" % a.brood[0].origin.distance_to(calm))
+	raft.free()
+	a.play(m, 40.0, 0.1) # un radeau parti ne casse rien
+	a.me.free()
+	a.free()
+
+
+func _test_actor() -> void:
+	var a := _actor()
+	var m := _moment(0.0)
+	m.awake = 0.0
+	a.play(m, 0.0, 0.1)
+	t.check(a.visible and (a.view.material.get_shader_parameter("yeux") as Vector4) == Vector4.ZERO, "endormie, les yeux fermés")
+	t.check(TurtleActor.stir_of(0.0) == 0.0 and TurtleActor.stir_of(0.25) > 0.9 and TurtleActor.stir_of(1.0) == 0.0, "l'eau ne frémit que quand elle s'éveille")
+	t.check((a.view.material.get_shader_parameter("os") as PackedVector4Array).size() == TurtleMesh.FAMILY * TurtlePose.BONES * 3, "un os par ligne du shader")
+	# Elle regarde qui approche, où que ce soit devant ; derrière elle, non.
+	for yaw: float in [0.0, 1.0, -1.0]:
+		var p := m.place * (Vector3(0, 1, 0) + Vector3(-sin(yaw), 0, -cos(yaw)) * 30.0)
+		var look := TurtleActor.look_to(m.place, [p] as Array[Vector3])
+		t.check(signf(roundf(look.x * 10.0)) == signf(yaw) and absf(look.x) <= TurtleActor.LOOK_MOST, "regard vers %.0f : %.2f" % [yaw, look.x])
+	t.check(not TurtleActor.look_to(m.place, [m.place * Vector3(0.5, 2, 20)] as Array[Vector3]).is_finite(), "pas dans son dos")
+	m.awake = 1.0
+	a.me.global_position = m.place * Vector3(-20, 0, -20)
+	for k in 60:
+		a.play(m, 3.5 + k * 0.05, 0.05)
+	t.check(a._look.x > 0.4 and a._high > 0.8, "elle lève la tête et la tourne vers lui (%.2f, %.2f)" % [a._look.x, a._high])
+	m.side = -1
+	m.quay = 1.0
+	a.play(m, 7.0, 0.05)
+	t.check(a.view.water.get_shader_parameter("quai") == -1.0, "l'écume fait le tour de sa nageoire posée")
+	# Au loin : plus rien, et rien ne se perd au retour.
+	a.me.global_position = m.place * Vector3(0, 0, -5000)
+	var camera: Camera3D = t.root.get_camera_3d()
+	if camera == null:
+		a.play(m, 8.0, 0.05)
+		t.check(not a.visible and a.brood.is_empty(), "trop loin, elle ne se dessine pas")
+		a.me.global_position = m.place * Vector3(0, 0, -100)
+		a.play(m, 8.1, 0.05)
+		t.check(a.visible and a.brood.size() == 3, "de retour, toute la famille")
+	var ready := TurtleView.specimens(Allure.new())
+	t.check(ready.size() == 2, "de quoi préparer la carte graphique")
+	for n in ready:
+		n.free()
+	a.me.free()
+	a.free()
