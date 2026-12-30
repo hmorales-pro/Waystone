@@ -182,6 +182,8 @@ var waystones: Waystones
 ## (null : on ne sait pas, voir page_entries et stamp_keys).
 var world_rules: WorldRules
 var world_time := 0.0
+## Ce que l'on sait de la tortue-île : () -> {"side": « à l'est »…, "asleep"}, {} sans elle.
+var turtle: Callable
 ## Onglet affiché et entrée choisie (rang parmi les entrées de l'onglet).
 var tab: int = Tab.REGIONS
 var selected := 0

@@ -100,8 +100,10 @@ const WORLDGEN_VERSION := 2
 ## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
 ## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur ;
 ## receive_great dit aussi la marche du géant de mousse, « walk » ;
-## 48 : dans cette marche, les pas qu'il reprend, « backs » : sans eux, on le verrait ailleurs).
-const PROTOCOL_VERSION := 48
+## 48 : dans cette marche, les pas qu'il reprend, « backs » : sans eux, on le verrait ailleurs ;
+## 49 : receive_great dit aussi la route de la tortue-île, « tour », et qui est sur elle a pour
+## radeau ABOARD_TURTLE).
+const PROTOCOL_VERSION := 49
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -3253,6 +3255,51 @@ const GREAT_LOOP_CELL := 16
 const GREAT_LOOP_CHECK := 4
 const GREAT_LOOP_TRIES := 60
 const GREAT_SHORE_FAR := 88
+## raft_id de qui est sur le dos de la tortue-île ; -1 est réservé au dragon.
+const ABOARD_TURTLE := -2
+## Quelqu'un à tant de blocs : elle nage pour lui ; sans personne depuis tant de secondes,
+## elle s'arrête et se rendort.
+const GREAT_TURTLE_WITH := 160.0
+const GREAT_TURTLE_ALONE := 20.0
+## Sa route se prépare quand on approche d'elle endormie ; de plus près, elle lève la tête
+## pour qui la connaît.
+const GREAT_TURTLE_PLAN := 300.0
+const GREAT_TURTLE_KNOWN := 48.0
+## Secondes : l'eau frémit puis la tête sort ; sa page vient, même à qui n'a pas regardé la
+## tête ; de l'arrêt à pleine allure ; sa nageoire sort ou rentre.
+const GREAT_TURTLE_HEAD := 9.0
+const GREAT_TURTLE_LOOK := 20.0
+const GREAT_TURTLE_PACE := 8.0
+const GREAT_TURTLE_QUAY := 4.0
+## Blocs pour voir un radeau, le dire, s'arrêter, et un demi de marge.
+const GREAT_TURTLE_BRAKE := 6.0
+## Elle attend qui est à NEAR blocs, pas dessus, jusqu'à ce qu'il soit à FORGETS ; STAYS
+## secondes par personne au plus, refaites par RESTED secondes sur son dos.
+const GREAT_TURTLE_NEAR := 24.0
+const GREAT_TURTLE_FORGETS := 48.0
+const GREAT_TURTLE_STAYS := 120.0
+const GREAT_TURTLE_RESTED := 60.0
+## Secondes : sur elle, hors de la nageoire, avant d'être tenu pour monté ; pour rejoindre le
+## radeau que l'on a appelé de son dos.
+const GREAT_TURTLE_SURE := 2.0
+const GREAT_TURTLE_CALLED := 30.0
+## Sa route : demi-côté libre autour d'elle tout près de son départ (GREAT_TURTLE_ROOM plus
+## loin), jusqu'où elle regarde devant, la plus courte, points du tour sautés d'un coup.
+const GREAT_TURTLE_BERTH := 14
+const GREAT_TURTLE_AHEAD := 64.0
+const GREAT_TURTLE_LEAST := 32.0
+const GREAT_TURTLE_ROPE := 10
+## Secondes : devant un radeau coincé ; entre deux recherches quand tout est fermé.
+const GREAT_TURTLE_WAITS := 10.0
+const GREAT_TURTLE_AGAIN := 60.0
+## Elle pivote sur place (rad/s) ; elle écarte un radeau (blocs/s) ; tout changement est dit
+## tant de secondes avant de commencer, et s'oublie tant de secondes après.
+const GREAT_TURTLE_PIVOT := 0.08
+const GREAT_TURTLE_PUSH := 1.5
+const GREAT_TURTLE_TOLD := 1.0
+const GREAT_TURTLE_PAST := 3.0
+## Changements d'allure lus au plus dans une route reçue (TurtleWay).
+const GREAT_TURTLE_BEATS_MAX := 32
 const GREAT_CONTENT_PATH := "res://content/waystone/great_beasts.json"
 ## Ce que great_beasts.json ne dit pas d'une créature.
 const GREAT_DEFAULTS := {"speed": 1.0, "turn": 0.0, "seen": 200.0}

@@ -170,7 +170,8 @@ const SUITES: Array[String] = ["res://tests/vehicle_tests.gd", "res://tests/raft
 	"res://tests/terre_tests.gd", "res://tests/terre_matiere_tests.gd", "res://tests/terre_bord_tests.gd",
 	"res://tests/terre_garde_tests.gd",
 	"res://tests/sea_life_tests.gd", "res://tests/equipment_tests.gd",
-	"res://tests/great_tests.gd", "res://tests/great_flight_tests.gd", "res://tests/giant_tests.gd", "res://tests/turtle_look_tests.gd"]
+	"res://tests/great_tests.gd", "res://tests/great_flight_tests.gd", "res://tests/giant_tests.gd", "res://tests/turtle_look_tests.gd",
+	"res://tests/turtle_way_tests.gd", "res://tests/turtle_keeper_tests.gd", "res://tests/turtle_ride_tests.gd", "res://tests/turtle_raft_tests.gd"]
 ## Les tests demandés, dans l'ordre de la liste : {title, fn, lot, alone}.
 var _plan: Array[Dictionary] = []
 var _lot := ""

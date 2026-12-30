@@ -188,6 +188,7 @@ Après `--` sur la ligne de commande (elles peuvent se combiner) :
 | `--essai-passages` | essai des pierres de passage : ouvre tout de suite, sans menu, un monde neuf où la Pierre-Mère brûle déjà, avec dans le sac de quoi en faire deux. Commence par poser un totem (touche 9) : la recette est alors en haut du sac. Puis une seconde base, et une pierre dans chacune. `=1234` : cette graine |
 | `--essai-dragon` | essai du dragon : ouvre tout de suite, sans menu, un monde neuf où il dort, et te dépose près de sa pierre avec l'offrande qu'elle demande. Donne-la, puis regarde le ciel. L'après-midi (à partir de 12 h 30), reste dehors : son ombre passe sur toi ; le soir, il vient dormir près d'une pierre rallumée. Toujours le même pays ; `=1234` : cette graine. Rouvert par le menu, ce monde n'a pas de dragon |
 | `--essai-geant` | essai du géant de mousse : ouvre tout de suite, sans menu, un monde neuf, et te dépose en forêt à la tombée de la nuit. Attends une ou deux minutes, regarde entre les arbres, mets-toi sur son chemin, puis ne bouge plus. Toujours le même pays ; `=1234` : cette graine. Rouvert par le menu, ce monde n'a pas de géant |
+| `--essai-tortue` | essai de la tortue-île : ouvre tout de suite, sans menu, un monde neuf, et te dépose le matin sur la rive la plus proche d'elle, ton radeau à côté. L'un des îlots devant toi n'est pas sur la carte : va te mettre contre lui, et pose le pied dessus. Toujours le même pays ; `=1234` : cette graine. Rouvert par le menu, ce monde n'a pas de tortue |
 
 ```bash
 tools/jouer.sh --qualite=basse                 # plus léger
@@ -198,6 +199,7 @@ tools/jouer.sh --essai-filon                   # essayer les filons, dans un mon
 tools/jouer.sh --essai-passages                # essayer les pierres de passage, dans un monde neuf
 tools/jouer.sh --essai-dragon                  # voir le dragon se réveiller, dans un monde neuf
 tools/jouer.sh --essai-geant                   # attendre le géant de mousse, la nuit
+tools/jouer.sh --essai-tortue                  # chercher la tortue-île, son radeau à côté
 /Applications/Godot.app/Contents/MacOS/Godot --path . -- --qualite=basse   # la même chose, à la main
 ```
 

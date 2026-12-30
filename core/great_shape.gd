@@ -20,6 +20,16 @@ const OUTLINE: Array[Vector2] = [Vector2(3.0, -13.0), Vector2(11.4, -8.0), Vecto
 const HULL_SIDES := 28
 const HULL_UP := 7
 const HULL_DOWN := 3
+## Côtés du contour de sa carapace (shell).
+const SHELL_SIDES := 16
+## Le tronc de son arbuste, qui arrête et se vise sans porter : [pied, haut, rayon] ; et le
+## point que l'on regarde sur sa tête sortie, entre ses yeux. Pris sur son dessin (testé).
+const TRUNK := [Vector3(-0.72, 2.2, 1.70), Vector3(-0.42, 4.0, 2.32), 0.28]
+const FACE := Vector3(0.0, 2.4, -9.7)
+## Où l'on regarde un bloc vu de dessus : son milieu et ses coins.
+const CELL_POINTS: Array[Vector2] = [Vector2(0.5, 0.5), Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]
+## On remet quelqu'un sur un dos (onto) là où il monte à moins de 45°, en avançant de tant.
+const ONTO_STEP := 0.25
 
 
 ## Les boules de `key` ; vide : rien à heurter.
@@ -93,7 +103,7 @@ static func keeps(shape: Array, place: Transform3D, cell: Vector3i, floor_y := I
 			return false
 	elif cell.y < floor_y - WS.GREAT_KEEP_BELOW:
 		return false
-	for d: Vector2 in [Vector2(0.5, 0.5), Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:
+	for d in CELL_POINTS:
 		if cell.y < top_at(shape, place, cell.x + d.x, cell.z + d.y, floor_y):
 			return true
 	return false
@@ -124,3 +134,102 @@ static func ray(shape: Array, place: Transform3D, from: Vector3, dir: Vector3) -
 				if (p.y + q.y * at >= 0.0) == up:
 					out = minf(out, at)
 	return out
+
+
+# --- La tortue-île : ce qui flotte, porte et se frôle -----------------------------------
+# Pour elle, jamais `keeps` : tout ce qui est sous la mer y serait gardé.
+
+## Sa seule carapace au ras de l'eau, vue de dessus (x, z) : là où un radeau s'arrête tant
+## qu'elle dort. Convexe, dans le même sens qu'outline ; elle y tient tout entière.
+static func shell() -> PackedVector2Array:
+	var c: Vector3 = TURTLE[0][0]
+	var h := _waterline(TURTLE[0]) / cos(PI / SHELL_SIDES)
+	var out := PackedVector2Array()
+	for i in SHELL_SIDES:
+		out.append(Vector2(c.x, c.z) + Vector2.from_angle(TAU * i / SHELL_SIDES) * h)
+	return out
+
+
+## Demi-tailles (x, z) de la boule `ball` au ras de l'eau ; zéro : elle n'y touche pas.
+static func _waterline(ball: Array) -> Vector2:
+	var c: Vector3 = ball[0]
+	var h: Vector3 = ball[1]
+	var k := 1.0 - pow(c.y / (h.y if c.y < 0.0 else _under(ball)), 2)
+	return Vector2(h.x, h.z) * sqrt(k) if k > 0.0 else Vector2.ZERO
+
+
+## Écart à plat entre des `points` du monde (x, z) et le corps au ras de l'eau ; négatif :
+## l'un d'eux y est. Sa nageoire en quai passe au-dessus de l'eau et ne compte pas.
+static func clearance(shape: Array, place: Transform3D, points: PackedVector2Array) -> float:
+	var inverse := place.affine_inverse()
+	var out := INF
+	for b: Array in shape:
+		var h := _waterline(b)
+		if h == Vector2.ZERO:
+			continue
+		for p in points:
+			var l := inverse * Vector3(p.x, place.origin.y, p.y) - (b[0] as Vector3)
+			var d := Vector2(l.x, l.z)
+			var r := (d / h).length() # 1 : sur le bord, dans la direction de `d`
+			out = minf(out, d.length() * (1.0 - 1.0 / r) if r > 0.001 else -minf(h.x, h.y))
+	return out
+
+
+## Ce point de son repère est-il dans ce corps, qui flotte ?
+static func holds(shape: Array, local: Vector3) -> bool:
+	for b: Array in shape:
+		var l := local - (b[0] as Vector3)
+		var h: Vector3 = b[1]
+		if (l / Vector3(h.x, h.y if l.y >= 0.0 else _under(b), h.z)).length_squared() < 1.0:
+			return true
+	return false
+
+
+## Le bloc `cell` entre-t-il dans ce corps, qui flotte ?
+static func fills(shape: Array, place: Transform3D, cell: Vector3i) -> bool:
+	var inverse := place.affine_inverse()
+	for b: Array in shape:
+		var c: Vector3 = b[0]
+		var h: Vector3 = b[1]
+		for d in CELL_POINTS:
+			var l := inverse * Vector3(cell.x + d.x, cell.y, cell.z + d.y) - c
+			var k := 1.0 - pow(l.x / h.x, 2) - pow(l.z / h.z, 2)
+			if k > 0.0 and l.y < h.y * sqrt(k) and l.y + 1.0 > -_under(b) * sqrt(k):
+				return true
+	return false
+
+
+## Les pieds en `local` (son repère) sont-ils portés ? D'un peu sous son dos jusqu'à `up`
+## au-dessus ; INF : déjà dessus, un saut n'est pas un départ.
+static func carries(shape: Array, local: Vector3, up := WS.RAFT_ABOARD_HEIGHT) -> bool:
+	var y := top(shape, local.x, local.z)
+	return y > -INF and local.y >= y - WS.RAFT_DECK_TOLERANCE and local.y <= y + up
+
+
+## `local` s'il est porté ; sinon le premier point, en allant vers le milieu du premier
+## morceau, où l'on tient debout.
+static func onto(shape: Array, local: Vector3) -> Vector3:
+	if carries(shape, local):
+		return local
+	var middle := Vector2(shape[0][0].x, shape[0][0].z)
+	var at := Vector2(local.x, local.z)
+	while at != middle:
+		var y := top(shape, at.x, at.y)
+		var next := at.move_toward(middle, ONTO_STEP)
+		if y > 0.0 and top(shape, next.x, next.y) - y <= ONTO_STEP:
+			break
+		at = next
+	return Vector3(at.x, top(shape, at.x, at.y), at.y)
+
+
+## Sa nageoire en quai, seule ; vide si elle n'en tend pas.
+static func fin(side: int) -> Array:
+	return turtle(side).slice(1)
+
+
+static func trunk() -> Array:
+	return TRUNK
+
+
+static func face() -> Vector3:
+	return FACE

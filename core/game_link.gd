@@ -87,8 +87,8 @@ func receive_animals_state(_data: PackedByteArray) -> void:
 	pass
 
 
-## Une grande créature ({key, activity, route, clock, passengers}), ou l'heure de leur
-## horloge seule ({clock}) : GreatKeeper.
+## Une grande créature ({key, activity, route, clock, passengers} ; la tortue-île y ajoute sa
+## route, tour), ou l'heure de leur horloge seule ({clock}) : GreatKeeper.
 @rpc("authority", "call_local", "reliable")
 func receive_great(_state: Dictionary) -> void:
 	pass

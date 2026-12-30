@@ -7,8 +7,8 @@ extends Node
 ##
 ## Pour l'instant (étape G4) : le dragon dort à son nid, se réveille une fois (DragonWaking),
 ## puis vole (DragonFlight) : sa ronde de l'après-midi, son ombre sur chacun, le soir près
-## d'une pierre rallumée. La tortue est à son mouillage, le géant a son gardien à lui
-## (GiantKeeper), et ce qu'un joueur leur demande est lu puis laissé sans effet.
+## d'une pierre rallumée. La tortue et le géant ont leur gardien à eux (TurtleKeeper,
+## GiantKeeper), et ce qu'un joueur leur demande est lu puis laissé sans effet.
 
 enum Status {
 	## État tenu et sauvegardé.
@@ -59,6 +59,8 @@ const PUT_DOWN_AWAKE_TEXT := "Le dragon s'étire. Il te repose doucement à terr
 
 ## Le géant et ses nuits ; null tant qu'il ne se montre pas (GreatBeasts.is_met).
 var giant: GiantKeeper
+## La tortue-île ; null tant qu'elle n'a pas de place, ou si la sienne ne se lit pas.
+var turtle: TurtleKeeper
 
 var _extra := {}
 var _composing := -1
@@ -113,6 +115,8 @@ func _exit_tree() -> void:
 	_finish_task()
 	if giant != null:
 		giant.close()
+	if turtle != null:
+		turtle.close()
 	if _composing >= 0:
 		WorkerThreadPool.wait_for_task_completion(_composing)
 	if _laying >= 0:
@@ -274,9 +278,11 @@ func _begin(searched := false) -> void:
 	status = Status.ACTIVE
 	if free:
 		_rest(GreatBeasts.DRAGON, Vector3(home) + Vector3(0.5, 0, 0.5))
-	var mooring: Variant = _ints(GreatBeasts.TURTLE, "mooring", 2)
-	if mooring != null:
-		_rest(GreatBeasts.TURTLE, Vector3(mooring[0], WS.SEA_LEVEL, mooring[1]))
+	if not TurtleKeeper.read(saved.get(GreatBeasts.TURTLE)).is_empty():
+		turtle = TurtleKeeper.new(self)
+		var at := turtle.moment().place
+		doing[GreatBeasts.TURTLE] = {"activity": GreatRoute.Activity.ASLEEP, "passengers": [],
+			"route": GreatRoute.standing(at.origin, at.basis.get_euler().y)}
 	if GreatBeasts.is_met(GreatBeasts.GIANT):
 		giant = GiantKeeper.new(self)
 
@@ -362,6 +368,13 @@ func build_refusal(cell: Vector3i) -> String:
 	if nest != null and DragonNest.awaits((doing[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0], cell):
 		return COMING_REFUSAL
 	return ""
+
+
+## Pourquoi le bloc `cell` ne se pose pas à cause d'eux. La tortue ne regarde que la pose :
+## prendre un bloc près d'elle ne la gêne jamais.
+func place_refusal(cell: Vector3i) -> String:
+	var refusal := build_refusal(cell)
+	return TurtleRules.place_refusal(turtle.moment(), cell) if refusal == "" and turtle != null else refusal
 
 
 ## Hauteur de son dos sous l'un des `points` (pieds d'un joueur), à `reach` au plus sous
@@ -1024,6 +1037,8 @@ func _physics_process(delta: float) -> void:
 		_send({"clock": clock})
 	if giant != null:
 		giant.tick(delta)
+	if turtle != null:
+		turtle.tick(delta)
 	_since_check += delta
 	if _since_check >= WS.GREAT_CHECK and nest != null:
 		_since_check = 0.0
@@ -1057,7 +1072,8 @@ func entry(key: String) -> Dictionary:
 	var scene: Variant = waking.to_network() if key == GreatBeasts.DRAGON and waking != null else null
 	var follows: DragonFlight = _next.get("flight", flight)
 	var way: Variant = follows.to_network() if key == GreatBeasts.DRAGON and follows != null else null
-	return {"scene": scene, "flight": way, "walk": d["walk"].to_network() if d.has("walk") else null, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
+	var tour: Variant = turtle.way.to_network() if key == GreatBeasts.TURTLE and turtle != null else null
+	return {"scene": scene, "flight": way, "walk": d["walk"].to_network() if d.has("walk") else null, "tour": tour, "key": key, "activity": d["activity"], "route": (d["route"] as GreatRoute).to_network(), "clock": clock,
 		"passengers": d["passengers"]}
 
 
@@ -1079,6 +1095,8 @@ func ask(_p: ServerPlayer, key: String, request: String, value: float) -> String
 # --- Sauvegarde ---------------------------------------------------------------------------
 
 func to_save() -> Dictionary:
+	if turtle != null:
+		turtle.to_save()
 	var d := _extra.duplicate(true)
 	d.merge({"format": WS.GREAT_SAVE_FORMAT, "clock": clock, "beasts": saved}, true)
 	return d

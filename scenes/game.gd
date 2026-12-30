@@ -234,6 +234,12 @@ func _ready() -> void:
 		giant_trial.game = self
 		add_child(giant_trial)
 		local_player_spawned.connect(func(_p: Player) -> void: giant_trial.begin.call_deferred())
+	if TurtleTrial.number > 0:
+		var turtle_trial := TurtleTrial.new()
+		turtle_trial.name = "TurtleTrial"
+		turtle_trial.game = self
+		add_child(turtle_trial)
+		local_player_spawned.connect(func(_p: Player) -> void: turtle_trial.begin.call_deferred())
 	if multiplayer.is_server():
 		_watch_saves()
 		server.claim_local = Session.claim_local

@@ -1194,7 +1194,8 @@ func _set_raft_block(raft: VehicleManager.RaftData, cell: Vector3i, block_id: in
 ## (trop loin…) se comprennent d'eux-mêmes.
 const _EXPLAINED_PREFIXES := ["tu es chez", "seul ", "trop près", "tu as déjà", "bloc inconnu", "bloc d'une version",
 	UNBREAKABLE_REFUSAL, "autour d'une pierre", "se pose à bord", "un radeau est là", "une pierre de passage", "les pierres de passage",
-	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL, GreatKeeper.COMING_REFUSAL]
+	GreatKeeper.WARM_REFUSAL, GreatKeeper.LYING_REFUSAL, GreatKeeper.COMING_REFUSAL,
+	TurtleRules.WARM, TurtleRules.SHELL, TurtleRules.BACK]
 const UNBREAKABLE_REFUSAL := "ne se casse pas"
 
 

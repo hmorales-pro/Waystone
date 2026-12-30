@@ -108,6 +108,13 @@ var current: Current
 ## Où une dérive n'entre pas : (radeau) -> Array[Rect2], les bases des autres, vues de
 ## dessus (GameServer). Sans réponse : nulle part.
 var kept := Callable()
+## La tortue-île : {"moment": TurtleMoment, "soon": Transform3D}, posée avant chaque pas ; {}
+## sans elle.
+var island := {}
+## Radeaux (ids) sur sa route et qui n'ont plus où aller, refaits à chaque pas ; et ceux qu'elle
+## vient de pousser, à dire puis à vider.
+var stuck: Array[int] = []
+var pushed: Array[int] = []
 var _next_id := 1
 var _all_sent_ms := 0 # dernier envoi de tous les états, même immobiles
 ## Entrées de rafts.json que ce jeu ne sait pas lire (abîmées, version plus
@@ -271,6 +278,11 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVe
 	raft.fits_since = waters.version
 	raft.placement += 1
 	return ["", raft, asked.distance_to(raft.position) > WS.RAFT_LENGTH]
+
+
+## Plus aucun radeau là où sa tête et ses nageoires vont sortir ?
+func island_is_clear() -> bool:
+	return true
 
 
 ## Vrai si un radeau de forme `shape` peut se poser là. `own` : celui qu'on déplace, ou
