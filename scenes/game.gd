@@ -41,8 +41,8 @@ const VOYAGE_NOTICE_TEXT := "Ce monde est en Voyage : une chute fait mal, au pir
 const VOYAGE_NOTICE_TEXT_NO_APPETITE := "Ce monde est en Voyage : une chute fait mal, au pire tu t'évanouis et te réveilles chez toi.\nTu ne perdras jamais rien."
 ## Grandes créatures : annonce, une fois par joueur et par monde. Elle ne dit pas laquelle.
 const GREAT_NOTICE_TITLE := "Grandes créatures"
-const GREAT_NOTICE_TEXT := "On raconte qu'une très grande bête, rare et paisible, vit quelque part dans ce pays. Rien ne presse."
-const GREAT_NOTICE_HOST := "\nPour jouer sans elle : « Ses options… », sur la fiche de ce monde."
+const GREAT_NOTICE_TEXT := "On raconte que de très grandes bêtes, rares et paisibles, vivent quelque part dans ce pays. Rien ne presse."
+const GREAT_NOTICE_HOST := "\nPour jouer sans elles : « Ses options… », sur la fiche de ce monde."
 const HURT_NOTICE := "Tu t'es fait mal en tombant."
 ## L'appétit (touches selon le clavier, KeyLabels.fill) : bas, puis vide ; et
 ## vide quand il n'empêche que les forces de revenir (WS.BODY_HUNGRY_NO_SPRINT

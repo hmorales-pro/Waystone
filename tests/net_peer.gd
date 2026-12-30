@@ -2637,7 +2637,6 @@ func _equip(p: ServerPlayer) -> void:
 func _run_giant_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_GIANT))
 	_remove_files([GIANT_FILE])
-	GreatBeasts.early = [GreatBeasts.GIANT]
 	if _session.start_host(WORLD_GIANT, GiantTrial.SEED, PORT) != OK:
 		return _fail("impossible d'ouvrir le port %d" % PORT)
 	_session.options = {WS.RULE_GREAT_BEASTS: true}
@@ -2723,7 +2722,6 @@ func _run_giant_host() -> void:
 	await _until_alone(func() -> bool: return root.multiplayer.get_peers().is_empty())
 	_game.free()
 	_session.stop()
-	GreatBeasts.early = []
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_GIANT))
 	quit(0)
 

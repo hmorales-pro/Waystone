@@ -2,8 +2,7 @@ class_name GiantTrial
 extends Node
 ## Essai du géant de mousse : `tools/jouer.sh --essai-geant` ouvre, sans passer par le menu,
 ## un monde d'essai neuf, et dépose le joueur en forêt à la tombée de la nuit, celle où il
-## passe. `--essai-geant=1234` : cette graine. Sans l'option, ce nœud n'existe pas, et tant
-## que le géant n'est pas annoncé (GreatBeasts.MET_HERE), c'est la seule façon de le voir.
+## passe. `--essai-geant=1234` : cette graine. Sans l'option, ce nœud n'existe pas.
 ##
 ## Solo seulement. La règle ne vaut que pour cette partie : rien ne l'écrit dans le monde.
 
@@ -39,14 +38,12 @@ static func launch(session: Object, args := OS.get_cmdline_user_args()) -> bool:
 	if asked != "" and not str(asked).is_valid_int():
 		push_warning("%s=%s : ce n'est pas une graine, monde habituel de l'essai" % [OPTION, asked])
 	VeinTrial.keep_nickname(session)
-	GreatBeasts.early = [GreatBeasts.GIANT]
 	return session.start_solo(WORLD_NAME % number, str(asked).to_int() if str(asked).is_valid_int() else SEED,
 		WS.RULES_DEFAULT, false, {WS.RULE_GREAT_BEASTS: true}) == OK
 
 
 func _exit_tree() -> void:
 	number = 0
-	GreatBeasts.early = []
 
 
 ## À l'arrivée du joueur : en forêt, le soir.

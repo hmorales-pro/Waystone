@@ -32,7 +32,6 @@ func _run() -> void:
 	session.profile = NOM
 	session._nickname = "Ana"
 	Vues.new()._vider(ProjectSettings.globalize_path("user://saves/" + NOM))
-	GreatBeasts.early = [GreatBeasts.GIANT]
 	session.start_solo(NOM, graine, WS.RULES_DEFAULT, false, {WS.RULE_ANIMALS: false, WS.RULE_GREAT_BEASTS: true})
 	var game: Node = load("res://scenes/game.tscn").instantiate()
 	root.add_child(game)

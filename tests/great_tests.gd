@@ -276,13 +276,13 @@ func _test_journal() -> void:
 	t.check(p.journal.has(Journal.GRANDES, GreatBeasts.DRAGON) and server.save.discoveries.to_network().get(Journal.GRANDES, {}).is_empty(), "notée, jamais réclamée comme découverte")
 	var tab := JournalPanel.TAB_CATEGORIES.find(Journal.GRANDES)
 	var pages := func(j: Journal) -> Array: return JournalPanel.page_entries(tab, j, false).map(func(e: Dictionary) -> String: return e["key"])
-	t.check(pages.call(Journal.new()) == [] and pages.call(p.journal) == [GreatBeasts.DRAGON], "ni page vide, ni promesse de celles qui ne se montrent pas (%s)" % [pages.call(p.journal)])
+	t.check(pages.call(Journal.new()) == [] and pages.call(p.journal) == [GreatBeasts.DRAGON, GreatBeasts.GIANT], "ni page vide, ni promesse de celles qui ne se montrent pas (%s)" % [pages.call(p.journal)])
 	for key: String in Animals.keys():
 		t.check(not p.journal.has(Journal.ETAPES, Journal.ALL_ANIMALS), "« toutes les bêtes » attend les bêtes")
 		server.journal_keeper.note(p, Journal.BETES, key)
 	t.check(p.journal.has_all_animals(Animals.registry()), "et ne compte qu'elles")
 	server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.TURTLE)
-	t.check(pages.call(p.journal).size() == 2, "déjà notée, une autre garde sa page")
+	t.check(pages.call(p.journal).size() == 3, "déjà notée, une autre garde sa page")
 	t._stop_server_only()
 	t._cleanup_test_world()
 
@@ -402,7 +402,7 @@ func _test_keeper() -> void:
 			best = d
 			near = key
 	t.check(own == near and own != "", "sa pierre est la plus proche de lui (%s)" % own)
-	t.check(keeper.doing.keys() == [GreatBeasts.DRAGON, GreatBeasts.TURTLE] and keeper.saved.has(GreatBeasts.GIANT), "deux dorment, le géant n'est pas là")
+	t.check(keeper.doing.keys() == [GreatBeasts.DRAGON, GreatBeasts.TURTLE] and keeper.saved.has(GreatBeasts.GIANT), "deux dorment, le géant attend sa nuit")
 	t.check(server.world.edits.get_edit_count() == blocks, "aucun bloc n'a changé")
 	var tick := keeper.clock
 	server.set_world_time(server.world_time + 3.4)

@@ -74,7 +74,7 @@ const OPTIONS_TITLE := "Ses options"
 ## Clé d'une option (WorldRules.OPTIONS) -> [son nom, ce qu'elle fait].
 const OPTIONS := {
 	WS.RULE_GREAT_BEASTS: ["Grandes créatures",
-		"Une très grande bête, rare et paisible, à découvrir en chemin."],
+		"De très grandes bêtes, rares et paisibles, à découvrir en chemin."],
 	WS.RULE_WAYSTONE_TRAVEL: ["Voyager entre les pierres de chemin",
 		"Pour tous : d'une pierre rallumée à une autre, déjà trouvée."],
 }

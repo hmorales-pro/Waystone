@@ -10,11 +10,9 @@ const DRAGON := "waystone:peak_dragon"
 const TURTLE := "waystone:island_turtle"
 const GIANT := "waystone:moss_giant"
 ## Celles que l'on peut rencontrer dans cette version : le carnet ne laisse deviner qu'elles.
-## La tortue et le géant s'y ajoutent le jour où ils se montrent (étapes G5 et G6).
-const MET_HERE: Array[String] = [DRAGON]
+## La tortue s'y ajoute le jour où elle se montre (étape G6).
+const MET_HERE: Array[String] = [DRAGON, GIANT]
 
-## Celles qui se montrent avant l'heure, dans cette partie seulement : un essai, un test.
-static var early: Array[String] = []
 static var _registry := {}
 static var _loaded := false
 
@@ -31,9 +29,9 @@ static func registry() -> Dictionary:
 	return _registry
 
 
-## Se montre-t-elle dans cette partie ?
+## Se montre-t-elle dans cette version ?
 static func is_met(key: String) -> bool:
-	return MET_HERE.has(key) or early.has(key)
+	return MET_HERE.has(key)
 
 
 static func beast(key: String) -> Dictionary:

@@ -19,7 +19,7 @@ func run() -> void:
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
 	t._test("géant de mousse : chez le joueur", _test_giant_view)
 	t._test("géant de mousse : --essai-geant, il vient", _test_giant_trial)
-	t._test("géant de mousse : muet tant qu'il ne se montre pas", _test_mute)
+	t._test("géant de mousse : dans un vrai monde, selon son option", _test_real_world)
 
 
 static func _line(n: int, turn_at := 99) -> PackedVector3Array:
@@ -261,9 +261,7 @@ static func _forest_spot(shape: WorldShape, luck: int) -> Vector3:
 
 ## Le serveur, la nuit, et quelqu'un en forêt.
 func _night_server(phase := 0.81) -> GameServer:
-	GreatBeasts.early = [GreatBeasts.GIANT]
 	var server := await _ready_server(phase)
-	GreatBeasts.early = []
 	var p := ServerPlayer.new(20, "Ana", "")
 	p.arrived = true
 	p.position = _forest_spot(server.world.shape, 1)
@@ -453,10 +451,36 @@ func _test_built() -> void:
 	_end(server)
 
 
-func _test_mute() -> void:
-	var server := await _ready_server(0.85)
-	t.check(server.great_keeper.giant == null and not GreatBeasts.MET_HERE.has(GreatBeasts.GIANT), "pas encore dans le jeu")
-	_end(server)
+## Un monde de la 0.17 ou de la 0.18, où il n'était qu'une place vide dans le fichier : il
+## vient à la première nuit en forêt. L'option décochée, il n'est pas là, et rien n'est
+## réécrit.
+func _test_real_world() -> void:
+	t._cleanup_test_world()
+	var server := _open({WS.RULE_GREAT_BEASTS: true})
+	t.check(await _found(server.great_keeper) and server.great_keeper.saved[GreatBeasts.GIANT] == {} and server.great_keeper.giant != null, "cochée : il est là, sans rien d'écrit")
+	server.save_all()
+	t._stop_server_only()
+	server = _open()
+	var keeper := server.great_keeper
+	t.check(await _found(keeper), "le monde se rouvre")
+	_stub(server)
+	server.set_world_time(floorf(server.world_time) + 0.81)
+	var p := ServerPlayer.new(20, "Ana", "")
+	p.arrived = true
+	p.position = _forest_spot(server.world.shape, 1)
+	server.players[20] = p
+	t.check(await _pass(server, func() -> bool: return keeper.giant.walk != null, 60.0), "la nuit, en forêt : il se met en marche")
+	server.players.clear()
+	server.save_all()
+	_stop(server)
+	var kept := FileAccess.get_file_as_string(_file())
+	t.check(WorldShelf.set_options(t.TEST_WORLD, {WS.RULE_GREAT_BEASTS: false})["ok"], "décochée sur sa fiche")
+	server = _open()
+	t.check(server.great_keeper == null, "ni lui, ni les autres")
+	server.save_all()
+	t._stop_server_only()
+	t.check(kept.contains("night") and FileAccess.get_file_as_string(_file()) == kept, "et sa dernière nuit reste écrite")
+	t._cleanup_test_world()
 
 
 func _test_giant_view() -> void:
@@ -560,4 +584,4 @@ func _test_giant_trial() -> void:
 	t.check(game.great_field.giant != null and server.great_keeper.giant.walk != null, "il marche, et se dessine")
 	t._stop_game()
 	t._cleanup_test_world()
-	t.check(GiantTrial.number == 0 and GreatBeasts.early.is_empty(), "la partie finie, l'essai aussi")
+	t.check(GiantTrial.number == 0, "la partie finie, l'essai aussi")
