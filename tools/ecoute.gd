@@ -4,7 +4,7 @@ extends SceneTree
 ## chaque son du catalogue, l'un après l'autre par famille, au niveau du jeu, et
 ## `<famille>.txt` : à quelle seconde commence chacun ;
 ##   godot --headless --path . -s tools/ecoute.gd -- --son=oui --out=DOSSIER --scene=matin
-## (matin, feu, pierre, bois) le vrai jeu, joué et enregistré à la sortie du mélange,
+## (matin, feu, pierre, bois, geant) le vrai jeu, joué et enregistré à la sortie du mélange,
 ## en temps réel. `<scène>.txt` dit ce qu'on y entend, et quand.
 
 const GRAINE := 183137
@@ -17,7 +17,7 @@ const BLANC := 0.55
 const BOUCLE := 5.0
 const FAMILLES := {
 	"1_pas": ["step."], "2_blocs_et_arbres": ["break.", "place.", "tree."], "3_eau_gestes_radeau": ["water.", "body.", "raft."],
-	"4_air_du_pays": ["bed.", "air."], "5_pierres": ["stone."], "6_betes_et_boutons": ["voice.", "rustle.", "ui."]}
+	"4_air_du_pays": ["bed.", "air."], "5_pierres": ["stone."], "6_betes_et_boutons": ["voice.", "rustle.", "giant.", "ui."]}
 
 var out := ""
 var game: Node
@@ -39,7 +39,7 @@ func _initialize() -> void:
 		elif a == "--un-par-un":
 			fiches = true
 	if out.is_empty() or not fiches and not has_method("_scene_" + scene):
-		push_error("--out=DOSSIER, puis --un-par-un ou --scene=matin|feu|pierre|bois")
+		push_error("--out=DOSSIER, puis --un-par-un ou --scene=matin|feu|pierre|bois|geant")
 		quit(1)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
@@ -107,7 +107,7 @@ func _jouer(scene: String) -> void:
 	session.profile = NOM
 	session._nickname = "Écoute"
 	_vider(ProjectSettings.globalize_path("user://saves/" + NOM + scene))
-	session.start_solo(NOM + scene, GRAINE, WS.RULES_DEFAULT, false, {})
+	session.start_solo(NOM + scene, GiantTrial.SEED if scene == "geant" else GRAINE, WS.RULES_DEFAULT, false, {WS.RULE_GREAT_BEASTS: scene == "geant"})
 	game = load("res://scenes/game.tscn").instantiate()
 	root.add_child(game)
 	while game.local_player == null:
@@ -283,6 +283,37 @@ func _scene_bois() -> void:
 		print("POSER « ", server.handle_place(WS.SERVER_PEER_ID, Vector3i(la.x, base - 2 + i % 4, la.z - 1 + i / 4), [Blocks.STONE, Blocks.STONE, Blocks.PLANKS, Blocks.GLASS][i % 4]), " »")
 		await attendre(0.6)
 	await attendre(3.0)
+
+
+## Une nuit en forêt : le géant de mousse approche, s'arrête, se penche, et s'assied à l'aube.
+func _scene_geant() -> void:
+	var keeper := server.great_keeper
+	while keeper.status == GreatKeeper.Status.SEARCHING:
+		await process_frame
+	await _poser(GiantNight.clearing(world.shape, server.spawn_point) + Vector3.UP * 0.3, WS.GREAT_GIANT_FROM + 0.01)
+	while keeper.giant.walk == null:
+		await process_frame
+	await attendre(2.0)
+	# Sur son chemin, un peu de côté, à trente blocs devant lui.
+	var w := keeper.giant.walk
+	var i := mini(w.moment(keeper.clock).step + 6, w.points.size() - 1)
+	var ahead := (w.points[i] - w.points[i - 1]).slide(Vector3.UP).normalized()
+	var la := w.points[i] + ahead.cross(Vector3.UP) * 4.0
+	await _poser(_sol(la.x, la.z), WS.GREAT_GIANT_FROM + 0.02)
+	_vers(w.points[i - 5])
+	await _enregistrer()
+	var fin := Time.get_ticks_msec() + 90000
+	while keeper.giant.walk.moment(keeper.clock).waiting < 9.0 and Time.get_ticks_msec() < fin:
+		print("GÉANT à %.0f blocs, au pas %d" % [w.body(w.moment(keeper.clock)).origin.distance_to(player.global_position), w.moment(keeper.clock).step])
+		await attendre(3.0)
+		w = keeper.giant.walk
+	server.set_world_time(floorf(server.world_time) + 1.0 + WS.GREAT_GIANT_SIT)
+	w.halts[w.moment(keeper.clock).step] = w.moment(keeper.clock).waiting + GiantWalk.BOW # il se redresse
+	w.count()
+	keeper.giant._show()
+	fin = Time.get_ticks_msec() + 90000
+	while not (keeper.giant.walk.moment(keeper.clock).over and keeper.giant.walk.moment(keeper.clock).waiting > 8.0) and Time.get_ticks_msec() < fin:
+		await attendre(1.0)
 
 
 func _vider(d: String) -> void:
