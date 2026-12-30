@@ -45,6 +45,9 @@ func _run() -> void:
 	var keeper := server.great_keeper
 	var me: ServerPlayer = server.players.values()[0]
 	var at := GiantNight.clearing(game.world.shape, server.spawn_point)
+	if at == Vector3.ZERO:
+		_rate("aucune forêt près du départ")
+		return
 	server.set_world_time(GiantTrial.EVENING)
 	server.put_player_at(me, at + Vector3.UP * 0.3)
 	for i in 20:
@@ -54,9 +57,13 @@ func _run() -> void:
 	game.hud.visible = false
 	var field: GreatField = game.great_field
 	print("VUE en forêt : ", at)
+	var t0 := field.clock.time
 	while field.giant == null:
 		await process_frame
-	var t0 := field.clock.time
+		if field.clock.time - t0 > 150.0:
+			_rate("il ne vient pas")
+			return
+	t0 = field.clock.time
 	var shape: WorldShape = game.world.shape
 	var shots := 0
 	var last := INF
@@ -83,8 +90,12 @@ func _run() -> void:
 	var w: GiantWalk = field.beasts[GreatBeasts.GIANT]["walk"]
 	var m := w.moment(field.clock.time)
 	var spot := Vector3.ZERO
+	t0 = field.clock.time
 	while spot == Vector3.ZERO: # là où il va passer, à découvert
 		await process_frame
+		if field.clock.time - t0 > 150.0:
+			_rate("aucune place à découvert sur son chemin")
+			return
 		w = field.beasts[GreatBeasts.GIANT]["walk"]
 		m = w.moment(field.clock.time)
 		var i := mini(m.step + 4, w.points.size() - 1)
@@ -102,8 +113,12 @@ func _run() -> void:
 		player.camera_rig.toggle_view(false)
 	var bows := [1.5, 5.0, 14.0]
 	var saved := 0
+	t0 = field.clock.time
 	while saved < bows.size():
 		await process_frame
+		if field.clock.time - t0 > 100.0:
+			_rate("il ne s'arrête pas")
+			return
 		w = field.beasts[GreatBeasts.GIANT]["walk"]
 		m = w.moment(field.clock.time)
 		var g: Vector3 = field.place(GreatBeasts.GIANT).origin
@@ -154,6 +169,12 @@ func _run() -> void:
 	await _image("matin")
 	Vues.new()._vider(ProjectSettings.globalize_path("user://saves/" + NOM))
 	quit()
+
+
+func _rate(raison: String) -> void:
+	printerr("Graine %d : %s." % [graine, raison])
+	Vues.new()._vider(ProjectSettings.globalize_path("user://saves/" + NOM))
+	quit(1)
 
 
 ## Le dos tourné au géant, à `loin` blocs de lui : où la caméra s'arrête, avec l'image.

@@ -1,20 +1,23 @@
 extends SceneTree
 ## Les nuits du géant de mousse sur beaucoup de graines : le voit-on passer, d'où part-il,
 ## par où passe-t-il, en combien de temps le chemin se calcule. Code 0 : dans les limites.
-##   godot --headless --path . -s tools/creatures/nuits_geant.gd -- --graines=50
+##   godot --headless --path . -s tools/creatures/nuits_geant.gd -- --graines=50 [--de=0]
 
 const Outils := preload("res://tests/giant_tests.gd")
 
 
 func _initialize() -> void:
 	var seeds := 50
+	var first := 0
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--graines="):
 			seeds = a.get_slice("=", 1).to_int()
+		elif a.begins_with("--de="):
+			first = a.get_slice("=", 1).to_int()
 	ShownGround.prepare_tables()
 	var out := []
 	out.resize(seeds)
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(func(s: int) -> void: out[s] = _one(s), seeds))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(func(s: int) -> void: out[s] = _one(first + s), seeds))
 	var made := 0
 	var forests := 0
 	var seen := 0
