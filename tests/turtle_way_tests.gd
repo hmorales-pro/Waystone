@@ -3,6 +3,7 @@ extends "res://tests/turtle_look_tests.gd"
 ## (TurtleWay), ce qui se refuse près d'elle et le contour qu'elle oppose aux radeaux
 ## (TurtleRules), ce que son corps porte et frôle (GreatShape). "--only=tortue-île".
 
+const Tours := preload("res://tools/creatures/tours_tortue.gd")
 const FROM := Vector3(300, WS.SEA_LEVEL, 400)
 
 
@@ -15,6 +16,9 @@ func run() -> void:
 	t._test("tortue-île : ce qui ne se pose pas près d'elle", _test_refusals)
 	t._test("tortue-île : son contour, pour les radeaux", _test_raft_line)
 	t._test("tortue-île : ce qui porte, son arbre et sa tête", _test_parts)
+	t._test("tortue-île : son tour de l'île, et où elle dort", _test_loop)
+	t._test("tortue-île : son tour, bon partout", _test_tours)
+	t._test("tortue-île : son tour, d'où elle est", _test_tour_starts)
 
 
 func _points() -> PackedVector3Array:
@@ -306,3 +310,64 @@ func _test_parts() -> void:
 	for p in eyes:
 		middle += p / eyes.size()
 	t.check(eyes.size() > 0 and middle.distance_to(GreatShape.face()) < 0.3, "sa tête sortie, entre ses yeux (%s)" % middle)
+
+
+func _test_loop() -> void:
+	# Sans dire où elle est : le tour d'avant l'étape G6, au bloc près.
+	var before := {2024: [418, 2413686555], 7: [424, 3509614313], 101: [401, 1143961499]}
+	var rings := {}
+	for s: int in before:
+		var shape := WorldShape.new(s)
+		var ring := GreatSites.loop(shape)
+		rings[s] = [shape, ring]
+		t.check([ring.size(), hash(ring)] == before[s], "graine %d : le même tour, %d points" % [s, ring.size()])
+	# Où elle dort dans un monde neuf : du côté que la seed tire, une terre en vue.
+	var shape: WorldShape = rings[7][0]
+	var ring: PackedVector2Array = rings[7][1]
+	var sides := {}
+	var blind := 0
+	for i in 64:
+		var at := ring[GreatSites.mooring(shape, Vector3(900 + i * 5, 60, 1000), ring, true)]
+		sides[GreatSites.side_of(at)] = true
+		blind += int(not GreatSites.sees_land(shape, at))
+	t.check(sides.size() == 8 and blind == 0, "tous les côtés de l'île, une terre en vue (%s)" % ", ".join(sides.keys()))
+	var spawn := shape.find_spawn_point()
+	t.check(GreatSites.mooring(shape, spawn, ring) == GreatSites.mooring(shape, spawn, ring), "deux fois la même place")
+
+
+## Le même contrôle que tools/creatures/tours_tortue.gd, sur un seul pays.
+func _test_tours() -> void:
+	GreatBeasts.registry()
+	var r := Tours.one(108)
+	for k: String in Tours.FAILS:
+		t.check(r.get(k, 0) == 0, "jamais : %s" % Tours.FAILS[k])
+	t.check(r["essais"] >= 18 and r.get("bases", 0) > 3 and r.get("jetees") == 1 and r["seuls"] == 2, "%d routes : de partout, avec %d bases, une jetée, un bloc seul (%.0f ms au plus)" % [r["essais"], r["bases"], r["pire"]["ms"]])
+	t.check(r["barrages"] == 1 and r["dit"] != "", "un barrage : %s" % r["dit"])
+
+
+func _test_tour_starts() -> void:
+	var shape := WorldShape.new(7)
+	var ring := GreatSites.loop(shape)
+	var cell := ring[40]
+	# Le milieu de sa case est pris, elle non : elle part d'une case voisine.
+	var her := cell + Vector2(7, 7)
+	var post := Rect2i(Vector2i(cell) - Vector2i(13, 0), Vector2i.ONE)
+	var free := Tours.free_of([post])
+	t.check(GreatSites.good(shape, free, her, her) and not GreatSites.good(shape, free, cell, her), "sa case est fermée, sa place non")
+	var tour := GreatSites.turtle_tour(shape, free, her, 1)
+	t.check(not tour.is_empty() and tour["way"] == 1 and tour["points"][0] == Vector3(her.x, WS.SEA_LEVEL, her.y), "elle part de là où elle est")
+	var faults := Tours.faults(shape, [post], her, tour["points"])
+	t.check(faults.values().all(func(n: int) -> bool: return n == 0), "et sa route est bonne partout (%s)" % faults)
+	# Tout contre le milieu d'une case : jamais deux points l'un sur l'autre, une route se lit.
+	for off: Vector2 in [Vector2.ZERO, Vector2(0.2, -0.1), Vector2(0.9, 0.0), Vector2(1.3, 0.4)]:
+		tour = GreatSites.turtle_tour(shape, Callable(), cell + off, 1)
+		var way := TurtleWay.resting(Vector3(cell.x + off.x, WS.SEA_LEVEL, cell.y + off.y), 0.0).follow(tour["points"], 5.0)
+		t.check(TurtleWay.from_network(bytes_to_var(var_to_bytes(way.to_network()))) != null, "à %s d'un milieu : sa route part" % off)
+	# L'autre sens : le même tour à l'envers ; un sens écarté ne sort jamais.
+	var there: Vector3 = tour["points"][3]
+	var back := GreatSites.turtle_tour(shape, Callable(), cell, 1, 1)
+	t.check(back["way"] == -1 and (back["points"][3] - back["points"][0]).dot(there - back["points"][0]) < 0.0, "un sens écarté : elle prend l'autre")
+	# Ce qu'elle demande de place : moins tout près de son départ, jamais plus que sa route devant elle.
+	t.check(GreatSites.room_at(0.0) == WS.GREAT_TURTLE_BERTH and GreatSites.room_at(95.9) == WS.GREAT_TURTLE_BERTH and GreatSites.room_at(96.0) == WS.GREAT_TURTLE_ROOM, "14 blocs tout près, 24 ensuite")
+	# Pas d'eau profonde autour d'elle : aucune route, et aucune erreur.
+	t.check(GreatSites.turtle_tour(shape, Callable(), Vector2(1024, 1024), 1).is_empty(), "au milieu des terres : rien")

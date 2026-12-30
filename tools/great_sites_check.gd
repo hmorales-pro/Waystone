@@ -4,7 +4,8 @@ extends SceneTree
 ##   godot --headless --path . -s tools/great_sites_check.gd -- --seeds=200 [--part=1/4] [--bati]
 ## Pour chacune : un nid (sol, troncs et feuillages relus par block_at, pierre la plus
 ## proche), où l'on va à pied depuis sa pierre ; de la pierre, on voit le dragon ouvrir
-## les yeux ; une boucle en eau profonde et son mouillage. --bati : le même monde très
+## les yeux ; une boucle en eau profonde et son mouillage, une terre en vue, du côté de l'île
+## que la seed tire (les huit sortent, sur cinquante graines ou plus). --bati : le même monde très
 ## bâti : une base dans une case de 64 blocs sur quatre, sauf en eau profonde, et une sur
 ## le nid du monde vierge.
 ## Code 1 s'il en manque dans un seul monde.
@@ -36,6 +37,7 @@ func _run() -> void:
 	var walks := []
 	var loops := []
 	var moors := []
+	var sides := {}
 	for r: Dictionary in reports:
 		for e: String in r.get("errors", ["rien calculé"]):
 			failures += 1
@@ -46,6 +48,10 @@ func _run() -> void:
 		walks.append(r.get("walk", 0))
 		loops.append(r.get("loop", 0.0))
 		moors.append(r.get("moor", 0.0))
+		sides[r.get("side", "")] = sides.get(r.get("side", ""), 0) + 1
+	if reports.size() >= 50 and sides.size() < Passages.WAYS.size():
+		failures += 1
+		print("la tortue ne dort jamais que de %d côtés" % sides.size())
 	walks.sort()
 	loops.sort()
 	moors.sort()
@@ -54,6 +60,7 @@ func _run() -> void:
 		"ESSAI 5, très bâti" if built else "ESSAI 5", reports.size(), failures, sums["seen"], sums["lands"], sums["far"], sums["drop5"]])
 	print("  à pied : %d blocs (médiane), %d au plus ; boucle : %.0f blocs (de %.0f à %.0f) ; mouillage à %.0f de l'arrivée (de %.0f à %.0f) ; au plus lent %.0f ms et %.0f ms" % [
 		walks[m], walks[-1], loops[m], loops[0], loops[-1], moors[m], moors[0], moors[-1], ms.x, ms.y])
+	print("  la tortue dort : ", ", ".join(Passages.WAYS.map(func(w: String) -> String: return "%s %d" % [w, sides.get(w, 0)])))
 	quit(1 if failures > 0 else 0)
 
 
@@ -99,7 +106,11 @@ static func report(r: Dictionary, built := false) -> void:
 		for i in way.size():
 			length += way[i].distance_to(way[(i + 1) % way.size()])
 		r["loop"] = length
-		r["moor"] = way[GreatSites.mooring(shape, spawn, way)].distance_to(Vector2(spawn.x, spawn.z))
+		var moor := way[GreatSites.mooring(shape, spawn, way, true)]
+		r["moor"] = moor.distance_to(Vector2(spawn.x, spawn.z))
+		r["side"] = GreatSites.side_of(moor)
+		if not GreatSites.sees_land(shape, moor):
+			errors.append("mouillage %s : aucune terre en vue" % moor)
 	r["errors"] = errors
 
 

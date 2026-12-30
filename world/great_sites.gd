@@ -210,32 +210,46 @@ static func rise(shape: WorldShape, stone: Vector3i, at: Vector3) -> float:
 ## Le tour de l'île en eau profonde, au plus court : points du milieu du corps, le dernier
 ## rejoint le premier ; vide si l'eau ne fait pas le tour. Balayage au pas de
 ## GREAT_LOOP_CELL, puis contrôle au pas de GREAT_LOOP_CHECK : ce qui bute ferme sa case
-## et l'on recommence.
-static func loop(shape: WorldShape, free := Callable()) -> PackedVector2Array:
+## et l'on recommence. `from` : elle y est ; son tour part de la case bonne la plus proche, la
+## sienne ou une voisine, qu'elle rejoint tout droit (vide : aucune).
+static func loop(shape: WorldShape, free := Callable(), from := Vector2.INF) -> PackedVector2Array:
 	var cell := WS.GREAT_LOOP_CELL
 	var side := WS.WORLD_SIZE / cell
+	var here := from.is_finite()
+	var first := Vector2i.ZERO
+	if here:
+		first = _first_cell(Water.new(shape, free, from), from)
+		if first.x < 0:
+			return PackedVector2Array()
+	var start := first.y * side + first.x if here else -1
 	var open := PackedByteArray()
 	open.resize(side * side)
 	for cz in range(2, side - 2):
 		for cx in range(2, side - 2):
 			var at := _cell_middle(cx, cz)
-			open[cz * side + cx] = int(is_deep(shape, at.x, at.y) and _is_free(free, at, WS.GREAT_TURTLE_HALF + WS.GREAT_TURTLE_ROOM))
+			# Vue d'une case plus loin : la ligne jusqu'à la suivante est alors libre aussi.
+			var half := room_at(from.distance_to(at) + WS.GREAT_TURTLE_ROOM) if here else WS.GREAT_TURTLE_HALF + WS.GREAT_TURTLE_ROOM
+			open[cz * side + cx] = int(cz * side + cx == start or is_deep(shape, at.x, at.y) and _is_free(free, at, half))
 	var known := {}
 	for attempt in WS.GREAT_LOOP_TRIES:
-		var cells := _way_round(open, side)
+		var cells := _way_round(open, side, start)
 		if cells.is_empty():
 			return PackedVector2Array()
 		var shut := 0
 		for i in cells.size():
+			var next := (i + 1) % cells.size()
 			var a := _cell_middle(cells[i] % side, cells[i] / side)
-			var b := _cell_middle(cells[(i + 1) % cells.size()] % side, cells[(i + 1) % cells.size()] / side)
+			var b := _cell_middle(cells[next] % side, cells[next] / side)
 			for k in 4:
 				var p := a + (b - a) * k / 4
 				if not known.has(p):
 					known[p] = deep_around(shape, p)
 				if not known[p]:
-					# Entre deux cases, la plus proche de ce qui bute se ferme.
-					open[cells[(i + int(k >= 2)) % cells.size()]] = 0
+					# Entre deux cases, la plus proche de ce qui bute se ferme ; jamais celle d'où elle part.
+					var near := next if k >= 2 else i
+					if cells[near] == start:
+						near = i if k >= 2 else next
+					open[cells[near]] = 0
 					shut += 1
 		if shut == 0:
 			var out := PackedVector2Array()
@@ -265,13 +279,13 @@ static func deep_around(shape: WorldShape, at: Vector2i) -> bool:
 
 ## Le plus court tour du milieu du monde par les cases ouvertes, dans le sens des angles
 ## qui montent ; vide s'il n'y en a pas. On coupe le pays d'un trait, du milieu au bord
-## +x : un tour en franchit le trait une fois de plus dans un sens que dans l'autre.
-static func _way_round(open: PackedByteArray, side: int) -> PackedInt32Array:
+## +x : un tour en franchit le trait une fois de plus dans un sens que dans l'autre. `from_cell` :
+## la case d'où il part ; -1 : le tour le plus court passe par la première case ouverte du
+## trait qui en a un.
+static func _way_round(open: PackedByteArray, side: int, from_cell := -1) -> PackedInt32Array:
 	var mid := side / 2
 	var best := PackedInt32Array()
-	# Le tour le plus court passe par la première case ouverte du trait qui en a un.
-	for sx in range(mid, side):
-		var start := mid * side + sx
+	for start: int in range(mid * side + mid, mid * side + side) if from_cell < 0 else [from_cell]:
 		if open[start] == 0:
 			continue
 		var from := PackedInt32Array()
@@ -317,21 +331,205 @@ static func _way_round(open: PackedByteArray, side: int) -> PackedInt32Array:
 
 
 ## Son mouillage : rang dans `way` du point le plus proche de l'arrivée d'où une terre est
-## assez près pour qu'on la voie ; à défaut, le plus proche tout court.
-static func mooring(shape: WorldShape, spawn: Vector3, way: PackedVector2Array) -> int:
+## assez près pour qu'on la voie ; à défaut, le plus proche tout court. `drawn` : d'abord du
+## côté de l'île que la seed tire, pour qu'elle ne soit pas toujours au même.
+static func mooring(shape: WorldShape, spawn: Vector3, way: PackedVector2Array, drawn := false) -> int:
 	var order := range(way.size())
 	var from := Vector2(spawn.x, spawn.z)
 	order.sort_custom(func(a: int, b: int) -> bool:
 		var da := way[a].distance_squared_to(from)
 		var db := way[b].distance_squared_to(from)
 		return da < db if da != db else a < b)
+	if drawn:
+		var side := Passages.WAYS[draw(shape, Vector2i(from)) % Passages.WAYS.size()]
+		for i: int in order:
+			if side_of(way[i]) == side and sees_land(shape, way[i]):
+				return i
 	for i: int in order:
-		for k in WS.GREAT_STAGE_SIDES:
-			for r in range(WS.GREAT_TURTLE_ROOM, WS.GREAT_SHORE_FAR + 1, WS.GREAT_LOOP_CELL / 2):
-				var p := way[i] + Vector2.from_angle(TAU * k / WS.GREAT_STAGE_SIDES) * r
-				if shape.surface_height(floori(p.x), floori(p.y)) > WS.SEA_LEVEL:
-					return i
+		if sees_land(shape, way[i]):
+			return i
 	return order[0] if not order.is_empty() else -1
+
+
+## De quel côté de l'île est `at`, en mots : « à l'est ».
+static func side_of(at: Vector2) -> String:
+	return Passages.side_of(Vector3(WS.WORLD_SIZE, 0, WS.WORLD_SIZE) * 0.5, Vector3(at.x, 0, at.y))
+
+
+## D'ici, une terre est-elle à GREAT_SHORE_FAR blocs ou moins ?
+static func sees_land(shape: WorldShape, at: Vector2) -> bool:
+	for k in WS.GREAT_STAGE_SIDES:
+		for r in range(WS.GREAT_TURTLE_ROOM, WS.GREAT_SHORE_FAR + 1, WS.GREAT_LOOP_CELL / 2):
+			var p := at + Vector2.from_angle(TAU * k / WS.GREAT_STAGE_SIDES) * r
+			if shape.surface_height(floori(p.x), floori(p.y)) > WS.SEA_LEVEL:
+				return true
+	return false
+
+
+# --- La route de la tortue, de là où elle est ------------------------------------------------
+
+## Tout près de son départ (blocs), elle se contente de moins de place : elle doit pouvoir
+## quitter l'endroit où elle s'est arrêtée.
+const LEAVES := 96.0
+const ROUND_TRIES := 8
+
+
+## Demi-côté du carré libre qu'il lui faut, à `d` blocs de son départ.
+static func room_at(d: float) -> int:
+	return WS.GREAT_TURTLE_BERTH if d < LEAVES else WS.GREAT_TURTLE_ROOM
+
+
+## La seule question sur une place : de l'eau profonde tout autour, et rien de bâti dans le
+## carré qu'il lui faut. `from` : d'où elle part ; `free` : TurtleKeeper.is_free.
+static func good(shape: WorldShape, free: Callable, at: Vector2, from: Vector2) -> bool:
+	return deep_around(shape, Vector2i(at.round())) and _is_free(free, Vector2i(at.round()), room_at(at.distance_to(from)))
+
+
+## `good` autour d'un même départ, chaque place regardée une fois.
+class Water:
+	var shape: WorldShape
+	var free: Callable
+	var from: Vector2
+	var _known := {}
+
+	func _init(p_shape: WorldShape, p_free: Callable, p_from: Vector2) -> void:
+		shape = p_shape
+		free = p_free
+		from = p_from
+
+	func is_good(at: Vector2) -> bool:
+		var key := Vector2i(at.round())
+		if not _known.has(key):
+			_known[key] = GreatSites.good(shape, free, Vector2(key), from)
+		return _known[key]
+
+	func is_line_good(a: Vector2, b: Vector2) -> bool:
+		var n := maxi(1, ceili(a.distance_to(b) / WS.GREAT_LOOP_CHECK))
+		for k in n + 1:
+			if not is_good(a.lerp(b, float(k) / n)):
+				return false
+		return true
+
+
+## Son tour, à chercher dans un fil : {"points": PackedVector3Array (ouvert, il part d'elle),
+## "way": son sens}. Elle est en `at` et tournait dans le sens `way`. Rien ne fait le tour
+## (une base en travers) : jusque devant ce qui bute, dans son sens, sinon dans l'autre. {} :
+## fermé des deux côtés. `skip` : un sens qu'on ne lui propose pas.
+static func turtle_tour(shape: WorldShape, free: Callable, at: Vector2, way: int, skip := 0) -> Dictionary:
+	var senses := [way, -way].filter(func(s: int) -> bool: return s != skip)
+	var water := Water.new(shape, free, at)
+	var ring := loop(shape, free, at)
+	if not ring.is_empty():
+		for sense: int in senses:
+			var points := pulled(water, _opened(at, ring, sense))
+			if not points.is_empty():
+				return {"points": points, "way": sense}
+	ring = loop(shape, Callable(), at)
+	if not ring.is_empty():
+		for sense: int in senses:
+			var points := pulled(water, cut(water, _opened(at, ring, sense)))
+			if not points.is_empty() and GreatRoute.make(points, 0.0, 1.0).length >= WS.GREAT_TURTLE_LEAST:
+				return {"points": points, "way": sense}
+	return {}
+
+
+## Le tour `ring`, ouvert et pris dans ce sens-là : d'elle à la case d'où il part.
+static func _opened(at: Vector2, ring: PackedVector2Array, sense: int) -> PackedVector2Array:
+	var out := ring.duplicate()
+	out.append(ring[0])
+	if sense < 0:
+		out.reverse()
+	if at.distance_to(out[0]) < 1.0:
+		out[0] = at
+	else:
+		out.insert(0, at)
+	return out
+
+
+## Le chemin `way`, arrêté GREAT_TURTLE_ROOM blocs avant la première place qui n'est pas bonne ;
+## vide : cela commence avant.
+static func cut(water: Water, way: PackedVector2Array) -> PackedVector2Array:
+	var gone := 0.0
+	var clear := INF
+	for i in way.size() - 1:
+		var long := way[i].distance_to(way[i + 1])
+		var n := maxi(1, ceili(long / WS.GREAT_LOOP_CHECK))
+		for k in n + 1:
+			if not water.is_good(way[i].lerp(way[i + 1], float(k) / n)):
+				clear = minf(clear, gone + long * k / n)
+		if is_finite(clear):
+			break
+		gone += long
+	if not is_finite(clear):
+		return way
+	var left := clear - WS.GREAT_TURTLE_ROOM
+	var out := PackedVector2Array([way[0]])
+	for i in way.size() - 1:
+		if left <= 0.5:
+			break
+		out.append(way[i].move_toward(way[i + 1], left))
+		left -= way[i].distance_to(way[i + 1])
+	return out if out.size() > 1 else PackedVector2Array()
+
+
+## La corde tirée le long de `way` tant que la ligne droite est bonne, puis les coins arrondis
+## comme elle les nagera (GreatRoute) : là où l'arrondi ne l'est pas, les points d'avant et
+## d'après ce coin reviennent. Vide : il ne le devient jamais.
+static func pulled(water: Water, way: PackedVector2Array) -> PackedVector3Array:
+	if way.size() < 2:
+		return PackedVector3Array()
+	var kept := PackedInt32Array([0])
+	while kept[-1] < way.size() - 1:
+		var i := kept[-1]
+		var j := mini(i + WS.GREAT_TURTLE_ROPE, way.size() - 1)
+		while j > i + 1 and not water.is_line_good(way[i], way[j]):
+			j -= 1
+		kept.append(j)
+	for attempt in ROUND_TRIES:
+		var points := PackedVector3Array()
+		for k in kept:
+			points.append(Vector3(way[k].x, WS.SEA_LEVEL, way[k].y))
+		var bad := _bad_on(water, points)
+		if bad.is_empty():
+			return points
+		for p in bad:
+			var at := 1
+			for q in range(1, kept.size() - 1):
+				if way[kept[q]].distance_to(p) < way[kept[at]].distance_to(p):
+					at = q
+			for k: int in [kept[at] - 1, kept[at] + 1]:
+				if k > 0 and k < way.size() - 1 and not kept.has(k):
+					kept.append(k)
+		kept.sort()
+	return PackedVector3Array()
+
+
+## Places qui ne sont pas bonnes le long de cette route telle qu'elle la nagera.
+static func _bad_on(water: Water, points: PackedVector3Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var route := GreatRoute.make(points, 0.0, 1.0, {"turn": GreatBeasts.beast(GreatBeasts.TURTLE)["turn"]})
+	for d in range(0, ceili(route.length) + WS.GREAT_LOOP_CHECK, WS.GREAT_LOOP_CHECK):
+		var p: Vector3 = route.place(minf(d, route.length))[0]
+		if not water.is_good(Vector2(p.x, p.z)):
+			out.append(Vector2(p.x, p.z))
+	return out
+
+
+## La case bonne la plus proche d'elle, la sienne ou une voisine, qu'elle rejoint tout droit ;
+## (-1, -1) : aucune.
+static func _first_cell(water: Water, at: Vector2) -> Vector2i:
+	var best := -Vector2i.ONE
+	var near := INF
+	var mine := Vector2i(at) / WS.GREAT_LOOP_CELL
+	var side := WS.WORLD_SIZE / WS.GREAT_LOOP_CELL
+	for d: Vector2i in [Vector2i.ZERO] + SIDES:
+		var c := mine + d
+		var middle := Vector2(_cell_middle(c.x, c.y))
+		var far := middle.distance_to(at)
+		if far < near and Rect2i(2, 2, side - 4, side - 4).has_point(c) and water.is_line_good(at, middle):
+			best = c
+			near = far
+	return best
 
 
 ## Cap (radians) d'une créature qui dort là.

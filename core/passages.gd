@@ -96,9 +96,17 @@ static func way_text(eye: Vector3, at: Vector3i) -> String:
 	var away := _away(eye, at)
 	if away.length() < WS.PASSAGE_CLOSE_BY:
 		return CLOSE_BY_TEXT
-	var side := WAYS[posmod(roundi(atan2(away.x, -away.y) / TAU * WAYS.size()), WAYS.size())]
 	var blocks := roundi(away.length() / 10.0) * 10
-	return "%s, à %s blocs" % [side, "%d\u00a0%03d" % [blocks / 1000, blocks % 1000] if blocks >= 1000 else str(blocks)]
+	return "%s, à %s blocs" % [_side(away), "%d\u00a0%03d" % [blocks / 1000, blocks % 1000] if blocks >= 1000 else str(blocks)]
+
+
+## De quel côté de `from` est `at`, en mots : « au nord-est ».
+static func side_of(from: Vector3, at: Vector3) -> String:
+	return _side(Vector2(at.x - from.x, at.z - from.z))
+
+
+static func _side(away: Vector2) -> String:
+	return WAYS[posmod(roundi(atan2(away.x, -away.y) / TAU * WAYS.size()), WAYS.size())]
 
 
 ## De `eye` au milieu de la case `at`, à plat (x, z).

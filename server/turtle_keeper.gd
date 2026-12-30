@@ -9,6 +9,9 @@ extends RefCounted
 ## Ce qui la retient de nager ; toute raison nouvelle s'ajoute dans `why_still`, jamais ailleurs.
 enum Still {NO, ASLEEP, WAKING, WAITS, STUCK, SEARCHING, SHUT}
 
+## Plus près que cela devant elle (blocs), personne ne bâtit : on le refuse.
+const GAZE := 16.0
+
 var keeper: GreatKeeper
 var server: GameServer
 ## Sa route en cours, ou son repos.
@@ -122,6 +125,19 @@ static func is_free(rect: Rect2i, kept: Array[Rect2i], edits: ChunkEdits) -> boo
 			return false
 	return not edits.has_edits_in(Vector3i(rect.position.x, WS.SEA_LEVEL - WS.GREAT_TURTLE_DEPTH, rect.position.y),
 		Vector3i(rect.end.x - 1, WS.WORLD_HEIGHT - 1, rect.end.y - 1), func(_cell: Vector3i, id: int) -> bool: return id == Blocks.AIR)
+
+
+## A-t-on bâti devant elle, de GAZE à GREAT_TURTLE_AHEAD blocs le long de sa route ? Aux mêmes
+## places, et dans un carré qui n'est jamais plus grand, que lorsque sa route s'est faite : plus
+## sévère, elle en chercherait une autre sans fin.
+static func is_shut_ahead(way: TurtleWay, clock: float, free: Callable) -> bool:
+	var gone := way.moment(clock).way - way.begins
+	var step := WS.GREAT_LOOP_CHECK
+	for d in range(ceili((gone + GAZE) / step) * step, floori(gone + minf(WS.GREAT_TURTLE_AHEAD, way.left(clock))) + 1, step):
+		var at := way.ahead(clock, d - gone).origin
+		if not free.call(GreatKeeper._around(Vector2i(Vector2(at.x, at.z).round()), WS.GREAT_TURTLE_BERTH)):
+			return true
+	return false
 
 
 ## Où mettre `p`, à l'eau contre elle, s'il est pris dans son corps ; null : il n'y est pas.
