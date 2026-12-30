@@ -23,6 +23,8 @@ var _far := false
 var _walk: GiantWalk
 var _off := Vector3.ZERO # ce qui reste d'un écart, quand sa marche change : effacé peu à peu
 var _where := Vector3.INF
+var _feet: Array[Transform3D] = [] # ses pieds, dans le monde, tels que montrés
+var _slip: Array[Transform3D] = [Transform3D.IDENTITY, Transform3D.IDENTITY] # leur écart, effacé de même
 var _pose: GiantPose
 var _shapes: Array[Array] = [] # GiantPose.volumes, au premier qui les demande
 var _clear := {} # ceux qui sont près -> rien ne le leur cache
@@ -43,7 +45,8 @@ func _ready() -> void:
 func play(walk: GiantWalk, clock: float, delta: float) -> void:
 	var m := walk.moment(clock)
 	var place := walk.body(m)
-	if walk != _walk:
+	var changed := walk != _walk
+	if changed:
 		_walk = walk
 		var gap := _where - place.origin
 		_off = gap if gap.is_finite() and gap.length() < 2.0 else Vector3.ZERO
@@ -61,6 +64,7 @@ func play(walk: GiantWalk, clock: float, delta: float) -> void:
 	_shapes.clear()
 	visible = distance < FAR[VisualSettings.quality()]
 	if not visible:
+		_feet.clear()
 		return
 	var camera := get_viewport().get_camera_3d()
 	var seems := DragonActor.seems(distance, camera.fov) if camera != null else distance
@@ -76,11 +80,24 @@ func play(walk: GiantWalk, clock: float, delta: float) -> void:
 	if out <= 0.0:
 		people.clear()
 	_pose = GiantPose.living(walk, m, clock, _look)
+	_ease_feet(place, changed, delta)
 	view.show_pose(_pose, place, delta,
 		Vector2(0, 0.10 * sin(TAU * m.t)) if m.waiting < 0.0 else Vector2.ZERO, out, people, seat)
 	# Quelqu'un que la mousse a pris dessous n'en voit pas l'intérieur, le temps d'en sortir ;
 	# qui s'y appuie du dehors la voit.
 	view.visible = seat < 0.3 or camera == null or not GiantMesh.is_in_mound(place.affine_inverse() * camera.global_position)
+
+
+## Sa marche change sous ses pieds (on lui a fermé le passage, il part d'un autre côté) : un
+## pied posé tourne en douceur, il ne saute pas.
+func _ease_feet(place: Transform3D, changed: bool, delta: float) -> void:
+	for f in 2:
+		if changed and not _feet.is_empty():
+			var gap := (place * _pose.feet[f]).affine_inverse() * _feet[f]
+			_slip[f] = gap if gap.origin.length() < 2.0 else Transform3D.IDENTITY
+		_slip[f] = _slip[f].interpolate_with(Transform3D.IDENTITY, minf(delta * 3.0, 1.0))
+		_pose.feet[f] *= _slip[f]
+	_feet = [place * _pose.feet[0], place * _pose.feet[1]]
 
 
 ## Sa butte est-elle là, pour qui marche, vise ou bâtit ?

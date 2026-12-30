@@ -20,6 +20,8 @@ func run() -> void:
 	t._test("géant de mousse : il vient la nuit, et s'assied à l'aube", _test_visit)
 	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
+	t._test("géant de mousse : on lui ferme le passage juste devant lui", _test_shut)
+	t._test("géant de mousse : à l'aube, on prend sa place", _test_seat_taken)
 	t._test("géant de mousse : il se penche vers qui est devant lui et le voit", _test_faces)
 	t._test("géant de mousse : droit devant lui, sans bouger", _test_in_front)
 	t._test("géant de mousse : ce qu'il évite, et ce qui ne le gêne pas", _test_avoids)
@@ -548,6 +550,106 @@ func _test_built() -> void:
 	WorkerThreadPool.wait_for_task_completion(other)
 	t.check(Time.get_ticks_msec() - t0 < 1000, "la partie se ferme sans attendre son chemin")
 	_end(server)
+
+
+## Une lanterne ou un feu posé sur le point où il va mettre le pied dans deux pas : penché,
+## au début d'un pas, à la fin. Sa recherche dure trois secondes et demie. Il finit son pas,
+## attend debout, et repart par ailleurs ; sans passage, il s'assied là.
+func _test_shut() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var p: ServerPlayer = server.players[20]
+	if not await _walking(server):
+		_end(server)
+		return
+	for when: Array in [["penché", -1.0], ["au début d'un pas", 0.2], ["en plein pas", 0.5], ["à la fin", 0.8], ["enfermé", 0.5]]:
+		var pace := [0.0]
+		giant.pace = func(_p: ServerPlayer) -> float: return pace[0]
+		if when[1] < 0.0:
+			await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 6.0, 60.0, func() -> void:
+				if giant.walk.halts.is_empty():
+					p.position = _before(server, giant.walk.moment(keeper.clock).step + 1, 8.0))
+		else:
+			p.position = giant.walk.points[0] + Vector3(0, 0, 400)
+			await _pass(server, func() -> bool: return absf(giant.walk.moment(keeper.clock).t - when[1]) < 0.03, 20.0)
+		var m := giant.walk.moment(keeper.clock)
+		var from := m.step
+		var there := giant.walk.points[from + 2]
+		var cell := Vector3i(floori(there.x), server.world.shape.surface_height(floori(there.x), floori(there.z)), floori(there.z))
+		if when[0] == "enfermé":
+			p.position = there
+			_fence_in(server, p)
+			p.position += Vector3(0, 0, 400)
+		else:
+			server.world.edits.set_block(cell, Blocks.LANTERN, Blocks.AIR)
+		var beats := 0
+		var searches := 0
+		var close := INF
+		var leap := 0.0
+		var before := giant.walk.body(m).origin
+		for k in 720: # trois minutes au plus
+			if giant._task >= 0: # sa recherche dure, comme en vrai
+				beats += 1
+				if beats % 14 == 0:
+					searches += 1
+					giant.finish()
+					giant._take_plan()
+			m = giant.walk.moment(keeper.clock)
+			for f in giant.walk.feet(m):
+				if f["air"] == 0.0:
+					close = minf(close, Vector2(f["pos"].x - cell.x - 0.5, f["pos"].z - cell.z - 0.5).length())
+			leap = maxf(leap, giant.walk.body(m).origin.distance_to(before))
+			before = giant.walk.body(m).origin
+			if m.over or m.step > from + 6:
+				break
+			if k == 30:
+				pace[0] = 3.0
+				p.position += Vector3(60, 0, 0) # penché : on s'en va
+			server.world_time += 0.25 / WS.DAY_LENGTH
+			keeper._since_check = 0.0
+			keeper._physics_process(0.25)
+		await t.process_frame
+		if when[0] == "enfermé":
+			t.check(m.over and searches <= 4, "enfermé : il s'assied là, après %d recherches" % searches)
+			break
+		t.check(not m.over, "%s : il repart et marche encore (%d recherches)" % [when[0], searches])
+		if m.over:
+			break
+		t.check(close > 2.5, "%s : loin de ce qu'on a posé (%.1f)" % [when[0], close])
+		t.check(leap < 0.9, "%s : sans bond (%.2f en un quart de seconde)" % [when[0], leap])
+	_end(server)
+
+
+## L'aube : sa place choisie, on y bâtit, ou l'on s'y tient. Il en prend une autre.
+func _test_seat_taken() -> void:
+	for how: String in ["on y bâtit", "on s'y tient"]:
+		var server := await _night_server()
+		var keeper := server.great_keeper
+		var giant := keeper.giant
+		var p: ServerPlayer = server.players[20]
+		if not await _walking(server):
+			_end(server)
+			return
+		await _pass(server, func() -> bool: return false, 30.0)
+		server.world_time = floorf(server.world_time) + 1.0 + WS.GREAT_GIANT_SIT + 0.001
+		await _pass(server, func() -> bool: return giant._sits, 5.0)
+		var n := giant.walk.points.size()
+		var left := giant.walk.steps() - giant.walk.moment(keeper.clock).step
+		t.check(left >= 4, "il lui reste %d pas" % left)
+		var seat := giant.walk.points[n - 1].lerp(giant.walk.points[n - 2], 0.5)
+		var cell := Vector3i(floori(seat.x), 0, floori(seat.z))
+		cell.y = server.world.shape.surface_height(cell.x, cell.z)
+		p.position = Vector3(cell) + Vector3(0.5, 0, 0.5)
+		if how == "on y bâtit":
+			p.position += Vector3(30, 0, 0)
+			for x in 5:
+				for y in 3:
+					server.world.edits.set_block(cell + Vector3i(x - 2, y, 0), Blocks.PLANKS, Blocks.AIR)
+		var sat := await _pass(server, func() -> bool: return giant.walk == null or giant.walk.moment(keeper.clock).over and giant.walk.moment(keeper.clock).waiting > 10.0, 200.0)
+		var off := giant.walk.body(giant.walk.moment(keeper.clock)).origin.distance_to(seat) if giant.walk != null else 0.0
+		t.check(sat and off > (6.0 if how == "on y bâtit" else WS.GREAT_GIANT_SEAT_CLEAR), "%s : assis à %.1f blocs de là" % [how, off])
+		_end(server)
 
 
 ## Devant lui, arrêté avant son pas `i` : à `ahead` blocs, `side` de côté ; sur le sol.
@@ -1149,6 +1251,22 @@ func _test_giant_view() -> void:
 	field.giant.play(walk, 30.0, 0.1)
 	_test_camera_body(field, walk)
 	t.check(field.giant._wall.collision_layer == 0, "debout, il n'arrête personne")
+	# On lui a fermé le passage : il repart à angle droit, son pied posé tourne sans sauter.
+	var soles := func() -> Array:
+		return field.giant._pose.feet.map(func(f: Transform3D) -> Transform3D: return field.giant.view.global_transform * f)
+	var shut := GiantWalk.make(_line(5), 10.0)
+	var other := GiantWalk.make(_line(9, 5).slice(0, 5) + PackedVector3Array([_line(5)[4] + Vector3(6, 0, 0), _line(5)[4] + Vector3(12, 0, 0)]), 10.0, {4: 1.0})
+	me.position = shut.body(shut.moment(27.9)).origin + Vector3(20, 0, 0)
+	field.giant.play(shut, 27.99, 0.02)
+	var were: Array = soles.call()
+	field.giant.play(other, 28.01, 0.02)
+	var turned := 0.0
+	for f in 2:
+		turned = maxf(turned, (were[f] as Transform3D).origin.distance_to(soles.call()[f].origin) + were[f].basis.get_rotation_quaternion().angle_to(soles.call()[f].basis.get_rotation_quaternion()))
+	t.check(turned < 0.1, "un pied posé ne saute pas quand son chemin change (%.3f)" % turned)
+	for k in 90:
+		field.giant.play(other, 28.02 + k * 0.01, 0.05)
+	t.check(field.giant._feet[0].origin.distance_to((other.body(other.moment(28.91)) * GiantPose.living(other, other.moment(28.91), 28.91).feet[0]).origin) < 0.02, "il finit là où il se pose")
 	me.position = walk.body(walk.moment(200.0)).origin
 	field.giant.play(walk, 200.0, 0.1)
 	t.check(field.giant._wall.collision_layer == 0, "qui est dessous n'y est pas enfermé")

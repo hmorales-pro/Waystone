@@ -22,6 +22,7 @@ const SLOWS := 0.35
 const EASES := 1.0 - 2.0 * SLOWS # part du pas qu'il lui faut pour ralentir jusqu'à tenir
 const TURNS := 0.2 # la même, quand il se ravise
 const LATE := 0.6 # part du pas jusqu'où il peut le reprendre : après, son pied descend déjà
+const EARLY := 0.25 # part du pas jusqu'où changer le pas suivant ne se voit pas
 const BOW := 4.4
 const SIT := 9.0
 
@@ -29,7 +30,8 @@ const SIT := 9.0
 var points := PackedVector3Array()
 var start := 0.0
 ## Rang d'un pas (1 au premier) -> secondes qu'il attend avant de le faire, les deux pieds
-## posés, penché vers qui l'attend. Le dernier pas fait, il s'assied.
+## posés, penché vers qui l'attend. Le dernier pas fait, il s'assied ; au rang d'après, il
+## attend d'abord debout : on lui a fermé le passage, il en cherche un autre.
 var halts := {}
 ## Rang d'un pas -> secondes qu'il y garde le pied en l'air (quelqu'un est dessous).
 var lifts := {}
@@ -70,6 +72,7 @@ func count() -> void:
 	duration = 0.0
 	for i in range(1, steps() + 1):
 		duration += _back_time(i) + float(halts.get(i, 0.0)) + _step_time(i)
+	duration += float(halts.get(steps() + 1, 0.0))
 
 
 ## L'heure où il fait son pas `i`, ce qu'il attend avant de le faire compris.
@@ -142,6 +145,13 @@ func moment(clock: float) -> Moment:
 			m.t = _part(i, maxf(t, 0.0))
 			return m
 		t -= _step_time(i)
+	var last: float = halts.get(steps() + 1, 0.0)
+	if t < last:
+		m.step = steps() + 1
+		m.waiting = maxf(t, 0.0)
+		m.wait_left = last - t
+		return m
+	t -= last
 	m.step = maxi(steps(), 1)
 	m.t = 1.0
 	m.waiting = t
@@ -151,7 +161,7 @@ func moment(clock: float) -> Moment:
 
 ## 0 debout, 1 penché, les mains à hauteur d'homme.
 func bow(m: Moment) -> float:
-	if m.waiting < 0.0 or m.over or m.step == rises:
+	if m.waiting < 0.0 or m.over or m.step == rises or m.step > steps():
 		return 0.0
 	return smoothstep(0.6, BOW, m.waiting) * smoothstep(0.0, BOW, m.wait_left)
 

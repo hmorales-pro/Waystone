@@ -33,6 +33,16 @@ func foot(c: Vector2i) -> float:
 	return _feet[c]
 
 
+## Son pied y est, ou il y va déjà : il en repart, quoi qu'on y ait posé depuis.
+func stand(at: Vector3) -> void:
+	_feet[corner_near(Vector2(at.x, at.z))] = at.y
+
+
+## Tout ce que ses jambes balaient autour du coin `c` : ces colonnes doivent être libres.
+static func around(c: Vector2i) -> Rect2i:
+	return Rect2i(c * WS.TREE_CELL - Vector2i.ONE * (WS.TREE_CELL / 2), Vector2i.ONE * WS.TREE_CELL)
+
+
 func _measure(c: Vector2i) -> float:
 	var at := c * WS.TREE_CELL
 	if at.x < WS.TREE_CELL or at.y < WS.TREE_CELL or at.x > WS.WORLD_SIZE - WS.TREE_CELL or at.y > WS.WORLD_SIZE - WS.TREE_CELL:
@@ -46,8 +56,7 @@ func _measure(c: Vector2i) -> float:
 		high = maxf(high, y)
 	if high - low > WS.GREAT_GIANT_UNEVEN or low < WS.SEA_LEVEL + 0.2:
 		return NAN
-	# Tout ce que ses jambes balaient autour de ce coin.
-	if free.is_valid() and not free.call(Rect2i(at - Vector2i.ONE * (WS.TREE_CELL / 2), Vector2i.ONE * WS.TREE_CELL)):
+	if free.is_valid() and not free.call(around(c)):
 		return NAN
 	return minf((low + high) * 0.5, low + WS.GREAT_GIANT_FLOAT)
 

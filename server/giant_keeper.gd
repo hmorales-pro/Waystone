@@ -13,6 +13,12 @@ const HINT_TEXT := "Mets-toi sur son chemin et ne bouge plus : il s'arrêtera pe
 ## Points gardés devant lui : en deçà, le chemin est celui que tous ont déjà.
 const AHEAD := 2
 const REFILL := 5
+## Le passage fermé juste devant lui : il attend debout tant qu'il cherche, WAITS secondes à
+## la fois, SHUT recherches vaines au plus, puis GOES secondes avant de repartir.
+const WAITS := 3.0
+const SHUT := 3
+const GOES := 0.3
+const SEAT_TAKEN := 500.0 # ce que vaut quelqu'un à sa place (`_seat_harm`)
 
 var keeper: GreatKeeper
 var server: GameServer
@@ -24,6 +30,8 @@ var pace := func(p: ServerPlayer) -> float: return p.ground_speed(Time.get_ticks
 
 var _task := -1
 var _planned := {}
+var _kept := false # un chemin est prêt, mais son dernier pas est trop entamé : à la fin du pas
+var _shut := 0 # recherches de suite qui n'ont rien trouvé plus loin
 var _sites: GiantSites # ceux de la recherche en cours
 var _goal := Vector2.ZERO
 var _arrived := false
@@ -73,6 +81,8 @@ func tick(delta: float) -> void:
 	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
 		finish()
 		_take_plan()
+	elif _kept:
+		_take_plan()
 	if walk == null:
 		if _task < 0 and keeper.clock >= _next_try and _night_left() >= WS.GREAT_GIANT_LEAST:
 			_next_try = keeper.clock + WS.GREAT_GIANT_RETRY
@@ -86,6 +96,7 @@ func tick(delta: float) -> void:
 	_meet(at)
 	_watch_people(m, at, passed)
 	_watch_way(m)
+	_wait_for_way(m)
 
 
 ## Secondes avant qu'il s'asseye ; 0 le jour et le soir.
@@ -213,6 +224,7 @@ static func is_free(rect: Rect2i, kept: Array[Rect2i], edits: ChunkEdits, shape:
 
 ## Un chemin est prêt : il part, il se relève, ou il va plus loin.
 func _take_plan() -> void:
+	_kept = false
 	if _night_left() <= 0.0:
 		return # la nuit a passé pendant qu'il cherchait
 	var points: PackedVector3Array = _planned.get("points", PackedVector3Array())
@@ -227,6 +239,7 @@ func _take_plan() -> void:
 			return # parti entre-temps : sa nuit est à un autre
 		walk = GiantWalk.make(points, keeper.clock + 0.5)
 		_arrived = _planned["arrived"]
+		_shut = 0
 		_show(GreatRoute.Activity.MOVING)
 		return
 	var m := walk.moment(keeper.clock)
@@ -238,18 +251,36 @@ func _take_plan() -> void:
 		# Il part de ses deux pieds, chacun là où il est.
 		walk = GiantWalk.make(points, keeper.clock - shift * WS.GREAT_GIANT_STEP, {1 + shift: GiantWalk.SIT}, {}, 1 + shift)
 		_arrived = _planned["arrived"]
+		_shut = 0
 		_welcomed.clear()
 		_still.clear()
 		_show(GreatRoute.Activity.MOVING)
 		return
 	var old := walk.points
-	if m.over or points.size() <= old.size() or m.step + AHEAD >= old.size():
-		_arrived = _arrived or points.size() <= old.size()
+	if m.over:
+		return
+	if points.size() <= old.size():
+		_arrived = true
+		_shut += 1
+		if not _planned.get("arrived", false): # rien ne part de ce bout-là : d'un pas plus tôt
+			_cut(old.size() - 1)
 		return
 	for i in old.size():
 		if old[i] != points[i]:
 			return
+	var kept := keeper.giant_avoids()
+	for i in range(old.size(), mini(m.step + AHEAD + REFILL, points.size())):
+		if not _is_open(points[i], kept): # on y a bâti pendant qu'il cherchait : il cherche encore
+			_shut += 1
+			return
+	# Son dernier pas trop entamé, la suite le changerait sous ses pieds : il le finit.
+	if m.step + AHEAD >= old.size() and m.waiting < 0.0 and (m.back >= 0.0 or m.t > GiantWalk.EARLY):
+		_kept = true
+		return
 	_arrived = _planned["arrived"]
+	_shut = 0
+	if m.step > walk.steps(): # il attendait debout : il repart
+		walk.halts[m.step] = m.waiting + GOES
 	walk.points = points
 	walk.count()
 	_show()
@@ -325,7 +356,7 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 		if _still[p.key] >= WS.GREAT_GIANT_SOON and keeper.clock >= float(_welcomed.get(p.key, 0.0)):
 			calm.append(p)
 	if m.waiting >= 0.0:
-		if m.step == walk.rises:
+		if m.step == walk.rises or m.step > walk.steps():
 			return
 		if walk.halts.erase(m.step + 1): # décidé avant qu'il se ravise : une révérence suffit
 			walk.count()
@@ -424,23 +455,26 @@ func _lift_left(m: GiantWalk.Moment) -> float:
 # --- Son chemin ------------------------------------------------------------------------------
 
 func _watch_way(m: GiantWalk.Moment) -> void:
-	var left := walk.points.size() - m.step - 1
+	# Bâti, creusé, gardé depuis : il s'arrête avant, et cherche un autre passage ; à l'aube,
+	# une autre place, si l'on a bâti à la sienne ou si quelqu'un s'y tient.
+	if keeper.clock >= _next_look:
+		_next_look = keeper.clock + 1.0
+		var kept := keeper.giant_avoids()
+		for i in range(m.step + AHEAD, mini(m.step + AHEAD + REFILL, walk.points.size())):
+			if not _is_open(walk.points[i], kept):
+				_cut(i)
+				_arrived = false
+				_sits = false
+				break
+		if _sits and walk.points.size() > m.step + AHEAD + 1 and _seat_harm(walk.points.size(), kept) >= SEAT_TAKEN:
+			_sits = false
 	if _night_left() <= 0.0:
 		if not _sits:
 			_sits = true
 			_cut(_seat_rank(m.step + AHEAD))
 		return
 	_sits = false
-	# Bâti, creusé, gardé depuis : il s'arrête avant, et cherche un autre passage.
-	if keeper.clock >= _next_look:
-		_next_look = keeper.clock + 1.0
-		var kept := keeper.giant_avoids()
-		for i in range(m.step + AHEAD, mini(m.step + 7, walk.points.size())):
-			if not is_free(GreatKeeper._around(Vector2i(floori(walk.points[i].x), floori(walk.points[i].z)), WS.TREE_CELL / 2), kept, server.world.edits, server.world.shape):
-				_cut(i)
-				_arrived = false
-				break
-	if left > REFILL or _task >= 0:
+	if walk.points.size() - m.step - 1 > REFILL or _task >= 0 or _kept or m.step >= walk.steps() and _shut >= SHUT:
 		return
 	if _arrived: # il lui reste de la nuit : il va ailleurs
 		_been.append(_goal)
@@ -450,7 +484,27 @@ func _watch_way(m: GiantWalk.Moment) -> void:
 	var points := walk.points.duplicate()
 	var to := _goal
 	var steps := points.size() + _steps_left() + WS.GREAT_GIANT_SEAT_LOOKS # de quoi choisir où s'asseoir
-	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
+	_plan(func(sites: GiantSites) -> Dictionary:
+		sites.stand(points[points.size() - 1])
+		return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
+
+
+## Rien n'est-il bâti ni gardé autour de ce point de son chemin ? Les colonnes mêmes que sa
+## recherche a jugées : autrement, elle rendrait sans fin un chemin refusé ici.
+func _is_open(at: Vector3, kept: Array[Rect2i]) -> bool:
+	return is_free(GiantSites.around(GiantSites.corner_near(Vector2(at.x, at.z))), kept, server.world.edits, server.world.shape)
+
+
+## À son dernier pas, tant qu'il cherche encore : il ne s'assied pas, il attend debout.
+func _wait_for_way(m: GiantWalk.Moment) -> void:
+	if _task < 0 and not _kept or _night_left() <= 0.0 or m.step < walk.steps():
+		return
+	var rank := walk.steps() + 1
+	var held := float(walk.halts.get(rank, 0.0))
+	if (m.wait_left < 1.0 if m.step == rank else held <= 0.0 and m.waiting < 0.0):
+		walk.halts[rank] = held + WAITS
+		walk.count()
+		_show()
 
 
 ## Combien de points garder pour s'asseoir le plus tôt possible, mais ni contre ce qu'on a
@@ -461,17 +515,25 @@ func _seat_rank(from: int) -> int:
 	var out := from
 	var least := INF
 	for count in range(from, mini(from + WS.GREAT_GIANT_SEAT_LOOKS, walk.points.size() + 1)):
-		var at := walk.points[count - 1].lerp(walk.points[count - 2], 0.5)
-		var cell := Vector2i(floori(at.x), floori(at.z))
-		var bad := float(count - from)
-		if not is_free(GreatKeeper._around(cell, WS.GREAT_GIANT_SEAT_ROOM), kept, server.world.edits, shape):
-			bad += 1000.0
-		if not keeper._near(at, WS.GREAT_GIANT_SEAT_CLEAR).is_empty():
-			bad += 500.0
-		bad += seat_cost(shape, cell)
+		var at := _seat_at(count)
+		var bad := count - from + _seat_harm(count, kept) + seat_cost(shape, Vector2i(floori(at.x), floori(at.z)))
 		if bad < least:
 			least = bad
 			out = count
+	return out
+
+
+## Là où il s'assiérait en ne gardant que `count` points.
+func _seat_at(count: int) -> Vector3:
+	return walk.points[count - 1].lerp(walk.points[count - 2], 0.5)
+
+
+## Ce qui l'en empêche : ce qu'on y a bâti, quelqu'un qui s'y tient.
+func _seat_harm(count: int, kept: Array[Rect2i]) -> float:
+	var at := _seat_at(count)
+	var out := SEAT_TAKEN * float(not keeper._near(at, WS.GREAT_GIANT_SEAT_CLEAR).is_empty())
+	if not is_free(GreatKeeper._around(Vector2i(floori(at.x), floori(at.z)), WS.GREAT_GIANT_SEAT_ROOM), kept, server.world.edits, server.world.shape):
+		out += SEAT_TAKEN * 2.0
 	return out
 
 
@@ -494,6 +556,8 @@ func _cut(count: int) -> void:
 	if count >= walk.points.size():
 		return
 	walk.points = walk.points.slice(0, count)
+	_shut = 0
+	walk.halts.erase(walk.steps() + 1) # un arrêt décidé pour un pas qu'il ne fera pas
 	walk.count()
 	_show()
 

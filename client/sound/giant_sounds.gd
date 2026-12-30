@@ -30,9 +30,10 @@ func _process(_delta: float) -> void:
 
 
 ## Où il en est, en un nombre : 2 n quand un pied s'est posé au point n, 2 n + 1 quand il
-## s'arrête là. Le même chez une marche refaite en route : ses points gardent leur rang.
+## s'arrête là, 2 n + 2 quand il s'y assied. Le même chez une marche refaite en route : ses
+## points gardent leur rang.
 static func beat(m: GiantWalk.Moment) -> int:
-	return 2 * (m.step + int(m.t >= GiantWalk.LAND)) + int(m.waiting >= 0.0)
+	return 2 * (m.step + int(m.t >= GiantWalk.LAND)) + int(m.waiting >= 0.0) + int(m.over)
 
 
 ## Dit ce qui vient d'arriver à l'heure `clock`, une fois, et jamais ce qu'on a manqué.
@@ -48,7 +49,7 @@ func follow(walk: GiantWalk, clock: float) -> void:
 		return
 	_told = now
 	if m.waiting >= 0.0:
-		if m.waiting < LATE:
+		if m.waiting < LATE and (m.over or m.step <= walk.steps()): # il attend debout : rien ne ploie
 			field.play(SIT if m.over else BOW, walk.body(m).origin + BACK)
 	elif m.t >= GiantWalk.LAND:
 		var foot := walk.spot(m.step + 1)
