@@ -2681,7 +2681,7 @@ func _run_giant_host() -> void:
 	if not await _until_later(player, func() -> bool: return giant.walk != null and giant.walk.moment(great.clock).step >= 3):
 		return _fail("la nuit, il ne marche pas")
 	_log("il marche")
-	await _bring(guest, _by_giant(server, giant, great.clock, GIANT_BESIDE), player)
+	await _bring(guest, _before_giant(server, giant, great.clock), player)
 	if not await _until_later(player, func() -> bool:
 			return giant.walk.bow(giant.walk.moment(great.clock)) >= 1.0):
 		return _fail("il ne s'arrête pas devant le client")
@@ -2777,6 +2777,17 @@ func _run_giant_client() -> void:
 static func _by_giant(server: GameServer, giant: GiantKeeper, clock: float, far: float) -> Vector3:
 	var place := giant.walk.body(giant.walk.moment(clock))
 	return _on_ground(server, place.origin + (place.basis.x - place.basis.z * 0.5).normalized() * far)
+
+
+## Sur sa route, à GIANT_BESIDE blocs devant lui, là où il se montrera : il s'y arrêtera.
+static func _before_giant(server: GameServer, giant: GiantKeeper, clock: float) -> Vector3:
+	var step := giant.walk.moment(clock).step
+	for i in range(step + 3, mini(step + 12, giant.walk.steps())):
+		var place := giant.walk.halted(i)
+		var at := _on_ground(server, place * Vector3(0, 0, -GIANT_BESIDE))
+		if GiantNight.is_shown(server.world.shape, server.world.edits, at + Vector3.UP * WS.PLAYER_EYE_HEIGHT, place):
+			return at
+	return _by_giant(server, giant, clock, GIANT_BESIDE)
 
 
 static func _on_ground(server: GameServer, at: Vector3) -> Vector3:
