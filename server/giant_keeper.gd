@@ -148,8 +148,9 @@ func _waiting(never: bool) -> Array[ServerPlayer]:
 	return out
 
 
+## Une nuit où il l'a rencontré compte comme son tour, même si la partie a été rouverte.
 func _rank(p: ServerPlayer) -> Vector3i:
-	return Vector3i(_searches(p), _turns.get(p.key, 0), p.peer_id)
+	return Vector3i(_searches(p), maxi(_turns.get(p.key, 0), SaveData.int_of(p.great.get("giant"))), p.peer_id)
 
 
 func _searches(p: ServerPlayer) -> int:
@@ -326,6 +327,9 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 	if m.waiting >= 0.0:
 		if m.step == walk.rises:
 			return
+		if walk.halts.erase(m.step + 1): # décidé avant qu'il se ravise : une révérence suffit
+			walk.count()
+			_show()
 		var place := walk.halted(m.step)
 		for p in keeper._near(at, WS.GREAT_GIANT_LEFT): # tous ceux qui en profitent
 			_welcomed[p.key] = keeper.clock + m.wait_left + WS.GREAT_GIANT_AGAIN
@@ -336,6 +340,8 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 		# Seul, ou le jour levé : il se redresse, et s'en va.
 		if (_alone >= 5.0 or _night_left() <= 0.0) and m.wait_left > GiantWalk.BOW + 0.5 and m.waiting > GiantWalk.BOW:
 			walk.halts[m.step] = m.waiting + GiantWalk.BOW
+			for key: String in _welcomed: # son temps compte de la vraie fin de cet arrêt
+				_welcomed[key] = minf(_welcomed[key], keeper.clock + GiantWalk.BOW + WS.GREAT_GIANT_AGAIN)
 			walk.count()
 			_show()
 		return

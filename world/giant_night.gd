@@ -81,10 +81,18 @@ static func is_hidden(shape: WorldShape, at: Vector3, eyes: Array, back := false
 
 
 ## Penché à `place` (GiantWalk.body), se montre-t-il à qui a son œil en `eye` : ses mains, ou
-## ses pieds, sous les feuilles ? Murs bâtis et arbres abattus compris.
+## ses pieds, sous les feuilles ? Murs bâtis et arbres abattus compris ; la case où est
+## l'œil ne compte pas : dans les feuilles d'un arbre, on voit au travers.
 static func is_shown(shape: WorldShape, edits: ChunkEdits, eye: Vector3, place: Transform3D) -> bool:
-	return HerdSites.sight_clear(shape, eye, place * Vector3(0, 1.8, -5.0), {}, edits) \
-		or HerdSites.sight_clear(shape, eye, place * Vector3(0, 1.6, -1.0), {}, edits)
+	for at: Vector3 in [Vector3(0, 1.8, -5.0), Vector3(0, 1.6, -1.0)]:
+		var to := place * at
+		var out := INF # part de la ligne où elle quitte cette case
+		for k in 3:
+			if absf(to[k] - eye[k]) > 0.001:
+				out = minf(out, (floorf(eye[k]) + float(to[k] > eye[k]) - eye[k]) / (to[k] - eye[k]))
+		if HerdSites.sight_clear(shape, eye.lerp(to, minf(out + 0.001, 1.0)), to, {}, edits):
+			return true
+	return false
 
 
 ## Vers où il s'en va après : `goals` par ordre de préférence, sinon le plus boisé.

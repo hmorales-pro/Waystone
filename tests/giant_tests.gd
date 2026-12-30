@@ -478,6 +478,22 @@ func _test_still() -> void:
 	p.position += Vector3(60, 0, 0)
 	from = keeper.clock
 	t.check(await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting < 0.0, 30.0), "tous partis : il se redresse (%.0f s)" % (keeper.clock - from))
+	t.check(giant._welcomed[p.key] - keeper.clock <= WS.GREAT_GIANT_AGAIN + 1.0, "et peut le saluer de nouveau dans %.0f s" % (giant._welcomed[p.key] - keeper.clock))
+	# Un arrêt décidé pour le pas suivant, puis on vient à sa rencontre : il se ravise, et ne
+	# se penche qu'une fois.
+	giant._welcomed.clear()
+	await _pass(server, func() -> bool:
+		var m := giant.walk.moment(keeper.clock)
+		return m.waiting < 0.0 and m.t > 0.25 and m.t < 0.35 and not giant.walk.halts.has(m.step), 30.0)
+	var step := giant.walk.moment(keeper.clock).step
+	giant.walk.halts[step + 1] = WS.GREAT_GIANT_WELCOME
+	giant.walk.count()
+	p.position = _before(server, step, 7.0)
+	var bows := {}
+	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).step > step + 1, 260.0, func() -> void:
+		if giant.walk.bow(giant.walk.moment(keeper.clock)) > 0.5:
+			bows[giant.walk.moment(keeper.clock).step] = true)
+	t.check(bows.keys() == [step], "se ravisant, il ne se penche pas deux fois de suite (pas %s, au %d)" % [bows.keys(), step])
 	_end(server)
 
 
@@ -593,6 +609,16 @@ func _test_faces() -> void:
 	t.check(bent, "devant lui : il s'arrête")
 	if bent:
 		var body := giant.walk.body(giant.walk.moment(keeper.clock))
+		var eye := Vector3i(p.eye_position().floor())
+		var here := server.world.edits.get_block(eye)
+		var shown := func() -> bool: return GiantNight.is_shown(server.world.shape, server.world.edits, p.eye_position(), body)
+		server.world.edits.set_block(eye, Blocks.LEAVES, Blocks.AIR)
+		t.check(shown.call(), "l'œil dans une case de feuilles : il se montre encore")
+		var toward := (body.origin - p.position) * Vector3(1, 0, 1)
+		for x in range(-2, 3):
+			for y in range(-2, 4):
+				server.world.edits.set_block(Vector3i((p.eye_position() + toward.normalized() * 2.0 + toward.normalized().cross(Vector3.UP) * x + Vector3.UP * y).floor()), Blocks.PLANKS, Blocks.AIR)
+		t.check(here == -1 and not shown.call(), "un mur devant ces feuilles le cache")
 		var way := body.affine_inverse() * p.position
 		t.check(-way.z > 0.0 and Vector2(way.x, way.z).length() <= WS.GREAT_GIANT_NEAR and absf(atan2(way.x, -way.z)) < 1.3, "penché vers lui (%s)" % way)
 		t.check(_said(server, 20).has(GiantKeeper.WELCOME_TEXT), "et cela se dit")
@@ -1000,6 +1026,12 @@ func _test_same_night() -> void:
 	var giant := keeper.giant
 	giant.pace = func(_p: ServerPlayer) -> float: return 3.0
 	t.check(not GiantNight.comes(server.world.shape.world_seed, DayCycle.night_number(time)), "une nuit où il ne viendrait pour personne")
+	var b := ServerPlayer.new(21, "Tom", "")
+	b.arrived = true
+	b.position = _forest_spot(server.world.shape, 2)
+	server.players[21] = b
+	t.check(giant._waiting(true) == ([b, p] as Array[ServerPlayer]), "d'abord pour un ami qui ne l'a jamais vu")
+	server.players.erase(21)
 	t.check(await _pass(server, func() -> bool: return giant.walk != null, 40.0), "la partie rouverte, il revient cette nuit-là")
 	keeper.saved[GreatBeasts.GIANT] = "autrement"
 	if giant.walk != null: # assis, puis parti
