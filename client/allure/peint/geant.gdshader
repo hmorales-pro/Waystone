@@ -5,8 +5,10 @@ shader_type spatial;
 render_mode specular_disabled, cull_disabled;
 #define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
+#include "res://client/allure/peint/carte.gdshaderinc"
 #include "res://client/great/geant_os.gdshaderinc"
 uniform float butte = 0.0; // 1 : la butte où il dort, qui prend en bas l'herbe d'autour
+uniform sampler2D carte : filter_linear, repeat_disable;
 varying vec3 monde;
 
 const vec3 ECORCE = vec3(0.250, 0.165, 0.105);
@@ -61,9 +63,16 @@ void fragment() {
 		c = mix(FEUILLE * 0.6, FEUILLE * 1.5, smoothstep(0.3, 0.75, f.g * 0.6 + t.r * 0.25 + h.y * 0.25));
 	}
 	if (butte > 0.0) {
+		// Dans le pré, il en prend l'herbe ; dans le sable, la boue ou au bord de l'eau, sa
+		// mousse va jusqu'en bas.
+		vec4 k = texture(carte, (monde.xz - peint_carte.xy) / peint_carte.z);
+		float pre = mix(1.0, ca_pre(k) * (1.0 - clamp(k.a, 0.0, 1.0)), peint_carte.w);
+		pre = smoothstep(0.15, 0.55, pre + (t.g - 0.5) * 0.5);
 		float ton;
 		vec3 pied = pe_herbe(monde.xz, vec4(1.0, 0.0, 0.0, 0.0), ton);
-		c = mix(c, mix(pied, pe_pointe(pied, ton), 0.52), mix(0.30, 1.0, smoothstep(3.6, 0.4, p.y + (t.r - 0.5) * 4.0)));
+		c = mix(c, mix(pied, pe_pointe(pied, ton), 0.52), mix(0.30, 1.0, pre * smoothstep(3.6, 0.4, p.y + (t.r - 0.5) * 4.0)));
+		// Tout contre, le grain de la mousse : de loin, il ne ferait que du bruit.
+		c *= 1.0 + (g.g + f.a - 1.0) * 0.55 * smoothstep(7.0, 2.0, distance(monde, CAMERA_POSITION_WORLD));
 	}
 	ALBEDO = c;
 	EMISSION = vec3(1.0, 0.72, 0.34) * reflet * 0.22;
