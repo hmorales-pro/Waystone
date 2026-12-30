@@ -263,6 +263,11 @@ func _test_giant() -> void:
 	var back := GiantWalk.make(line, 100.0, {3: 12.0}, {}, 0, {3: Vector3(0.4, GiantWalk.TURNS, 0.0)})
 	order = _listen(g, back, 99.0, 100.0 + back.duration + 20.0).filter(func(h: Array) -> bool: return h[0] != _key("giant.leaves")).map(func(h: Array) -> String: return h[0].get_slice(".", 1))
 	t.check(order == ["step", "step", "bow", "step", "step", "step", "step", "step", "sit"], "un pas repris, puis fait : une seule fois (%s)" % [order])
+	# Son passage fermé : debout un instant, il repart sans s'être penché.
+	_drop_ear(g)
+	g = _giant_ear()
+	var stood := GiantWalk.make(line, 100.0, {4: 1.3})
+	t.check(_only(_listen(g, stood, 99.0, 100.0 + stood.duration), "bow").is_empty(), "arrêté sans se pencher : rien ne ploie")
 	# On arrive au milieu, l'horloge saute : rien de ce qu'on a manqué.
 	_drop_ear(g)
 	g = _giant_ear()

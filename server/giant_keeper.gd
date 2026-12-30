@@ -32,6 +32,7 @@ var _task := -1
 var _planned := {}
 var _kept := false # un chemin est prêt, mais son dernier pas est trop entamé : à la fin du pas
 var _shut := 0 # recherches de suite qui n'ont rien trouvé plus loin
+var _upright := 0 # le rang où il attendait debout, reparti : cet arrêt-là n'est pas une révérence
 var _sites: GiantSites # ceux de la recherche en cours
 var _goal := Vector2.ZERO
 var _arrived := false
@@ -240,6 +241,7 @@ func _take_plan() -> void:
 		walk = GiantWalk.make(points, keeper.clock + 0.5)
 		_arrived = _planned["arrived"]
 		_shut = 0
+		_upright = 0
 		_show(GreatRoute.Activity.MOVING)
 		return
 	var m := walk.moment(keeper.clock)
@@ -252,6 +254,7 @@ func _take_plan() -> void:
 		walk = GiantWalk.make(points, keeper.clock - shift * WS.GREAT_GIANT_STEP, {1 + shift: GiantWalk.SIT}, {}, 1 + shift)
 		_arrived = _planned["arrived"]
 		_shut = 0
+		_upright = 0
 		_welcomed.clear()
 		_still.clear()
 		_show(GreatRoute.Activity.MOVING)
@@ -281,6 +284,9 @@ func _take_plan() -> void:
 	_shut = 0
 	if m.step > walk.steps(): # il attendait debout : il repart
 		walk.halts[m.step] = m.waiting + GOES
+		_upright = m.step
+	else:
+		walk.halts.erase(walk.steps() + 1) # prêt avant la fin de son pas : il n'attend pas
 	walk.points = points
 	walk.count()
 	_show()
@@ -356,7 +362,7 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 		if _still[p.key] >= WS.GREAT_GIANT_SOON and keeper.clock >= float(_welcomed.get(p.key, 0.0)):
 			calm.append(p)
 	if m.waiting >= 0.0:
-		if m.step == walk.rises or m.step > walk.steps():
+		if m.step == walk.rises or m.step > walk.steps() or m.step == _upright:
 			return
 		if walk.halts.erase(m.step + 1): # décidé avant qu'il se ravise : une révérence suffit
 			walk.count()

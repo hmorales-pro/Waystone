@@ -49,7 +49,8 @@ func follow(walk: GiantWalk, clock: float) -> void:
 		return
 	_told = now
 	if m.waiting >= 0.0:
-		if m.waiting < LATE and (m.over or m.step <= walk.steps()): # il attend debout : rien ne ploie
+		# Il attend debout, ou il repart aussitôt : rien ne ploie.
+		if m.waiting < LATE and (m.over or m.step <= walk.steps() and m.waiting + m.wait_left > GiantWalk.BOW):
 			field.play(SIT if m.over else BOW, walk.body(m).origin + BACK)
 	elif m.t >= GiantWalk.LAND:
 		var foot := walk.spot(m.step + 1)

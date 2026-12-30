@@ -21,6 +21,7 @@ func run() -> void:
 	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
 	t._test("géant de mousse : on lui ferme le passage juste devant lui", _test_shut)
+	t._test("géant de mousse : une lanterne près de soi, à son approche", _test_lantern)
 	t._test("géant de mousse : à l'aube, on prend sa place", _test_seat_taken)
 	t._test("géant de mousse : il se penche vers qui est devant lui et le voit", _test_faces)
 	t._test("géant de mousse : droit devant lui, sans bouger", _test_in_front)
@@ -618,6 +619,79 @@ func _test_shut() -> void:
 			break
 		t.check(close > 2.5, "%s : loin de ce qu'on a posé (%.1f)" % [when[0], close])
 		t.check(leap < 0.9, "%s : sans bond (%.2f en un quart de seconde)" % [when[0], leap])
+	_end(server)
+
+
+## On se met devant lui, on pose une lanterne à côté de soi, on ne bouge plus. S'il cherche
+## un autre passage, il n'a salué personne.
+func _test_lantern() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var p: ServerPlayer = server.players[20]
+	if not await _walking(server):
+		_end(server)
+		return
+	var night := server.world_time
+	# Son chemin trouvé juste comme son dernier pas commence : il ne s'arrête pas pour rien.
+	await _pass(server, func() -> bool:
+		var now := giant.walk.moment(keeper.clock)
+		return now.t < 0.06 and now.waiting < 0.0 and now.back < 0.0 and giant.walk.points.size() > now.step + 5, 60.0)
+	var here := giant.walk.moment(keeper.clock)
+	var points := giant.walk.points.duplicate()
+	giant._cut(here.step + 2)
+	giant._kept = true # il cherche encore
+	giant._wait_for_way(here)
+	var planned: bool = giant.walk.steps() == here.step and giant.walk.halts.has(here.step + 1)
+	giant._planned = {"points": points, "arrived": false}
+	giant._take_plan()
+	t.check(planned and giant.walk.points == points and not giant.walk.halts.has(here.step + 1), "son chemin trouvé à temps, il ne s'arrête pas pour rien")
+	var stood := 0 # fois où il est resté debout, sans se pencher
+	var wrong := 0
+	for turn in 6:
+		server.world_time = night
+		giant.pace = func(_p: ServerPlayer) -> float: return 3.0
+		p.position = giant.walk.points[0] + Vector3(0, 0, 400)
+		var at: float = [0.2, 0.75, 0.5, 0.9][turn % 4]
+		await _pass(server, func() -> bool: return absf(giant.walk.moment(keeper.clock).t - at) < 0.03 and giant.walk.points.size() > giant.walk.moment(keeper.clock).step + 5, 60.0)
+		keeper._said.clear()
+		giant._welcomed.clear()
+		var m := giant.walk.moment(keeper.clock)
+		var way := (giant.walk.points[m.step + 2] - giant.walk.points[m.step + 1]).normalized()
+		p.position = giant.walk.points[m.step + 2] + way
+		p.position.y = server.world.shape.surface_height(floori(p.position.x), floori(p.position.z))
+		_look(p, giant.walk.body(m).origin + Vector3.UP * 9.0)
+		giant.pace = func(_p: ServerPlayer) -> float: return 0.0
+		var beside := p.position + way.cross(Vector3.UP)
+		var cell := Vector3i(floori(beside.x), server.world.shape.surface_height(floori(beside.x), floori(beside.z)), floori(beside.z))
+		server.world.edits.set_block(cell, Blocks.LANTERN, Blocks.AIR)
+		var beats := 0
+		var bowed := 0.0
+		var told := -1.0
+		var needs := 2 if turn < 3 else 9 # sa recherche dure une demi-seconde, ou plus de deux
+		for k in 160: # quarante secondes
+			if giant._task >= 0:
+				beats += 1
+				if beats % needs == 0:
+					giant.finish()
+					giant._take_plan()
+			m = giant.walk.moment(keeper.clock)
+			bowed = maxf(bowed, giant.walk.bow(m))
+			if told < 0.0 and (keeper._said.has([p.key, GiantKeeper.WELCOME_TEXT]) or giant._welcomed.has(p.key)):
+				told = keeper.clock
+			if m.over or told >= 0.0 and keeper.clock > told + 8.0:
+				break
+			server.world_time += 0.25 / WS.DAY_LENGTH
+			keeper._since_check = 0.0
+			keeper._physics_process(0.25)
+		await t.process_frame
+		wrong += int(told >= 0.0 and bowed < 0.5)
+		stood += int(giant._upright > 0)
+		server.world.edits.set_block(cell, Blocks.AIR, Blocks.AIR)
+		if m.over:
+			break
+	t.check(stood > 0, "il a dû attendre debout, et il est reparti")
+	t.check(wrong == 0, "« %s » : jamais dit sans qu'il se penche (%d fois)" % [GiantKeeper.WELCOME_TEXT, wrong])
 	_end(server)
 
 
