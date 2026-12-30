@@ -23,8 +23,10 @@ func run() -> void:
 	t._test("géant de mousse : il se penche vers qui est devant lui et le voit", _test_faces)
 	t._test("géant de mousse : droit devant lui, sans bouger", _test_in_front)
 	t._test("géant de mousse : ce qu'il évite, et ce qui ne le gêne pas", _test_avoids)
+	t._test("géant de mousse : le dragon ne se couche pas sur lui", _test_dragon_apart)
 	t._test("géant de mousse : dormir", _test_sleep)
 	t._test("géant de mousse : la nuit d'un autre", _test_others)
+	t._test("géant de mousse : chacun son tour", _test_turns)
 	t._test("géant de mousse : la même nuit, rouverte", _test_same_night)
 	t._test("géant de mousse : penché, son visage et ses mains", _test_bowed)
 	t._test("géant de mousse : sa butte, contre soi et sous ses pieds", _test_mound)
@@ -657,6 +659,51 @@ func _test_in_front() -> void:
 	_end(server)
 
 
+## Le soir, le dragon cherche où se coucher près d'une pierre rallumée : pas là où le géant
+## est assis.
+func _test_dragon_apart() -> void:
+	var server := await _awake(0.45, [])
+	var keeper := server.great_keeper
+	var state := server.waystone_keeper.state
+	var p := ServerPlayer.new(20, "Joueur", "")
+	p.arrived = true
+	server.players[20] = p
+	server.set_world_time(WS.GREAT_PERCH_FROM + 0.001)
+	keeper.set_physics_process(false)
+	var perch := func() -> Vector3:
+		keeper._planned = {}
+		keeper._prepare_perch()
+		while not WorkerThreadPool.is_task_completed(keeper._planning):
+			await t.process_frame
+		WorkerThreadPool.wait_for_task_completion(keeper._planning)
+		keeper._planning = -1
+		return (keeper._planned["to"] as Transform3D).origin if keeper._planned.has("to") else Vector3.INF
+	var tried := 0
+	var over := 0
+	for key in keeper._stone_keys():
+		if tried == 3:
+			break
+		for other in keeper._stone_keys():
+			state.stones[other].lit = other == key
+		p.position = Vector3(state.stones[key].pos) + Vector3(3.5, 0, 0.5)
+		keeper.giant.walk = null
+		var alone: Vector3 = await perch.call()
+		if not alone.is_finite():
+			continue
+		tried += 1
+		var line := PackedVector3Array()
+		for i in 6:
+			line.append(alone + Vector3((5 - i) * 6 - 3, 0, 0))
+		keeper.giant.walk = GiantWalk.make(line, 0.0)
+		keeper.giant.walk.start = keeper.clock - keeper.giant.walk.duration - 60.0
+		var at := keeper.giant.walk.body(keeper.giant.walk.moment(keeper.clock)).origin
+		var beside: Vector3 = await perch.call()
+		over += int(Vector2(beside.x - at.x, beside.z - at.z).length() < WS.GREAT_NEST_HALF + WS.GREAT_GIANT_SEAT_ROOM)
+	keeper.giant.walk = null
+	keeper._planned = {}
+	t.check(tried > 0 and over == 0, "sur lui %d fois sur %d" % [over, tried])
+	_end(server)
+
 func _test_avoids() -> void:
 	var server := await _night_server()
 	var keeper := server.great_keeper
@@ -826,8 +873,73 @@ func _test_others() -> void:
 	_end(server)
 
 
-## Quitter et rouvrir la même nuit : il revient. Assis puis parti, ou écrit d'une forme
-## inconnue, il ne revient pas avant la suivante.
+## L'hôte se promène : il est venu pour lui, sans le trouver. La nuit d'après est à l'ami
+## qui l'attend. Et si celui pour qui il venait s'en va, sa nuit aussi.
+func _test_turns() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var a: ServerPlayer = server.players[20]
+	var home := a.position
+	var b := ServerPlayer.new(21, "Tom", "")
+	b.arrived = true
+	for k in range(2, 60):
+		b.position = _forest_spot(server.world.shape, k)
+		if b.position.distance_to(home) > 400.0:
+			break
+	server.players[21] = b
+	var away := (home + b.position) * 0.5 + Vector3(0, 80, 0)
+	for night in 2:
+		a.position = home
+		t.check(await _pass(server, func() -> bool: return giant.walk != null, 60.0), "nuit %d : il vient" % (night + 1))
+		t.check(giant._visits.keys() == [[a, b][night].key], "nuit %d : pour %s" % [night + 1, [a, b][night].nickname])
+		if giant.walk == null or night == 1:
+			break
+		a.position = away
+		b.position.y += 500.0 # ni l'un ni l'autre ne le voit de la nuit
+		server.world_time = floorf(server.world_time) + 1.0 + WS.GREAT_GIANT_SIT + 0.001
+		await _pass(server, func() -> bool: return giant.walk == null, 200.0)
+		b.position.y -= 500.0
+		t.check(giant.walk == null and not a.great.has("giant") and not a.great.has("giant_tries"), "au matin, il ne l'a pas trouvé : cette nuit ne lui est pas comptée")
+		server.world_time = floorf(server.world_time) + 0.801
+	_end(server)
+	# Pour l'autre, il se relève de là où il est assis : c'est son tour aussi.
+	server = await _night_server()
+	keeper = server.great_keeper
+	giant = keeper.giant
+	a = server.players[20]
+	if await _walking(server) and await _seated(server, a, 40.0):
+		a.great["giant"] = 1
+		_look(a, giant.walk.body(giant.walk.moment(keeper.clock)).origin)
+		b = ServerPlayer.new(21, "Tom", "")
+		b.arrived = true
+		b.position = _forest_spot(server.world.shape, 2)
+		server.players[21] = b
+		server.world_time = floorf(server.world_time) + 0.801
+		t.check(await _pass(server, func() -> bool: return giant.walk != null and giant.walk.rises > 0, 60.0) and giant._visits == {b.key: false} and giant._turns.get(b.key) == giant._night, "relevé pour un autre : la nuit est à lui")
+	_end(server)
+	# Parti pendant qu'il cherchait son chemin.
+	server = await _night_server()
+	keeper = server.great_keeper
+	giant = keeper.giant
+	b = ServerPlayer.new(21, "Tom", "")
+	b.arrived = true
+	b.position = _forest_spot(server.world.shape, 2)
+	server.players[21] = b
+	keeper.set_physics_process(false)
+	for i in 200:
+		if giant._task >= 0:
+			break
+		server.world_time += 0.25 / WS.DAY_LENGTH
+		keeper._physics_process(0.25)
+	t.check(giant._task >= 0 and giant._visits.has((server.players[20] as ServerPlayer).key), "il cherche, pour le premier")
+	server.players.erase(20)
+	t.check(await _pass(server, func() -> bool: return giant.walk != null, 60.0) and giant._visits.has(b.key), "parti : il vient pour l'autre")
+	_end(server)
+
+
+## Quitter et rouvrir la même nuit : il revient, même pour qui vient de le rencontrer. Assis
+## puis parti, ou écrit d'une forme inconnue, il ne revient pas avant la suivante.
 func _test_same_night() -> void:
 	var server := await _night_server()
 	var home: Vector3 = server.players[20].position
@@ -847,8 +959,10 @@ func _test_same_night() -> void:
 	p.arrived = true
 	p.position = home
 	server.players[20] = p
+	p.great["giant"] = float(DayCycle.night_number(time)) # comme le fichier du joueur le relit
 	var giant := keeper.giant
 	giant.pace = func(_p: ServerPlayer) -> float: return 3.0
+	t.check(not GiantNight.comes(server.world.shape.world_seed, DayCycle.night_number(time)), "une nuit où il ne viendrait pour personne")
 	t.check(await _pass(server, func() -> bool: return giant.walk != null, 40.0), "la partie rouverte, il revient cette nuit-là")
 	keeper.saved[GreatBeasts.GIANT] = "autrement"
 	if giant.walk != null: # assis, puis parti

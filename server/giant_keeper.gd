@@ -33,6 +33,7 @@ var _night := 0 # celle qu'il marche
 var _done := 0 # la dernière où il s'est assis
 var _stuck := false # assis, il n'a pas pu se relever
 var _vain := {} # clé du joueur -> [recherches sans chemin, d'où, quelle nuit]
+var _turns := {} # clé du joueur -> la dernière nuit où il est parti pour lui
 var _visits := {} # clés de ceux qu'il est venu voir cette nuit -> est-il passé près d'eux ?
 var _saw := {} # clé -> distance d'où on l'a vu, avant que sa page s'écrive
 var _heard := {} # clés de ceux à qui son pas a été dit
@@ -121,6 +122,7 @@ func _come() -> void:
 			eyes.append([p.eye_position(), p.yaw])
 	_night = night
 	_visits = {who.key: false}
+	_turns[who.key] = night
 	_been.clear()
 	var target := who.position
 	var luck := WorldFeatures.hash2(server.world.shape.world_seed, night, roundi(keeper.clock))
@@ -130,18 +132,24 @@ func _come() -> void:
 	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.plan(sites, target, eyes, to, steps, luck))
 
 
-## Ceux qui l'attendent en forêt : ceux qui ne l'ont jamais vu (`never`), ou les autres ;
-## d'abord celui pour qui il a le moins cherché. Trop de recherches sans chemin là où l'on
-## est : plus cette nuit, il y en a d'autres.
+## Ceux qui l'attendent en forêt : ceux qui ne l'ont jamais vu avant cette nuit (`never`) :
+## la partie rouverte, elle continue ; ou les autres. D'abord celui pour qui il a le moins
+## cherché, puis celui pour qui il n'est pas venu depuis le plus longtemps : chacun son tour.
+## Trop de recherches sans chemin là où l'on est : plus cette nuit, il y en a d'autres.
 func _waiting(never: bool) -> Array[ServerPlayer]:
 	var out: Array[ServerPlayer] = []
+	var night := DayCycle.night_number(server.world_time)
 	for p: ServerPlayer in server.players.values():
-		var is_new := not p.great.has("giant") and SaveData.int_of(p.great.get("giant_tries")) < WS.GREAT_GIANT_TRIES
+		var is_new := SaveData.int_of(p.great.get("giant")) == night if p.great.has("giant") \
+			else SaveData.int_of(p.great.get("giant_tries")) < WS.GREAT_GIANT_TRIES
 		if p.arrived and is_new == never and _searches(p) < WS.GREAT_GIANT_SEARCHES and GiantNight.in_forest(server.world.shape, p.position):
 			out.append(p)
-	out.sort_custom(func(a: ServerPlayer, b: ServerPlayer) -> bool:
-		return _searches(a) < _searches(b) or _searches(a) == _searches(b) and a.peer_id < b.peer_id)
+	out.sort_custom(func(a: ServerPlayer, b: ServerPlayer) -> bool: return _rank(a) < _rank(b))
 	return out
+
+
+func _rank(p: ServerPlayer) -> Vector3i:
+	return Vector3i(_searches(p), _turns.get(p.key, 0), p.peer_id)
 
 
 func _searches(p: ServerPlayer) -> int:
@@ -214,6 +222,8 @@ func _take_plan() -> void:
 				if p != null:
 					_vain[key] = [_searches(p) + 1, p.position, _night]
 			return
+		if not _visits.keys().any(func(key: String) -> bool: return keeper._by_key(key) != null):
+			return # parti entre-temps : sa nuit est à un autre
 		walk = GiantWalk.make(points, keeper.clock + 0.5)
 		_arrived = _planned["arrived"]
 		_show(GreatRoute.Activity.MOVING)
@@ -516,6 +526,9 @@ func _sit(m: GiantWalk.Moment) -> void:
 	_next_try = keeper.clock + WS.GREAT_GIANT_RETRY
 	_night = night
 	_visits.clear()
+	if not elsewhere.is_empty():
+		_visits[elsewhere[0].key] = false
+		_turns[elsewhere[0].key] = night
 	_been.clear()
 	var n := walk.points.size()
 	var shift := n % 2 # le pied gauche reste aux rangs pairs
