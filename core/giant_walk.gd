@@ -19,6 +19,9 @@ const HIGH := 1.7
 ## Le pied qu'il garde en l'air (`lifts`) : il ralentit à cette part du pas et tient à la
 ## moitié. Secondes pour se pencher, pour se redresser, pour s'asseoir ou se relever.
 const SLOWS := 0.35
+const EASES := 1.0 - 2.0 * SLOWS # part du pas qu'il lui faut pour ralentir jusqu'à tenir
+const TURNS := 0.2 # la même, quand il se ravise
+const LATE := 0.6 # part du pas jusqu'où il peut le reprendre : après, son pied descend déjà
 const BOW := 4.4
 const SIT := 9.0
 
@@ -30,6 +33,10 @@ var start := 0.0
 var halts := {}
 ## Rang d'un pas -> secondes qu'il y garde le pied en l'air (quelqu'un est dessous).
 var lifts := {}
+## Rang d'un pas qu'il reprend avant de le faire -> (part où il se ravise, part qu'il lui faut
+## pour ralentir, secondes tenues le pied en l'air) : il repose son pied d'où il vient, puis
+## s'arrête là (`halts`), et le fait ensuite d'un trait.
+var backs := {}
 ## Rang du pas avant lequel il se relève : il part assis de la nuit d'avant. 0 : debout.
 var rises := 0
 
@@ -41,17 +48,19 @@ class Moment:
 	var step := 1
 	var t := 0.0
 	var waiting := -1.0 # secondes ; -1 : il marche
+	var back := -1.0 # il reprend ce pas : 0 tant qu'il avance encore, 1 revenu ; -1 : non
 	var wait_left := 0.0
 	var over := false
 
 
-static func make(p_points: PackedVector3Array, p_start: float, p_halts := {}, p_lifts := {}, p_rises := 0) -> GiantWalk:
+static func make(p_points: PackedVector3Array, p_start: float, p_halts := {}, p_lifts := {}, p_rises := 0, p_backs := {}) -> GiantWalk:
 	var w := GiantWalk.new()
 	w.points = p_points
 	w.start = p_start
 	w.halts = p_halts
 	w.lifts = p_lifts
 	w.rises = p_rises
+	w.backs = p_backs
 	w.count()
 	return w
 
@@ -60,11 +69,36 @@ static func make(p_points: PackedVector3Array, p_start: float, p_halts := {}, p_
 func count() -> void:
 	duration = 0.0
 	for i in range(1, steps() + 1):
-		duration += halts.get(i, 0.0) + _step_time(i)
+		duration += _back_time(i) + float(halts.get(i, 0.0)) + _step_time(i)
+
+
+## L'heure où il fait son pas `i`, ce qu'il attend avant de le faire compris.
+func begins(i: int) -> float:
+	var out := start + _back_time(i) + float(halts.get(i, 0.0))
+	for k in range(1, i):
+		out += _back_time(k) + float(halts.get(k, 0.0)) + _step_time(k)
+	return out
 
 
 func _step_time(i: int) -> float:
-	return WS.GREAT_GIANT_STEP * (1.0 if not lifts.has(i) else 2.0 - 2.0 * SLOWS) + float(lifts.get(i, 0.0))
+	return WS.GREAT_GIANT_STEP * (1.0 if not lifts.has(i) else 1.0 + EASES) + float(lifts.get(i, 0.0))
+
+
+## Le pas `i` commencé puis repris ; 0 s'il ne se ravise pas.
+func _back_time(i: int) -> float:
+	var b: Vector3 = backs.get(i, Vector3.ZERO)
+	return 2.0 * WS.GREAT_GIANT_STEP * (b.x + b.y) + b.z
+
+
+## Sa part du pas `t` secondes après l'avoir commencé : il ralentit, tient, revient par où il
+## est venu.
+func _taken_back(m: Moment, i: int, t: float) -> void:
+	var b: Vector3 = backs[i]
+	var left := _back_time(i) - t
+	var k := minf(t, left) / WS.GREAT_GIANT_STEP
+	var x := clampf((k - b.x) / b.y, 0.0, 1.0)
+	m.t = k if k <= b.x else b.x + b.y * (x - x * x * 0.5)
+	m.back = 1.0 - m.t / (b.x + b.y * 0.5) if left < t else 0.0
 
 
 ## Part du pas `i` faite `t` secondes après son début : il ralentit, tient, repart, sans
@@ -73,14 +107,13 @@ func _part(i: int, t: float) -> float:
 	var k := t / WS.GREAT_GIANT_STEP
 	if not lifts.has(i) or k <= SLOWS:
 		return minf(k, 1.0)
-	var ease_ := 1.0 - 2.0 * SLOWS
-	var x := (k - SLOWS) / ease_
+	var x := (k - SLOWS) / EASES
 	if x < 1.0:
-		return SLOWS + ease_ * (x - x * x * 0.5)
-	x -= 1.0 + float(lifts[i]) / WS.GREAT_GIANT_STEP / ease_
+		return SLOWS + EASES * (x - x * x * 0.5)
+	x -= 1.0 + float(lifts[i]) / WS.GREAT_GIANT_STEP / EASES
 	if x < 0.0:
 		return 0.5
-	return 0.5 + ease_ * x * x * 0.5 if x < 1.0 else minf(0.5 + ease_ * (x - 0.5), 1.0)
+	return 0.5 + EASES * x * x * 0.5 if x < 1.0 else minf(0.5 + EASES * (x - 0.5), 1.0)
 
 
 func steps() -> int:
@@ -91,6 +124,12 @@ func moment(clock: float) -> Moment:
 	var m := Moment.new()
 	var t := clock - start
 	for i in range(1, steps() + 1):
+		var gone := _back_time(i)
+		if gone > 0.0 and t < gone:
+			m.step = i
+			_taken_back(m, i, maxf(t, 0.0))
+			return m
+		t -= gone
 		var held: float = halts.get(i, 0.0)
 		if t < held:
 			m.step = i
@@ -134,6 +173,8 @@ func is_over(clock: float) -> bool:
 ## nulle à côté d'un arrêt.
 func progress(m: Moment) -> float:
 	var from := 1.0 if m.step == 1 or halts.has(m.step) else HEAVY
+	if m.back >= 0.0 and m.step > 1: # parti sans savoir qu'il reviendrait
+		from = lerpf(HEAVY, 1.0, m.back)
 	var to := 1.0 if m.step >= steps() or halts.has(m.step + 1) else HEAVY
 	return m.t - lerpf(from, to, smoothstep(0.0, 1.0, m.t)) * sin(TAU * m.t) / TAU
 
@@ -218,7 +259,7 @@ func halted(i: int) -> Transform3D:
 
 
 func to_network() -> Dictionary:
-	return {"points": points, "start": start, "halts": halts, "lifts": lifts, "rises": rises}
+	return {"points": points, "start": start, "halts": halts, "lifts": lifts, "backs": backs, "rises": rises}
 
 
 ## Marche reçue, ou null si elle ne se lit pas.
@@ -234,10 +275,15 @@ static func from_network(v: Variant) -> GiantWalk:
 			return null
 	var held: Variant = _seconds(v.get("halts", {}))
 	var up: Variant = _seconds(v.get("lifts", {}))
+	var again: Variant = v.get("backs", {})
 	var rise: Variant = v.get("rises", 0)
-	if held == null or up == null or not rise is int:
+	if held == null or up == null or not rise is int or not again is Dictionary:
 		return null
-	return make(pts, float(from), held, up, rise)
+	for k: Variant in again:
+		var b: Variant = again[k]
+		if not k is int or not b is Vector3 or not b.is_finite() or b.x < 0.0 or b.y <= 0.0 or b.z < 0.0 or b.x + b.y * 0.5 >= LAND:
+			return null
+	return make(pts, float(from), held, up, rise, again)
 
 
 static func _seconds(v: Variant) -> Variant:

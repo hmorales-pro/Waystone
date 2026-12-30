@@ -99,8 +99,9 @@ const WORLDGEN_VERSION := 2
 ## 47 : en main et sur soi. Un objet dans la barre et dans la main, par sa clé : request_set_hotbar,
 ## request_hold, world_info["hotbar"] et la 5e valeur de l'état d'un joueur ; ce que l'on
 ## porte, request_equip, receive_player_equipment et le champ « equipment » d'un joueur ;
-## receive_great dit aussi la marche du géant de mousse, « walk »).
-const PROTOCOL_VERSION := 47
+## receive_great dit aussi la marche du géant de mousse, « walk » ;
+## 48 : dans cette marche, les pas qu'il reprend, « backs » : sans eux, on le verrait ailleurs).
+const PROTOCOL_VERSION := 48
 
 # --- Ids de blocs -------------------------------------------------------------
 
@@ -3355,12 +3356,13 @@ const GREAT_GIANT_FACES := 1.25
 const GREAT_GIANT_CLOSE := 6.0
 const GREAT_GIANT_BENEATH := 4.0
 const GREAT_GIANT_STILL := 4.0
+const GREAT_GIANT_SOON := 1.0 # secondes sans bouger qui suffisent, s'il allait passer cette personne
 const GREAT_GIANT_STILL_SPEED := 1.0
 const GREAT_GIANT_WELCOME := 120.0
 const GREAT_GIANT_AGAIN := 90.0
 const GREAT_GIANT_LEFT := 24.0
 ## Quelqu'un à UNDER blocs de là où son pied va se poser : il le garde en l'air, PATIENT
-## secondes au plus.
+## secondes au plus, et STILL si cette personne ne bouge pas.
 const GREAT_GIANT_UNDER := 2.0
 const GREAT_GIANT_SEAT_ROOM := 6 # blocs autour de lui sans rien de bâti : sa butte (GiantMesh.MOUND)
 const GREAT_GIANT_SEAT_CLEAR := 8.0 # blocs : il ne s'assied pas si près de quelqu'un

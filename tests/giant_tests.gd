@@ -15,11 +15,13 @@ func run() -> void:
 	t._test("géant de mousse : ce qui ne se lit pas", _test_bad)
 	t._test("géant de mousse : son corps", _test_giant_body)
 	t._test("géant de mousse : le pied qu'il garde en l'air", _test_lift)
+	t._test("géant de mousse : le pas qu'il reprend", _test_taken_back)
 	t._test("géant de mousse : ses nuits, d'où il part, où il passe", _test_nights)
 	t._test("géant de mousse : il vient la nuit, et s'assied à l'aube", _test_visit)
 	t._test("géant de mousse : quatre secondes sans bouger", _test_still)
 	t._test("géant de mousse : on bâtit devant lui", _test_built)
 	t._test("géant de mousse : il se penche vers qui est devant lui et le voit", _test_faces)
+	t._test("géant de mousse : droit devant lui, sans bouger", _test_in_front)
 	t._test("géant de mousse : ce qu'il évite, et ce qui ne le gêne pas", _test_avoids)
 	t._test("géant de mousse : dormir", _test_sleep)
 	t._test("géant de mousse : la nuit d'un autre", _test_others)
@@ -214,6 +216,52 @@ func _test_lift() -> void:
 	t.check(up.seat(up.moment(0.0)) == 1.0 and up.seat(up.moment(GiantWalk.SIT)) == 0.0 and up.bow(up.moment(4.0)) == 0.0, "il se relève sans se pencher")
 	var other := GiantWalk.from_network(up.to_network())
 	t.check(other.rises == 1 and other.halts == up.halts, "et chacun le voit se relever")
+
+
+## Il se ravise en plein pas : le pied revient d'où il vient, et il s'arrête là. Rien ne
+## saute, ni à l'instant où cela se décide, ni après.
+func _test_taken_back() -> void:
+	var plain := GiantWalk.make(_line(8, 4), 0.0)
+	var held := GiantWalk.make(_line(8, 4), 0.0, {}, {3: 6.0})
+	for back: Array in [["tout juste levé", plain, 12.0 + 0.1 * WS.GREAT_GIANT_STEP, Vector3(0.12, GiantWalk.TURNS, 0.0)],
+			["au plus tard", plain, 12.0 + GiantWalk.LATE * WS.GREAT_GIANT_STEP, Vector3(GiantWalk.LATE + 0.02, GiantWalk.TURNS, 0.0)],
+			["déjà en l'air", held, 20.0, Vector3(GiantWalk.SLOWS, GiantWalk.EASES, 20.0 - 12.0 - 0.65 * WS.GREAT_GIANT_STEP)]]:
+		var was: GiantWalk = back[1]
+		var walk := GiantWalk.make(_line(8, 4), 0.0, {3: 20.0}, {}, 0, {3: back[3]})
+		var gap := 0.0
+		for k in range(240, roundi(float(back[2]) * 20.0) + 1): # ce pas-là
+			gap = maxf(gap, walk.body(walk.moment(k * 0.05)).origin.distance_to(was.body(was.moment(k * 0.05)).origin))
+		t.check(gap < 0.001, "%s : ce qu'il a déjà fait de ce pas ne change pas (%.4f)" % [back[0], gap])
+		var most := [0.0, 0.0]
+		var body := walk.body(walk.moment(12.0)).origin
+		var foot: Vector3 = walk.feet(walk.moment(12.0))[0]["pos"]
+		var peak := 0.0
+		var halted := 0.0
+		for k in range(1, 900):
+			var m := walk.moment(12.0 + k * 0.05)
+			var at := walk.body(m).origin
+			var pos: Vector3 = walk.feet(m)[0]["pos"]
+			most[0] = maxf(most[0], at.distance_to(body) / 0.05)
+			most[1] = maxf(most[1], pos.distance_to(foot) / 0.05)
+			body = at
+			foot = pos
+			peak = maxf(peak, m.t if m.back >= 0.0 else 0.0)
+			if m.waiting >= 0.0 and halted == 0.0:
+				halted = 12.0 + k * 0.05
+				t.check(m.step == 3 and at.distance_to(walk.halted(3).origin) < 0.001 and pos.distance_to(walk.spot(2)) < 0.001, "%s : les deux pieds là où ils étaient" % back[0])
+		t.check(peak > 0.2 and peak < GiantWalk.LAND, "%s : le pied ne se pose pas plus loin (%.2f)" % [back[0], peak])
+		t.check(halted > 0.0 and halted - float(back[2]) < 7.0, "%s : arrêté %.1f s après" % [back[0], halted - float(back[2])])
+		t.check(most[0] < 1.8 and most[1] < 8.0, "%s : sans à-coup (%.2f, un pied %.2f)" % [back[0], most[0], most[1]])
+		t.check(absf(walk.duration - plain.duration - halted + 12.0 - 20.0) < 0.06, "%s : puis il fait ce pas d'un trait" % back[0])
+		var other := GiantWalk.from_network(walk.to_network())
+		for clock: float in [14.0, 17.0, 30.0, 50.0]:
+			t.check(other.body(other.moment(clock)) == walk.body(walk.moment(clock)), "%s : la même place chez chacun à %.0f s" % [back[0], clock])
+	var v := plain.to_network()
+	v.erase("backs")
+	t.check(GiantWalk.from_network(v).backs.is_empty(), "sans pas repris : aucun")
+	for bad: Variant in [[], {"3": Vector3(0.4, 0.2, 0)}, {3: Vector2(0.4, 0.2)}, {3: Vector3(NAN, 0.2, 0)}, {3: Vector3(0.4, 0.0, 0)}, {3: Vector3(-0.1, 0.2, 0)}, {3: Vector3(0.9, 0.2, 0)}, {3: Vector3(0.4, 0.2, -1)}]:
+		v["backs"] = bad
+		t.check(GiantWalk.from_network(v) == null, "illisible : %s" % [bad])
 
 
 func _test_nights() -> void:
@@ -512,9 +560,13 @@ func _test_faces() -> void:
 	p.great["giant"] = 1
 	giant.pace = func(_p: ServerPlayer) -> float: return 0.0
 	# Derrière lui, sous terre devant lui, ou de côté : rien.
-	for where: Array in [["derrière lui", -7.0, 0.0, 0.0], ["dans une galerie, sous son chemin", 7.0, 0.0, -9.0], ["de côté, un peu derrière", -3.0, 8.0, 0.0]]:
+	for where: Array in [["derrière lui", -7.0, 0.0, 0.0], ["dans une galerie, sous son chemin", 9.0, 0.0, -9.0], ["de côté, un peu derrière", -3.0, 8.0, 0.0]]:
 		await _pass(server, func() -> bool: return false, 24.0, func() -> void:
-			p.position = _before(server, giant.walk.moment(keeper.clock + 0.25).step + 1, where[1], where[2]) + Vector3.UP * float(where[3]))
+			var step := giant.walk.moment(keeper.clock + 0.25).step
+			p.position = _before(server, step, where[1], where[2])
+			if (giant.walk.halted(step + 1).affine_inverse() * p.position).z < 0.0: # il tourne de ce côté : de l'autre
+				p.position = _before(server, step, where[1], -where[2])
+			p.position.y += where[3])
 		t.check(giant.walk.halts.is_empty(), "%s : il passe" % where[0])
 		giant.walk.halts.clear()
 		giant.walk.count()
@@ -558,6 +610,50 @@ func _test_faces() -> void:
 		await _pass(server, func() -> bool: return giant.walk.moment(server.great_keeper.clock).over, 170.0, func() -> void:
 			_look(p, giant.walk.body(giant.walk.moment(server.great_keeper.clock)).origin + Vector3.UP * 9.0))
 	t.check(not p.great.has("giant"), "derrière ses murs, on ne l'a pas vu")
+	_end(server)
+
+
+## À huit blocs devant lui et sans bouger, à tout instant de son pas : il se penche avant dix
+## secondes, jamais il ne passe, ni ne reste figé le pied en l'air.
+func _test_in_front() -> void:
+	var server := await _night_server()
+	var keeper := server.great_keeper
+	var giant := keeper.giant
+	var p: ServerPlayer = server.players[20]
+	if not await _walking(server):
+		_end(server)
+		return
+	var slow := 0.0
+	var told := []
+	var bent := 0
+	for i in 12:
+		giant.pace = func(_p: ServerPlayer) -> float: return 0.0
+		await _pass(server, func() -> bool:
+			var m := giant.walk.moment(keeper.clock)
+			return absf(m.t - (i % 6) / 6.0) < 0.05 and m.back < 0.0 and not giant.walk.halts.has(m.step), 30.0)
+		p.position = giant.walk.body(giant.walk.moment(keeper.clock)) * Vector3(0, 0, -8.0)
+		p.position.y = server.world.shape.surface_height(floori(p.position.x), floori(p.position.z))
+		giant._still.clear()
+		giant._welcomed.clear()
+		var from := keeper.clock
+		if not GiantNight.is_shown(server.world.shape, server.world.edits, p.eye_position(), giant.walk.body(giant.walk.moment(keeper.clock))):
+			p.position += Vector3(70, 0, 0) # un arbre entre eux : il ne le voit pas
+			continue
+		if await _pass(server, func() -> bool: return giant.walk.bow(giant.walk.moment(keeper.clock)) > 0.2, 30.0):
+			bent += 1
+		slow = maxf(slow, keeper.clock - from)
+		told.append(snappedf(keeper.clock - from, 0.1))
+		p.position += Vector3(70, 0, 0)
+		await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting < 0.0, 30.0)
+	t.check(told.size() >= 5 and bent == told.size() and slow < 10.0, "il se penche à chaque fois, au bout de %s s" % [told])
+	# Sous son pied, et déjà salué : il ne l'attend pas une demi-minute.
+	giant.pace = func(_p: ServerPlayer) -> float: return 0.0
+	giant._still.clear()
+	await _pass(server, func() -> bool: return giant.walk.lifts.has(giant.walk.moment(keeper.clock).step), 20.0, func() -> void:
+		p.position = giant.walk.spot(giant.walk.moment(keeper.clock).step + 1)
+		giant._welcomed[p.key] = INF)
+	var up := keeper.clock
+	t.check(await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).t > 0.6, 30.0) and keeper.clock - up < 12.0, "déjà salué, il pose son pied (%.0f s)" % (keeper.clock - up))
 	_end(server)
 
 

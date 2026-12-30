@@ -311,7 +311,7 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 		var speed: float = pace.call(p)
 		_still[p.key] = float(_still.get(p.key, 0.0)) + passed if speed < WS.GREAT_GIANT_STILL_SPEED else 0.0
 		around += int(Vector2(p.position.x - at.x, p.position.z - at.z).length() <= WS.GREAT_GIANT_LEFT)
-		if _still[p.key] >= WS.GREAT_GIANT_STILL and keeper.clock >= float(_welcomed.get(p.key, 0.0)):
+		if _still[p.key] >= WS.GREAT_GIANT_SOON and keeper.clock >= float(_welcomed.get(p.key, 0.0)):
 			calm.append(p)
 	if m.waiting >= 0.0:
 		if m.step == walk.rises:
@@ -330,15 +330,41 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 			_show()
 		return
 	_alone = 0.0
-	# Un arrêt s'ajoute au début ou au milieu d'un pas : là, il ne change rien à ce qui est
-	# déjà fait.
-	if m.step < walk.steps() and not walk.halts.has(m.step + 1) and (m.t < 0.1 or absf(m.t - 0.5) < 0.05) and _night_left() > 0.0 \
-			and calm.any(func(p: ServerPlayer) -> bool: return _stops_for(m.step + 1, p)):
-		walk.halts[m.step + 1] = WS.GREAT_GIANT_WELCOME
+	if m.back >= 0.0:
+		return
+	if _night_left() > 0.0 and (_goes_back(m, calm) or _halts_next(m, calm)):
 		walk.count()
 		_show(GreatRoute.Activity.WELCOMING)
 		return
 	_watch_feet(m)
+
+
+## Quelqu'un vient de s'arrêter devant lui, et ce pas le passerait : il repose son pied d'où
+## il vient, et se penche là.
+func _goes_back(m: GiantWalk.Moment, calm: Array[ServerPlayer]) -> bool:
+	var i := m.step
+	if m.t > (0.5001 if walk.lifts.has(i) else GiantWalk.LATE) or i == walk.rises or walk.halts.has(i) or not calm.any(func(p: ServerPlayer) -> bool: return _stops_for(i, p)):
+		return false
+	if walk.lifts.has(i) and m.t > GiantWalk.SLOWS - 0.04: # le pied déjà retenu en l'air
+		walk.backs[i] = Vector3(GiantWalk.SLOWS, GiantWalk.EASES, maxf(keeper.clock - walk.begins(i) - WS.GREAT_GIANT_STEP * (GiantWalk.SLOWS + GiantWalk.EASES), 0.0))
+	elif m.t > 0.05:
+		walk.backs[i] = Vector3(m.t + 0.02, GiantWalk.TURNS, 0.0)
+	walk.lifts.erase(i)
+	walk.halts[i] = WS.GREAT_GIANT_WELCOME
+	return true
+
+
+## Il s'arrêtera avant son pas suivant. Cela se décide au début ou au milieu d'un pas : là,
+## rien ne change à ce qui est déjà fait. Au milieu, c'est la dernière fois : qui ne bouge
+## plus depuis peu compte aussi.
+func _halts_next(m: GiantWalk.Moment, calm: Array[ServerPlayer]) -> bool:
+	var i := m.step + 1
+	if i > walk.steps() or walk.halts.has(i) or not (m.t < 0.1 or absf(m.t - 0.5) < 0.05):
+		return false
+	if not calm.any(func(p: ServerPlayer) -> bool: return (m.t > 0.4 or _still[p.key] >= WS.GREAT_GIANT_STILL) and _stops_for(i, p)):
+		return false
+	walk.halts[i] = WS.GREAT_GIANT_WELCOME
+	return true
 
 
 ## S'arrête-t-il avant son pas `i` pour `p` ? S'il en sera encore à bonne distance au pas
@@ -355,16 +381,17 @@ static func _away(p: ServerPlayer, place: Transform3D) -> float:
 	return Vector2(p.position.x - place.origin.x, p.position.z - place.origin.z).length()
 
 
-## Quelqu'un là où son pied va se poser : il attend, le pied en l'air.
+## Quelqu'un là où son pied va se poser : il attend, le pied en l'air ; moins longtemps
+## qui ne bouge pas : il ne partira pas de là.
 func _watch_feet(m: GiantWalk.Moment) -> void:
-	var under := not keeper._near(walk.spot(m.step + 1), WS.GREAT_GIANT_UNDER).is_empty()
+	var under := keeper._near(walk.spot(m.step + 1), WS.GREAT_GIANT_UNDER)
 	if not walk.lifts.has(m.step):
-		if under and m.t > 0.05 and m.t < GiantWalk.SLOWS - 0.06:
+		if not under.is_empty() and m.t > 0.05 and m.t < GiantWalk.SLOWS - 0.06:
 			walk.lifts[m.step] = 2.0
 			walk.count()
 			_show()
 		return
-	if not under or m.t < 0.5 - 0.0001 or m.t > 0.5001:
+	if m.t < 0.5 - 0.0001 or m.t > 0.5001 or under.all(func(p: ServerPlayer) -> bool: return float(_still.get(p.key, 0.0)) >= WS.GREAT_GIANT_STILL):
 		return
 	var held := float(walk.lifts[m.step])
 	if held < WS.GREAT_GIANT_PATIENT and _lift_left(m) < 1.0:
@@ -375,11 +402,7 @@ func _watch_feet(m: GiantWalk.Moment) -> void:
 
 ## Ce qui reste du pied en l'air, au pas `m.step`.
 func _lift_left(m: GiantWalk.Moment) -> float:
-	var t := keeper.clock - walk.start
-	for i in range(1, m.step):
-		t -= float(walk.halts.get(i, 0.0)) + walk._step_time(i)
-	t -= float(walk.halts.get(m.step, 0.0))
-	return WS.GREAT_GIANT_STEP * (1.0 - GiantWalk.SLOWS) + float(walk.lifts[m.step]) - t
+	return walk.begins(m.step) + WS.GREAT_GIANT_STEP * (GiantWalk.SLOWS + GiantWalk.EASES) + float(walk.lifts[m.step]) - keeper.clock
 
 
 # --- Son chemin ------------------------------------------------------------------------------

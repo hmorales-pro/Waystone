@@ -257,6 +257,12 @@ func _test_giant() -> void:
 		return now
 	var again := _listen(g, GiantWalk.make(line, 100.0, {}, {6: 5.0}), 99.0, 100.0 + walk.duration + 20.0, longer)
 	t.check(again == all, "sa marche change à chaque image : les mêmes sons, aux mêmes instants (%d, %d)" % [again.size(), all.size()])
+	# Le pas qu'il reprend : ce pied ne s'entend pas se reposer là d'où il vient.
+	_drop_ear(g)
+	g = _giant_ear()
+	var back := GiantWalk.make(line, 100.0, {3: 12.0}, {}, 0, {3: Vector3(0.4, GiantWalk.TURNS, 0.0)})
+	order = _listen(g, back, 99.0, 100.0 + back.duration + 20.0).filter(func(h: Array) -> bool: return h[0] != _key("giant.leaves")).map(func(h: Array) -> String: return h[0].get_slice(".", 1))
+	t.check(order == ["step", "step", "bow", "step", "step", "step", "step", "step", "sit"], "un pas repris, puis fait : une seule fois (%s)" % [order])
 	# On arrive au milieu, l'horloge saute : rien de ce qu'on a manqué.
 	_drop_ear(g)
 	g = _giant_ear()
