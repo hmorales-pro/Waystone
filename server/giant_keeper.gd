@@ -443,9 +443,7 @@ func _watch_way(m: GiantWalk.Moment) -> void:
 		_arrived = false
 	var points := walk.points.duplicate()
 	var to := _goal
-	var steps := points.size() + _steps_left()
-	if steps <= points.size() + 1:
-		return
+	var steps := points.size() + _steps_left() + WS.GREAT_GIANT_SEAT_LOOKS # de quoi choisir où s'asseoir
 	_plan(func(sites: GiantSites) -> Dictionary: return GiantNight.onward(sites, points, to, mini(steps, WS.GREAT_ROUTE_POINTS_MAX - 8)))
 
 
@@ -464,13 +462,22 @@ func _seat_rank(from: int) -> int:
 			bad += 1000.0
 		if not keeper._near(at, WS.GREAT_GIANT_SEAT_CLEAR).is_empty():
 			bad += 500.0
-		for near in range(WS.GREAT_GIANT_SEAT_ROOM - 3, WS.GREAT_GIANT_SEAT_ROOM):
-			bad += 20.0 * int(GreatSites.has_tree(shape, cell, near))
-		for side: Vector2i in GiantSites.SIDES:
-			bad += 10.0 * int(shape.column(cell.x + side.x * 4, cell.y + side.y * 4).z != Blocks.GRASS)
+		bad += seat_cost(shape, cell)
 		if bad < least:
 			least = bad
 			out = count
+	return out
+
+
+## Ce que sa butte aurait contre elle, là : des troncs qui y entrent, du sable, de la boue ou
+## de l'eau au lieu de l'herbe. Se compte en pas de plus qu'il ferait pour s'en passer.
+static func seat_cost(shape: WorldShape, at: Vector2i) -> float:
+	var out := 0.0
+	for near in range(WS.GREAT_GIANT_SEAT_ROOM - 3, WS.GREAT_GIANT_SEAT_ROOM): # le dernier : tout au bord
+		out += (40.0 if near < WS.GREAT_GIANT_SEAT_ROOM - 1 else 20.0) * int(GreatSites.has_tree(shape, at, near))
+	for i in 8:
+		var q := at + Vector2i((Vector2.from_angle(TAU * i / 8.0) * (WS.GREAT_GIANT_SEAT_ROOM - 1)).round())
+		out += 10.0 * int(shape.column(q.x, q.y).z != Blocks.GRASS)
 	return out
 
 

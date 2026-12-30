@@ -3366,7 +3366,7 @@ const GREAT_GIANT_LEFT := 24.0
 const GREAT_GIANT_UNDER := 2.0
 const GREAT_GIANT_SEAT_ROOM := 6 # blocs autour de lui sans rien de bâti : sa butte (GiantMesh.MOUND)
 const GREAT_GIANT_SEAT_CLEAR := 8.0 # blocs : il ne s'assied pas si près de quelqu'un
-const GREAT_GIANT_SEAT_LOOKS := 8 # pas où il regarde s'il peut s'asseoir
+const GREAT_GIANT_SEAT_LOOKS := 16 # pas où il regarde s'il peut s'asseoir
 const GREAT_GIANT_PATIENT := 30.0
 ## On le voit entre les arbres à SEEN blocs ; sa page s'écrit quand on le regarde à MET blocs
 ## ou moins, sinon quand il s'éloigne. Assis, il reste tant que quelqu'un est à STAYS blocs.

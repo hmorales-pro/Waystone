@@ -23,6 +23,7 @@ func run() -> void:
 	t._test("géant de mousse : il se penche vers qui est devant lui et le voit", _test_faces)
 	t._test("géant de mousse : droit devant lui, sans bouger", _test_in_front)
 	t._test("géant de mousse : ce qu'il évite, et ce qui ne le gêne pas", _test_avoids)
+	t._test("géant de mousse : assis, sur quel sol", _test_seat_cost)
 	t._test("géant de mousse : le dragon ne se couche pas sur lui", _test_dragon_apart)
 	t._test("géant de mousse : dormir", _test_sleep)
 	t._test("géant de mousse : la nuit d'un autre", _test_others)
@@ -381,11 +382,13 @@ func _test_visit() -> void:
 		passed[0] = passed[0] or way.length() > near[0] + 10.0
 		if passed[0]:
 			p.position = at + Vector3(0, 0, 25)
-	await _pass(server, func() -> bool: return DayCycle.phase(server.world_time) > 0.24 and DayCycle.phase(server.world_time) < 0.3, 700.0, each)
+	await _pass(server, func() -> bool: return server.world_time > 1.0 + WS.GREAT_GIANT_SIT and giant.walk.moment(keeper.clock).over, 700.0, each)
 	t.check(near[0] >= 28.0 and near[0] <= 62.0, "il passe à %.0f blocs" % near[0])
 	t.check(fast[0] < 2.2, "sans jamais sauter, chemin prolongé compris (%.2f)" % fast[0])
 	t.check(p.great.has("giant") and p.journal.has(Journal.GRANDES, GreatBeasts.GIANT), "vu : sa page est au carnet")
 	t.check(noted[0] < maxf(41.0, near[0] + 9.0), "écrite quand il est là, pas du plus loin qu'on le devine (à %.0f blocs)" % noted[0])
+	await _pass(server, func() -> bool: return false, 1.0)
+	t.check(DayCycle.phase(server.world_time) < 0.33, "avant huit heures (%s)" % DayCycle.clock_text(server.world_time))
 	t.check(giant.walk != null and giant.walk.moment(keeper.clock).over and keeper.doing[GreatBeasts.GIANT]["activity"] == GreatRoute.Activity.REST, "à l'aube, il est assis")
 	var mound := giant.walk.body(giant.walk.moment(keeper.clock)).origin
 	p.position = mound + Vector3(190, 0, 0)
@@ -404,7 +407,7 @@ func _test_visit() -> void:
 	t.check(there.distance_to(mound) > 20.0, "et s'en va")
 	p.position = there + Vector3(50, 0, 0)
 	server.world_time = 2.24
-	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 12.0, 60.0)
+	await _pass(server, func() -> bool: return giant.walk.moment(keeper.clock).waiting > 12.0, 150.0)
 	p.position = giant.walk.body(giant.walk.moment(keeper.clock)).origin + Vector3(230, 0, 0)
 	await _pass(server, func() -> bool: return giant.walk == null, 20.0)
 	t.check(giant.walk == null and not keeper.doing.has(GreatBeasts.GIANT), "plus personne : il n'est plus là")
@@ -659,6 +662,28 @@ func _test_in_front() -> void:
 	_end(server)
 
 
+## L'herbe d'abord : ni sable, ni boue, ni tronc dans sa butte, s'il a le choix.
+func _test_seat_cost() -> void:
+	var shape := WorldShape.new(193)
+	var seen := {}
+	for i in 6000:
+		var h := WorldFeatures.hash2(193, i, 3)
+		var at := Vector2i(300 + h % (WS.WORLD_SIZE - 600), 300 + (h >> 12) % (WS.WORLD_SIZE - 600))
+		var grass := 0
+		for x in range(-6, 7):
+			for z in range(-6, 7):
+				grass += int(shape.column(at.x + x, at.y + z).z == Blocks.GRASS)
+		var kind := ""
+		if GreatSites.has_tree(shape, at, 3):
+			kind = "tronc"
+		elif not GreatSites.has_tree(shape, at, 5):
+			var side := GiantSites.SIDES.all(func(d: Vector2i) -> bool: return shape.column(at.x + d.x * 4, at.y + d.y * 4).z == Blocks.GRASS)
+			kind = "herbe" if grass == 169 else "nu" if grass == 0 else "au bord" if grass < 120 and side else ""
+		if not kind.is_empty():
+			seen[kind] = minf(GiantKeeper.seat_cost(shape, at), seen.get(kind, INF))
+	t.check(seen.size() == 4 and seen["herbe"] == 0.0 and seen["au bord"] > 0.0 and minf(seen["tronc"], seen["nu"]) > float(WS.GREAT_GIANT_SEAT_LOOKS), "ce que l'endroit a contre lui : %s" % seen)
+
+
 ## Le soir, le dragon cherche où se coucher près d'une pierre rallumée : pas là où le géant
 ## est assis.
 func _test_dragon_apart() -> void:
@@ -704,6 +729,7 @@ func _test_dragon_apart() -> void:
 	t.check(tried > 0 and over == 0, "sur lui %d fois sur %d" % [over, tried])
 	_end(server)
 
+
 func _test_avoids() -> void:
 	var server := await _night_server()
 	var keeper := server.great_keeper
@@ -744,13 +770,14 @@ func _test_avoids() -> void:
 	var over := giant.walk.body(giant.walk.moment(keeper.clock)).origin
 	var mine: Array = (giant as Object).call("columns")
 	t.check(mine.any(func(r: Rect2i) -> bool: return r.has_point(Vector2i(floori(over.x), floori(over.z)))), "le dragon ne vient pas sur lui")
-	# Assis : là où aucun arbre n'entre dans sa butte, s'il y en a un parmi les pas à venir.
+	# Assis : là où aucun arbre n'entre dans sa butte, s'il y en a un parmi les pas à venir. À
+	# cinq blocs, un tronc est au ras d'elle (GiantMesh.MOUND) : il préfère cela à du sable.
 	var poor := 0
 	var looked := 0
 	for from in range(giant.walk.moment(keeper.clock).step + 2, giant.walk.points.size() - 8):
 		var is_open := func(count: int) -> bool:
 			var seat := giant.walk.points[count - 1].lerp(giant.walk.points[count - 2], 0.5)
-			return not GreatSites.has_tree(shape, Vector2i(floori(seat.x), floori(seat.z)), 5)
+			return not GreatSites.has_tree(shape, Vector2i(floori(seat.x), floori(seat.z)), 4)
 		if range(from, from + 6).any(is_open):
 			looked += 1
 			poor += int(not is_open.call(giant._seat_rank(from)))
