@@ -758,7 +758,7 @@ func _poser_feuillage(node: Node3D, r: Dictionary, mat: Material, loin: float, a
 			var mmi := poser(node, m, la, pose[2], mat, loin, rang)
 			if a_part:
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if a_part:
+	if a_part and (r["ombre"] == null or not (r["ombre"] as ArbreTaille).est_vide()):
 		var o := poser(node, foret.allure.maillage_arbre_ombre(pose[0] / 2, pose[0] % 2), r["la"], pose[2], mat, 0.0, ForetView.PRES) \
 			if r["ombre"] == null else poser(node, (r["ombre"] as ArbreTaille).maillage(), Transform3D.IDENTITY, pose[2], mat, 0.0, ForetView.PRES)
 		o.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY

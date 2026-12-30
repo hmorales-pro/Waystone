@@ -630,7 +630,24 @@ func _test_aim() -> void:
 			hit = forest.aim(at + Vector3(to) * 3.0, -Vector3(to), 4.0)
 			found += int(not hit.is_empty() and hit["position"] == alone)
 		t.check(found > 0, "une feuille seule se vise (%s, de %d côtés%s)" % [alone, found, ", sa boule" if forest.entames.est_seule(cell, alone) else ""])
+	# Une feuille seule d'un arbre bas, sans son tronc : son ombre n'a plus rien à dessiner.
+	for low in some_trees(world.shape, 40):
+		if ForetView.pose_de(world.shape, forest.allure, low, true)[0] / 2 != 2 or low.w - low.z > 4 or Vector2(low.x, low.y).distance_to(Vector2(tree.x, tree.y)) > 40.0:
+			continue
+		var c := Entames.cellule_de(low)
+		var last := ForetView.blocs_de(world.shape, low)
+		for p: Vector3i in last:
+			if p != first_leaf(world.shape, low):
+				world.apply_block_change(p, Blocks.AIR)
+		await until(func() -> bool: return forest.is_idle() and forest.entames._arbres.has(c) and forest.entames._arbres[c]["f"].leaves.size() == 1)
+		var drawn_ := (forest.entames._arbres[c]["feuillage"] as Node).find_children("*", "MultiMeshInstance3D", true, false)
+		t.check(not drawn_.is_empty() and drawn_.all(func(x: MultiMeshInstance3D) -> bool: return x.multimesh.mesh.get_surface_count() > 0), "rien de vide n'est donné à dessiner (%d dessins)" % drawn_.size())
+		break
 	t._stop_game()
+
+
+static func first_leaf(shape: WorldShape, tree: Vector4i) -> Vector3i:
+	return Felling.read(shape, ChunkEdits.new(), tree).leaves[0]
 
 
 ## Un vrai appui, gardé : l'arbre tombé, plus rien ne se creuse derrière, que ce soit lui ou
