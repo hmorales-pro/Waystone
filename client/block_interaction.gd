@@ -609,10 +609,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		# bloc derrière elle quand elle s'enfuit.
 		_held_action = HELD_NONE
 	elif event.is_action_pressed("break_block"):
-		# Appuyé sur un rocher, le bouton gardé ne prend ni ne pose rien à côté :
+		# Appuyé sur un rocher (ou sur le dragon, ou la butte du géant), le bouton gardé ne
+		# prend ni ne pose rien à côté :
 		# le rocher s'effacerait sans que personne l'ait voulu. Gardé avant le coup :
 		# l'arbre qu'il abat le fait oublier (tree_fell).
-		_held_action = HELD_NONE if aims_rock else HELD_BREAK
+		_held_action = HELD_NONE if aims_rock or aims_great else HELD_BREAK
 		press_break()
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 	elif event.is_action_pressed("place_block"):
@@ -620,7 +621,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# si l'on passe à un bloc sans relâcher. Lu avant : la dernière bouchée vide la main.
 		var with_item := held_entry() is String
 		press_place()
-		_held_action = HELD_NONE if aims_rock or with_item else HELD_PLACE
+		_held_action = HELD_NONE if aims_rock or aims_great or with_item else HELD_PLACE
 		_repeat_timer = WS.BLOCK_ACTION_REPEAT
 
 

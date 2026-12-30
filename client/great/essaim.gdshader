@@ -32,7 +32,9 @@ void vertex() {
 	}
 	eclat = (1.0 - eteint) * (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(t * (0.9 + a * 0.8) + a * 50.0))) * mix(1.0, 0.75, loin);
 	float taille = mix(0.40, 0.30, loin);
-	taille = max(taille, distance(c, CAMERA_POSITION_WORLD) * 0.0045); // au loin, un point encore
+	float oeil = distance(c, CAMERA_POSITION_WORLD);
+	taille = clamp(taille, oeil * 0.0045, oeil * 0.11); // au loin, un point encore ; tout près, jamais un disque
+	eclat *= smoothstep(0.4, 1.8, oeil);
 	c += (INV_VIEW_MATRIX[0].xyz * UV.x + INV_VIEW_MATRIX[1].xyz * UV.y) * taille;
 	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(c, 1.0));
 }

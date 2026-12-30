@@ -61,6 +61,8 @@ func _finish() -> ArrayMesh:
 ## (on n'y grimpe pas : le serveur ne la connaît pas).
 const MOUND_AT := Vector3(0, -0.6, 0.3)
 const MOUND := Vector3(4.3, 5.6, 5.0)
+const MOUND_DEEP := 2.0 # sous son pied, plus bas, la terre est à qui y creuse
+const MOUND_LOW := 1.95 # jusqu'où son dessin descend, du sommet (radians)
 
 
 static func is_in_mound(p: Vector3, margin := 1.0) -> bool:
@@ -77,14 +79,14 @@ static func mound_ray(from: Vector3, dir: Vector3, length: float) -> float:
 	if root < 0.0:
 		return INF
 	var at := (-b - sqrt(root)) / a
-	return at if at >= 0.0 and at <= length else INF
+	return at if at >= 0.0 and at <= length and from.y + dir.y * at > -MOUND_DEEP else INF
 
 
 static func mound_wall() -> ConvexPolygonShape3D:
 	var points := PackedVector3Array()
 	for k in 14:
 		var d := Vector2.from_angle(TAU * k / 14.0)
-		for y: float in [-3.0, 4.6]:
+		for y: float in [-MOUND_DEEP, 2.4]: # de là à la pointe, trop raide pour y tenir
 			points.append(Vector3(MOUND_AT.x + d.x * MOUND.x * 0.97, y, MOUND_AT.z + d.y * MOUND.z * 0.97))
 	points.append(MOUND_AT + Vector3.UP * 12.0) # qui tombe d'un arbre dessus glisse au pied
 	var out := ConvexPolygonShape3D.new()
@@ -92,23 +94,46 @@ static func mound_wall() -> ConvexPolygonShape3D:
 	return out
 
 
-## La butte de mousse qui le recouvre, assis : pleine taille, l'origine au sol.
+## La butte de mousse qui le recouvre, assis : pleine taille, l'origine au sol. Une épaule, un
+## creux, et le pied qui s'évase dans l'herbe.
 static func mound(fine: int) -> ArrayMesh:
 	var m := GiantMesh.new()
 	m._fine = FINE[fine]
 	m._rng.seed = 5
-	var n := 12 + fine * 3
-	var h := MOUND
-	m._ball(MOUND_AT, Basis(Vector3.RIGHT, 0.12), h, n, n / 2 + 1, 0, 0.22)
-	for k in 14 + fine * 14:
-		var a := k * 2.399
-		var up := lerpf(0.15, 0.85, m._rng.randf())
-		var d := Vector3(cos(a) * sqrt(1.0 - up * up), up, sin(a) * sqrt(1.0 - up * up))
-		m._tongue([MOUND_AT + d * h * 1.01, (d / h).normalized(), Vector3.ZERO], 0.9 + m._rng.randf() * 1.1, 0.45)
+	var n := 13 + fine * 3
+	var rows := 7 + fine * 2
+	for i in rows + 1:
+		for j in n + 1:
+			var at := _mound_at(MOUND_LOW * i / rows, TAU * (j % n) / n)
+			m._vertex(at[0], at[1], Vector3.ZERO)
+	for i in rows:
+		for j in n:
+			var a := i * (n + 1) + j
+			m._i.append_array([a, a + 1, a + n + 2, a, a + n + 2, a + n + 1])
+	for k in 8 + fine * 7: # couchées, effilées des deux bouts
+		var at := _mound_at(lerpf(0.5, 1.35, m._rng.randf()), k * 2.399)
+		m._tongue([at[0], at[1], Vector3.ZERO], 0.9 + m._rng.randf() * 1.0, 0.30 + m._rng.randf() * 0.15, 0.15)
 	m._kind = Kind.LEAF
-	for q: Array in [[0.9, 5.2, 0.6, 0.85, 0.6], [1.7, 4.7, 0.2, 0.6, 0.45], [-2.0, 4.1, -1.2, 0.7, 0.5], [-0.6, 4.6, 2.2, 0.55, 0.4], [2.7, 3.1, -2.0, 0.6, 0.45]]:
-		m._ball(Vector3(q[0], q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), 7 + fine, 4 + fine / 2, 0, 0.06)
+	for q: Array in [[0.22, 0.32, 0.85, 0.6], [0.40, -0.06, 0.6, 0.45], [0.58, -2.57, 0.7, 0.5], [0.42, 1.92, 0.55, 0.4], [0.89, -0.63, 0.6, 0.45]]:
+		m._ball(_mound_at(q[0], q[1])[0], Basis.IDENTITY, Vector3(q[2], q[3], q[2]), 5 + fine, 4, 0, 0.06)
 	return m._finish()
+
+
+## Un point de la butte et sa normale : `down`, 0 au sommet ; `turn`, autour.
+static func _mound_at(down: float, turn: float) -> Array:
+	var p := _mound_point(down, turn)
+	if down < 0.01:
+		return [p, Vector3.UP]
+	return [p, (_mound_point(down - 0.05, turn) - _mound_point(down + 0.05, turn)).cross(_mound_point(down, turn + 0.05) - _mound_point(down, turn - 0.05)).normalized()]
+
+
+static func _mound_point(down: float, turn: float) -> Vector3:
+	var d := Vector3(sin(down) * cos(turn), cos(down), sin(down) * sin(turn))
+	var p := MOUND_AT + Basis(Vector3.RIGHT, 0.12) * (d * MOUND)
+	var side := Vector3(cos(turn), 0, sin(turn))
+	p += side * (0.60 * cos(turn - 0.9) + 0.40 * cos(2.0 * turn + 1.4)) * smoothstep(1.2, 3.2, p.y) * sin(down)
+	p += side * (1.2 * pow(clampf((1.7 - p.y) / 1.7, 0.0, 1.0), 2.0) + 0.5 * maxf(-p.y, 0.0))
+	return p + (side + Vector3.UP) * _bump(p * 0.6) * 0.24 * sin(down)
 
 
 func _vertex(p: Vector3, n: Vector3, bone: Vector3, aux := Vector4.ZERO, tint := Color(1, 0.5, 0, 0)) -> int:
@@ -127,8 +152,7 @@ func _make() -> void:
 	for f in 2:
 		_leg(f)
 		_arm(f)
-	if _fine["small"]:
-		_garden()
+	_garden() # de loin aussi : c'est sa silhouette
 
 
 func _face_out() -> void:
@@ -208,7 +232,8 @@ func _ball(o: Vector3, b: Basis, h: Vector3, n: int, m: int, bone: int, bumps :=
 
 
 ## Une longue mousse qui pend : une langue de quatre rangs, bombée, qui finit en pointe.
-func _tongue(at: Array, long: float, large: float) -> void:
+## `root_wide` : sa largeur à l'attache.
+func _tongue(at: Array, long: float, large: float, root_wide := 0.9) -> void:
 	var n: Vector3 = at[1]
 	var down := (Vector3.DOWN - n * Vector3.DOWN.dot(n))
 	var free := clampf(down.length() * 1.3 - 0.2, 0.0, 1.0) # au sommet du dos, elle est couchée
@@ -219,7 +244,7 @@ func _tongue(at: Array, long: float, large: float) -> void:
 	var root: Vector3 = at[0] - n * 0.06
 	var kind := _kind
 	_kind = Kind.FRINGE
-	var rows := [[0.0, 0.9], [0.55, 0.85], [1.0, 0.0]] if _fine["small"] else [[0.0, 1.0], [1.0, 0.0]]
+	var rows := [[0.0, root_wide], [0.55, 0.85], [1.0, 0.0]] if _fine["small"] else [[0.0, 1.0], [1.0, 0.0]]
 	var before := []
 	for r: Array in rows:
 		var t: float = r[0]
@@ -321,15 +346,14 @@ func _leg(f: int) -> void:
 		_fringe(rings, 8, Vector2(8.3, 0), Vector2(9.2, TAU), Vector2(0.45, 0.8), 0.26)
 	_kind = Kind.BARK
 	_ball(g * Vector3(0, 0.42, -0.05), g.basis, Vector3(0.68, 0.50, 0.78), int(_fine["sides"]), 5 if _fine["small"] else 3, bone, 0.04)
-	if _fine["small"]:
-		for q: Array in [[-0.62, 0.95, 0.25], [0.0, 1.12, 0.29], [0.60, 0.95, 0.25], [2.55, 0.85, 0.24], [-2.6, 0.80, 0.22]]: # orteils : des racines
-			var way := Vector3(sin(q[0]), 0, -cos(q[0]))
-			var toe := []
-			for r: Array in [[0.25, 0.42, 1.25], [0.62, 0.36, 1.1], [0.88, 0.16, 0.8], [1.05, 0.02, 0.35]]:
-				var w := way.cross(Vector3.UP)
-				toe.append([g * (way * float(r[0]) * float(q[1]) + Vector3.UP * float(r[1])), g.basis * w * float(q[2]) * float(r[2]), g.basis * Vector3.UP * float(q[2]) * float(r[2]),
-					Vector3(bone, bone, 0), 0.0])
-			_tube(toe, 5 if _fine["sides"] > 6 else 4)
+	for q: Array in [[-0.62, 0.95, 0.25], [0.0, 1.12, 0.29], [0.60, 0.95, 0.25], [2.55, 0.85, 0.24], [-2.6, 0.80, 0.22]].slice(0, 5 if _fine["small"] else 3): # orteils : des racines
+		var way := Vector3(sin(q[0]), 0, -cos(q[0]))
+		var toe := []
+		for r: Array in [[0.25, 0.42, 1.25], [0.62, 0.36, 1.1], [0.88, 0.16, 0.8], [1.05, 0.02, 0.35]]:
+			var w := way.cross(Vector3.UP)
+			toe.append([g * (way * float(r[0]) * float(q[1]) + Vector3.UP * float(r[1])), g.basis * w * float(q[2]) * float(r[2]), g.basis * Vector3.UP * float(q[2]) * float(r[2]),
+				Vector3(bone, bone, 0), 0.0])
+		_tube(toe, 5 if _fine["sides"] > 6 else 4 if _fine["small"] else 3)
 
 
 func _arm(f: int) -> void:
@@ -355,7 +379,7 @@ func _arm(f: int) -> void:
 		var w := way.cross(Vector3.UP)
 		var base := Vector3(0.36 * sin(q[0]), 0.0, -0.25) if thumb else Vector3(0.75 * sin(q[0]), -0.04, -0.62)
 		var finger := []
-		for r: Array in [[0.0, -0.02, 0.21], [0.40, -0.02, 0.20], [0.72, 0.08, 0.17], [0.92, 0.24, 0.13], [0.98, 0.34, 0.05]]:
+		for r: Array in [[0.0, -0.02, 0.21], [0.40, -0.02, 0.20], [0.72, 0.08, 0.18], [0.92, 0.24, 0.16], [1.0, 0.36, 0.12], [1.02, 0.42, 0.05]]:
 			finger.append([g * (base + way * float(r[0]) * float(q[1]) * 0.95 + Vector3.UP * float(r[1])), g.basis * w * float(r[2]), g.basis * Vector3.UP * float(r[2]), Vector3(bone, bone, 0), 0.0])
 		_tube(finger, 5 if _fine["sides"] > 6 else 3)
 
@@ -368,9 +392,9 @@ func _garden() -> void:
 	for r: Array in [[0.0, 0.0, 0.15], [0.10, 0.5, 0.11], [0.32, 0.95, 0.09], [0.42, 1.35, 0.06]]:
 		rings.append([o + Vector3(r[0], r[1], r[0] * 0.7), Vector3.RIGHT * float(r[2]), Vector3.BACK * float(r[2]), bone, 0.0])
 	_kind = Kind.BARK
-	_tube(rings, 6)
+	_tube(rings, 6 if _fine["small"] else 3)
 	_kind = Kind.LEAF
 	for q: Array in [[0.45, 1.55, 0.35, 0.72, 0.46], [0.95, 1.25, 0.55, 0.48, 0.32], [0.02, 1.25, 0.05, 0.50, 0.32], [0.45, 1.95, 0.25, 0.42, 0.28]]:
-		_ball(o + Vector3(q[0], q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), int(_fine["sides"]) - 1, 5, GiantPose.CHEST, 0.06)
+		_ball(o + Vector3(q[0], q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), int(_fine["sides"]) - 1, 5 if _fine["small"] else 3, GiantPose.CHEST, 0.06)
 	for q: Array in [[-1.1, 2.72, 0.25, 0.62, 0.40], [-0.2, 3.1, -1.1, 0.52, 0.34], [1.5, 2.55, -1.0, 0.50, 0.36], [-1.5, 2.45, -1.2, 0.46, 0.32]]:
-		_ball(Vector3(q[0], GiantPose.HIP + q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), 8, 4, GiantPose.CHEST, 0.06)
+		_ball(Vector3(q[0], GiantPose.HIP + q[1], q[2]), Basis.IDENTITY, Vector3(q[3], q[4], q[3]), 8 if _fine["small"] else 4, 4 if _fine["small"] else 3, GiantPose.CHEST, 0.06)

@@ -34,8 +34,11 @@ static func in_forest(shape: WorldShape, at: Vector3) -> bool:
 	return false
 
 
-## L'endroit bien boisé le plus proche de `from`, sans arbre où l'on est ; ZERO : aucun.
+## L'endroit bien boisé le plus proche de `from`, d'où l'on voit entre les arbres, sans arbre
+## où l'on est ; à défaut, le meilleur coin de forêt. ZERO : aucune forêt.
 static func clearing(shape: WorldShape, from: Vector3) -> Vector3:
+	var out := Vector3.ZERO
+	var most := -INF
 	for r in range(40, 900, 12):
 		for i in 24:
 			var c := Vector2(from.x, from.z) + Vector2.from_angle(TAU * i / 24.0) * r
@@ -48,14 +51,19 @@ static func clearing(shape: WorldShape, from: Vector3) -> Vector3:
 				var p := Vector2i((c + Vector2.from_angle(TAU * k / 8.0) * 50.0).floor())
 				woods += int(shape.biome_at(p.x, p.y) == Biomes.FOREST and absi(shape.surface_height(p.x, p.y) - y) < 14)
 			var at := Vector3(q.x + 0.5, y, q.y + 0.5)
-			if woods >= 7 and y > WS.SEA_LEVEL and HerdSites.sight_clear(shape, at + Vector3.UP * 1.6, at + Vector3.UP * 20.0):
+			if woods >= 4 and y > WS.SEA_LEVEL and HerdSites.sight_clear(shape, at + Vector3.UP * 1.6, at + Vector3.UP * 20.0):
 				var open := 0 # d'où l'on voit entre les arbres
 				for k in 24:
 					var p := c + Vector2.from_angle(TAU * k / 24.0) * PASS
 					open += int(HerdSites.sight_clear(shape, at + Vector3.UP * WS.PLAYER_EYE_HEIGHT, Vector3(p.x, shape.surface_height(floori(p.x), floori(p.y)) + 9.0, p.y)))
+				if woods < 7:
+					open -= 24
 				if open >= 14:
 					return at
-	return Vector3.ZERO
+				if open > most:
+					most = open
+					out = at
+	return out
 
 
 ## Caché, à `at` (sol), pour des yeux donnés [[place, cap], …] ? `back` : dans le dos suffit.
@@ -70,6 +78,13 @@ static func is_hidden(shape: WorldShape, at: Vector3, eyes: Array, back := false
 		if HerdSites.sight_clear(shape, eye, at + Vector3.UP * TALL, {}, edits):
 			return false
 	return true
+
+
+## Penché à `place` (GiantWalk.body), se montre-t-il à qui a son œil en `eye` : ses mains, ou
+## ses pieds, sous les feuilles ? Murs bâtis et arbres abattus compris.
+static func is_shown(shape: WorldShape, edits: ChunkEdits, eye: Vector3, place: Transform3D) -> bool:
+	return HerdSites.sight_clear(shape, eye, place * Vector3(0, 1.8, -5.0), {}, edits) \
+		or HerdSites.sight_clear(shape, eye, place * Vector3(0, 1.6, -1.0), {}, edits)
 
 
 ## Vers où il s'en va après : `goals` par ordre de préférence, sinon le plus boisé.

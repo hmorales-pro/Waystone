@@ -301,7 +301,7 @@ func _known(p: ServerPlayer) -> void:
 func _faces(place: Transform3D, p: ServerPlayer, most: float) -> bool:
 	var to := place.affine_inverse() * p.position
 	return Vector2(to.x, to.z).length() <= most and absf(atan2(to.x, -to.z)) <= WS.GREAT_GIANT_FACES \
-		and _sees(p, place * GiantWalk.OFFERED)
+		and GiantNight.is_shown(server.world.shape, server.world.edits, p.eye_position(), place)
 
 
 func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
@@ -344,10 +344,15 @@ func _watch_people(m: GiantWalk.Moment, at: Vector3, passed: float) -> void:
 ## S'arrête-t-il avant son pas `i` pour `p` ? S'il en sera encore à bonne distance au pas
 ## suivant, il s'approche d'abord.
 func _stops_for(i: int, p: ServerPlayer) -> bool:
-	if not _faces(walk.halted(i), p, WS.GREAT_GIANT_NEAR):
+	var here := walk.halted(i)
+	if not _faces(here, p, WS.GREAT_GIANT_NEAR) or _away(p, here) < WS.GREAT_GIANT_BENEATH:
 		return false
 	var next := walk.halted(mini(i + 1, walk.steps()))
-	return Vector2(p.position.x - next.origin.x, p.position.z - next.origin.z).length() < WS.GREAT_GIANT_CLOSE or not _faces(next, p, WS.GREAT_GIANT_NEAR)
+	return _away(p, next) < WS.GREAT_GIANT_CLOSE or not _faces(next, p, WS.GREAT_GIANT_NEAR)
+
+
+static func _away(p: ServerPlayer, place: Transform3D) -> float:
+	return Vector2(p.position.x - place.origin.x, p.position.z - place.origin.z).length()
 
 
 ## Quelqu'un là où son pied va se poser : il attend, le pied en l'air.
@@ -426,10 +431,10 @@ func _seat_rank(from: int) -> int:
 			bad += 1000.0
 		if not keeper._near(at, WS.GREAT_GIANT_SEAT_CLEAR).is_empty():
 			bad += 500.0
-		if GreatSites.has_tree(shape, cell, WS.GREAT_GIANT_SEAT_ROOM - 1):
-			bad += 50.0
+		for near in range(WS.GREAT_GIANT_SEAT_ROOM - 3, WS.GREAT_GIANT_SEAT_ROOM):
+			bad += 20.0 * int(GreatSites.has_tree(shape, cell, near))
 		for side: Vector2i in GiantSites.SIDES:
-			bad += 5.0 * int(shape.column(cell.x + side.x * 4, cell.y + side.y * 4).z != Blocks.GRASS)
+			bad += 10.0 * int(shape.column(cell.x + side.x * 4, cell.y + side.y * 4).z != Blocks.GRASS)
 		if bad < least:
 			least = bad
 			out = count

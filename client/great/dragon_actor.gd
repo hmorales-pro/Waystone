@@ -182,8 +182,12 @@ func play(now: float, delta: float) -> void:
 ## Est-il assez petit à l'image, à `away` blocs, pour sa finesse de loin ? La longue-vue
 ## (`fov`, degrés) le rapproche d'autant. `was` : il l'avait déjà.
 static func is_far(away: float, fov: float, was := false) -> bool:
-	var closer := minf(tan(deg_to_rad(fov) * 0.5) / tan(deg_to_rad(WS.FP_VIEW_FOV) * 0.5), 1.0)
-	return away * closer > float(VisualSettings.get_value("great_lod_distance")) * (0.92 if was else 1.0)
+	return seems(away, fov) > float(VisualSettings.get_value("great_lod_distance")) * (0.92 if was else 1.0)
+
+
+## À combien de blocs paraît être ce qui est à `away` ; la longue-vue le rapproche.
+static func seems(away: float, fov: float) -> float:
+	return away * minf(tan(deg_to_rad(fov) * 0.5) / tan(deg_to_rad(WS.FP_VIEW_FOV) * 0.5), 1.0)
 
 
 func _exit_tree() -> void:

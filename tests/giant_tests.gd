@@ -24,6 +24,8 @@ func run() -> void:
 	t._test("géant de mousse : dormir", _test_sleep)
 	t._test("géant de mousse : la nuit d'un autre", _test_others)
 	t._test("géant de mousse : la même nuit, rouverte", _test_same_night)
+	t._test("géant de mousse : penché, son visage et ses mains", _test_bowed)
+	t._test("géant de mousse : sa butte, contre soi et sous ses pieds", _test_mound)
 	t._test("géant de mousse : chez le joueur", _test_giant_view)
 	t._test("géant de mousse : --essai-geant, il vient", _test_giant_trial)
 	t._test("géant de mousse : dans un vrai monde, selon son option", _test_real_world)
@@ -512,7 +514,7 @@ func _test_faces() -> void:
 	# Derrière lui, sous terre devant lui, ou de côté : rien.
 	for where: Array in [["derrière lui", -7.0, 0.0, 0.0], ["dans une galerie, sous son chemin", 7.0, 0.0, -9.0], ["de côté, un peu derrière", -3.0, 8.0, 0.0]]:
 		await _pass(server, func() -> bool: return false, 24.0, func() -> void:
-			p.position = _before(server, giant.walk.moment(keeper.clock).step + 1, where[1], where[2]) + Vector3.UP * float(where[3]))
+			p.position = _before(server, giant.walk.moment(keeper.clock + 0.25).step + 1, where[1], where[2]) + Vector3.UP * float(where[3]))
 		t.check(giant.walk.halts.is_empty(), "%s : il passe" % where[0])
 		giant.walk.halts.clear()
 		giant.walk.count()
@@ -814,6 +816,7 @@ func _test_giant_view() -> void:
 	field.receive({"key": GreatBeasts.GIANT, "clock": 12.0, "activity": GreatRoute.Activity.MOVING, "route": GreatRoute.standing(Vector3.ONE).to_network(), "walk": walk.to_network()})
 	t.check(field.beasts[GreatBeasts.GIANT]["walk"] != null and field.place(GreatBeasts.GIANT).origin.distance_to(walk.body(walk.moment(field.clock.time)).origin) < 0.01, "sa place est celle de sa marche")
 	field.world = World.new() # sans relief : l'allure de base
+	field.world.shape = WorldShape.new(t.TEST_SEED)
 	field.player = Player.new()
 	t.root.add_child(field)
 	field.set_process(false)
@@ -838,6 +841,16 @@ func _test_giant_view() -> void:
 	t.check(field.fills_mound(Vector3i(lies.floor()) + Vector3i(0, 2, 0)) and not field.fills_mound(Vector3i(lies.floor()) + Vector3i(0, -3, 0))
 		and not field.fills_mound(Vector3i(lies.floor()) + Vector3i(7, 1, 0)), "rien ne se pose dedans ; dessous et à côté, si")
 	t.check(field.touch_text() == GreatField.MOUND_TEXT, "et un clic le dit")
+	var camera := Camera3D.new()
+	t.root.add_child(camera)
+	camera.current = true
+	for low: float in [0.0, 0.7, 2.0]: # le sol descend, au pied de la butte
+		var place := walk.body(walk.moment(200.0))
+		camera.global_position = place * (GiantMesh.MOUND_AT * Vector3(1, 0, 1) + Vector3(GiantMesh.MOUND.x * 0.97 + 0.3, 1.6 - low, 0))
+		field.giant.play(walk, 200.0, 0.1)
+		t.check(field.giant.view.visible, "adossé à elle, %.1f plus bas : elle se voit" % low)
+	camera.free()
+	_test_flies(field, walk, me)
 	field.giant.play(walk, 30.0, 0.1)
 	_test_camera_body(field, walk)
 	t.check(field.giant._wall.collision_layer == 0, "debout, il n'arrête personne")
@@ -858,6 +871,95 @@ func _test_giant_view() -> void:
 	t.check(mound > 100 and mound < 1500, "sa butte : %d triangles" % mound)
 
 
+## Ses lucioles viennent à qui le voit, jamais à travers un mur.
+func _test_flies(field: GreatField, walk: GiantWalk, me: Node3D) -> void:
+	var place := walk.body(walk.moment(30.0))
+	for k in 40:
+		me.position = place * Vector3(sin(k * 0.16 - 0.8 * (k % 2)) * 7.0, 0, -10.0)
+		if GiantNight.is_shown(field.world.shape, field.world.edits, me.position + Vector3.UP * WS.PLAYER_EYE_HEIGHT, place):
+			break
+	field.giant.play(walk, 30.0, 1.0)
+	t.check(field.giant.view._swarm.get_shader_parameter("combien") == 1, "ses lucioles viennent à nous")
+	var cell := Vector3i(me.position.floor())
+	for x in range(-2, 3):
+		for z in range(-2, 3):
+			for y in 5:
+				if maxi(absi(x), absi(z)) == 2 or y == 4:
+					field.world.edits.set_block(cell + Vector3i(x, y, z), Blocks.PLANKS, Blocks.AIR)
+	field.giant.play(walk, 30.0, 1.0)
+	t.check(field.giant.view._swarm.get_shader_parameter("combien") == 0, "pas à travers un mur")
+	me.position = walk.body(walk.moment(200.0)).origin + Vector3(6, 0, 0)
+	field.giant.play(walk, 200.0, 0.1)
+
+
+## Pour qui est devant lui, où que ce soit : ses deux yeux entre ses genoux, et ses mains
+## vers nous.
+func _test_bowed() -> void:
+	var walk := GiantWalk.make(_line(12), 0.0, {4: 120.0, 5: 120.0})
+	var seen := [0, 0]
+	var off := 0.0
+	var loose := 0.0
+	for clock: float in [40.0, 160.0]:
+		var m := walk.moment(clock)
+		for a in range(-60, 61, 15):
+			for d: float in [6.0, 8.0, 11.0]:
+				var eye := Vector3(-sin(deg_to_rad(a)) * d, 1.6, -cos(deg_to_rad(a)) * d)
+				var pose := GiantPose.living(walk, m, clock, Vector2(deg_to_rad(a), -0.10))
+				var bones := pose.bones()
+				var shapes := pose.volumes()
+				shapes.remove_at(2) # sa tête
+				var both := true
+				for s: float in [-1.0, 1.0]:
+					var way: Vector3 = bones[GiantPose.HEAD] * Vector3(s * 0.54, -0.02, -1.55) - eye
+					both = both and GiantPose.ray(shapes, eye, way.normalized(), way.length() - 0.05) == INF
+				seen[0] += int(both)
+				seen[1] += 1
+				var cup := pose.cup()
+				off = maxf(off, absf(angle_difference(atan2(-cup.x, -cup.z), deg_to_rad(a))))
+				for f in 2:
+					loose = maxf(loose, (bones[GiantPose.FORE + f * 3] * Vector3(0, -GiantPose.ARM_LOW, 0)).distance_to(bones[GiantPose.HAND + f * 3].origin))
+	t.check(seen[0] > seen[1] * 0.7, "ses deux yeux se voient (%d places sur %d)" % seen)
+	t.check(off < 0.45, "ses mains se tendent vers nous (à %.2f radian près)" % off)
+	t.check(loose < 0.08, "sans que ses bras se détachent (%.3f)" % loose)
+
+
+## On ne tient nulle part dessus ; dessous, on creuse ; de loin, il garde l'arbuste de son dos.
+func _test_mound() -> void:
+	var points := GiantMesh.mound_wall().points
+	var tip := Vector3.UP * -INF
+	for p in points:
+		tip = p if p.y > tip.y else tip
+	var rim := Array(points).filter(func(p: Vector3) -> bool: return p.y > 0.0 and p != tip)
+	rim.sort_custom(func(a: Vector3, b: Vector3) -> bool: return atan2(a.z - tip.z, a.x - tip.x) < atan2(b.z - tip.z, b.x - tip.x))
+	var flat := 90.0
+	var out := 0
+	for i in rim.size():
+		var n: Vector3 = (rim[i] - tip).cross(rim[(i + 1) % rim.size()] - tip).normalized()
+		n = n if n.y > 0.0 else -n
+		flat = minf(flat, rad_to_deg(n.angle_to(Vector3.UP)))
+		for k in 200: # sa mousse reste derrière
+			var up := k / 200.0
+			var d := Vector3(sqrt(1.0 - up * up) * cos(k * 2.4), up, sqrt(1.0 - up * up) * sin(k * 2.4))
+			out += int(n.dot(GiantMesh.MOUND_AT + d * GiantMesh.MOUND - tip) > 0.15)
+	t.check(flat > WS.RELIEF_FLOOR_ANGLE + 2.0, "trop raide pour y tenir (%.0f degrés)" % flat)
+	t.check(out == 0, "sa mousse ne dépasse pas (%d)" % out)
+	t.check(GiantMesh.mound_ray(Vector3(9, -3.5, 0), Vector3.LEFT, 8.0) == INF and GiantMesh.mound_ray(Vector3(9, 1.5, 0), Vector3.LEFT, 8.0) < 6.0, "trois blocs sous lui, on creuse")
+	var low := INF
+	for p in points:
+		low = minf(low, p.y)
+	t.check(low > -2.5, "et l'on passe (son mur va à %.1f)" % low)
+	var back := 0
+	for k in 60:
+		var at := GiantMesh._mound_at(lerpf(0.05, 1.5, k / 60.0), k * 2.4)
+		back += int((at[1] as Vector3).dot((at[0] as Vector3) - GiantMesh.MOUND_AT) < 0.0)
+	t.check(back == 0, "elle se peint du dehors (%d)" % back)
+	var leaves := 0
+	var kinds: PackedFloat32Array = GiantMesh.build(0).surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0]
+	for i in range(3, kinds.size(), 4):
+		leaves += int(kinds[i] == GiantMesh.Kind.LEAF)
+	t.check(leaves > 0, "au loin aussi, l'arbuste de son dos")
+
+
 ## Son corps debout, pour la caméra : elle s'arrête devant, la visée et les pas non ; et les
 ## formes simples suivent bien celui que l'on dessine.
 func _test_camera_body(field: GreatField, walk: GiantWalk) -> void:
@@ -869,10 +971,34 @@ func _test_camera_body(field: GreatField, walk: GiantWalk) -> void:
 	t.check(field.aim_camera(chest, way, 12.0) == INF, "qui est déjà dedans en sort")
 	var shapes := GiantPose.rest().volumes()
 	var out := 0
-	var points: PackedVector3Array = GiantMesh.build(0).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	for p in points:
-		out += int(GiantPose.gap(shapes, p) > 0.6)
+	var drawn := GiantMesh.build(0).surface_get_arrays(0)
+	var points: PackedVector3Array = drawn[Mesh.ARRAY_VERTEX]
+	for i in points.size(): # le feuillage de son dos ne cache rien
+		out += int(GiantPose.gap(shapes, points[i]) > 0.6 and drawn[Mesh.ARRAY_CUSTOM0][i * 4 + 3] != GiantMesh.Kind.LEAF)
 	t.check(out < points.size() * 0.05, "ces formes suivent son corps (%d points sur %d dépassent)" % [out, points.size()])
+
+
+## Le bouton gardé sur sa butte ne creuse pas le sol d'à côté quand le regard y glisse.
+func _held_on_mound(game: Node) -> void:
+	var hand: BlockInteraction = game.local_player.interaction
+	game.hud.close_everything()
+	var t0 := Time.get_ticks_msec()
+	while not game.local_player.takes_game_input() and Time.get_ticks_msec() - t0 < 20000:
+		await t.physics_frame
+		game.hud.close_everything()
+	hand.set_physics_process(false)
+	var held := []
+	for on: bool in [false, true]:
+		var press := InputEventAction.new()
+		press.action = "break_block"
+		press.pressed = true
+		hand.aims_great = on
+		hand._held_action = BlockInteraction.HELD_NONE
+		hand._unhandled_input(press)
+		held.append(hand._held_action)
+	hand._held_action = BlockInteraction.HELD_NONE
+	hand.set_physics_process(true)
+	t.check(held == [BlockInteraction.HELD_BREAK, BlockInteraction.HELD_NONE], "le bouton gardé sur sa butte ne creuse rien (%s)" % [held])
 
 
 ## --essai-geant : déposé en forêt, le soir ; il part vers nous.
@@ -895,6 +1021,7 @@ func _test_giant_trial() -> void:
 	var me := server.get_player(WS.SERVER_PEER_ID)
 	t.check(GiantNight.in_forest(server.world.shape, me.position) and not GreatKeeper.is_day(server.world_time), "en forêt, la nuit")
 	t.check(game.great_field.giant != null and server.great_keeper.giant.walk != null, "il marche, et se dessine")
+	await _held_on_mound(game)
 	t._stop_game()
 	t._cleanup_test_world()
 	t.check(GiantTrial.number == 0, "la partie finie, l'essai aussi")

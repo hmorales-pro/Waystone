@@ -6,6 +6,7 @@ render_mode specular_disabled, cull_disabled;
 #define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
 #include "res://client/great/geant_os.gdshaderinc"
+uniform float butte = 0.0; // 1 : la butte où il dort, qui prend en bas l'herbe d'autour
 varying vec3 monde;
 
 const vec3 ECORCE = vec3(0.250, 0.165, 0.105);
@@ -29,15 +30,16 @@ void fragment() {
 	vec3 h = normalize(ge_haut);
 	vec3 p = ge_corps;
 	int genre = int(ge_genre + 0.5);
-	vec4 t = pose(p, h, 0.16);
+	vec4 t = pose(p, h, mix(0.16, 0.08, butte)); // une butte : de larges touches, comme le pré
 	vec4 g = pose(p * vec3(1.0, 0.30, 1.0), h, 0.62); // étiré en hauteur : des fibres
-	vec4 f = pose(p, h, 0.55);
+	vec4 f = pose(p, h, mix(0.55, 0.26, butte));
 	vec3 vert = mix(MOUSSE, MOUSSE_CLAIRE, smoothstep(0.30, 0.80, t.g * 0.40 + f.g * 0.45 + ge_leve.y * 0.20)) * (0.75 + f.b * 0.45);
 	pe_tendre = 0.24;
 	pe_vert = 0.45;
 	pe_feuille = vec4(0.10, 0.14, 0.02, 0.36);
 	pe_touche = (f.g - 0.5) * 0.35 + (t.r - 0.5) * 0.20;
 	vec3 c = vert;
+	float reflet = 0.0;
 	if (genre == 0) {
 		c = mix(ECORCE_OMBRE, ECORCE, smoothstep(0.25, 0.72, g.r * 0.65 + g.b * 0.25 + t.r * 0.15));
 		c = mix(c, c * vec3(1.25, 1.12, 0.95), smoothstep(0.62, 0.80, g.g) * 0.7);
@@ -54,10 +56,17 @@ void fragment() {
 		float bord = smoothstep(0.45, 0.95, length(ge_aux.xy) + (f.g - 0.5) * 0.35);
 		c = mix(vec3(0.010, 0.012, 0.009), MOUSSE * 0.55, bord);
 		pe_feuille = vec4(0.0, 0.0, 0.0, -1.0);
+		reflet = smoothstep(0.34, 0.08, distance(ge_aux.xy, vec2(0.16, 0.22))); // ses lucioles
 	} else if (genre == 4) {
 		c = mix(FEUILLE * 0.6, FEUILLE * 1.5, smoothstep(0.3, 0.75, f.g * 0.6 + t.r * 0.25 + h.y * 0.25));
 	}
+	if (butte > 0.0) {
+		float ton;
+		vec3 pied = pe_herbe(monde.xz, vec4(1.0, 0.0, 0.0, 0.0), ton);
+		c = mix(c, mix(pied, pe_pointe(pied, ton), 0.52), mix(0.30, 1.0, smoothstep(3.6, 0.4, p.y + (t.r - 0.5) * 4.0)));
+	}
 	ALBEDO = c;
+	EMISSION = vec3(1.0, 0.72, 0.34) * reflet * 0.22;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	vec3 nn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);

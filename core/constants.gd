@@ -3349,9 +3349,11 @@ const GREAT_GIANT_PASS_MOST := 60.0
 ## mêmes avant AGAIN secondes. Personne à LEFT blocs depuis un moment : il repart.
 const GREAT_GIANT_NEAR := 12.0
 ## Seulement qui serait alors devant lui, à FACES radians de son cap au plus : son buste et sa
-## tête se tournent jusque-là. Il s'approche tant qu'il en reste à CLOSE blocs.
+## tête se tournent jusque-là. Il s'approche tant qu'il en reste à CLOSE blocs ; à moins de
+## BENEATH, on est entre ses pieds, et ses mains seraient derrière nous.
 const GREAT_GIANT_FACES := 1.25
 const GREAT_GIANT_CLOSE := 6.0
+const GREAT_GIANT_BENEATH := 4.0
 const GREAT_GIANT_STILL := 4.0
 const GREAT_GIANT_STILL_SPEED := 1.0
 const GREAT_GIANT_WELCOME := 120.0

@@ -100,6 +100,7 @@ func dress(allure: Allure, level: String) -> void:
 		_rows[i * 3 + 1].y = 1.0
 		_rows[i * 3 + 2].z = 1.0
 	still.set_shader_parameter("os", _rows)
+	still.set_shader_parameter("butte", 1.0)
 	mound.material_override = still
 	mound.mesh = _meshes[["butte", FINE[level]]]
 	_swarm = ShaderMaterial.new()

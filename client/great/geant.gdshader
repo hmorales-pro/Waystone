@@ -17,4 +17,7 @@ void fragment() {
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	if (genre == 3) { // ses lucioles, dans ses yeux
+		EMISSION = vec3(1.0, 0.72, 0.34) * smoothstep(0.34, 0.08, distance(ge_aux.xy, vec2(0.16, 0.22))) * 0.22;
+	}
 }

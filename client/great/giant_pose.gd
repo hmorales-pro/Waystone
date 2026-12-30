@@ -16,6 +16,7 @@ const ARM_LOW := 3.5
 const HIP_JOINT := Vector3(0.80, -0.2, 0.25)
 const SHOULDER := Vector3(2.0, 1.45, -0.95)
 const NECK := Vector3(0, 0.95, -2.0)
+const TURN := 0.7 # part de son regard que prend son buste, penché
 
 var feet: Array[Transform3D] = [Transform3D(Basis.IDENTITY, Vector3(-1, 0, 0)), Transform3D(Basis.IDENTITY, Vector3(1, 0, 0))]
 var hips := Vector3(0, HIP, 0)
@@ -26,6 +27,8 @@ var head := Vector3.ZERO
 var wrists: Array[Vector3] = [Vector3(-2.9, HIP - 4.6, -1.0), Vector3(2.9, HIP - 4.6, -1.0)]
 var cupped := 0.0
 var cup_tilt := 0.0
+var cup_yaw := 0.0
+var bent := 0.0 # penché, ses genoux s'écartent : on voit son visage entre eux
 
 
 ## Pose de fabrication (GiantMesh) : debout, les bras le long du corps.
@@ -34,7 +37,7 @@ static func rest() -> GiantPose:
 
 
 ## `bow` : 0 il marche, 1 il se penche ; `clock` : pour son souffle ; `look` : lacet et
-## tangage de la tête.
+## tangage de la tête. Penché, son buste et ses mains prennent une part du lacet, TURN.
 static func walking(walk: GiantWalk, m: GiantWalk.Moment, clock: float, bow := 0.0, look := Vector2.ZERO) -> GiantPose:
 	var p := GiantPose.new()
 	var body := walk.body(m)
@@ -62,17 +65,21 @@ static func walking(walk: GiantWalk, m: GiantWalk.Moment, clock: float, bow := 0
 		var joint := Vector2(p.hips.x + HIP_JOINT.x * (f * 2 - 1) - p.feet[f].origin.x, p.hips.z + HIP_JOINT.z - p.feet[f].origin.z)
 		var most := p.feet[f].origin.y + ANKLE - HIP_JOINT.y + sqrt(maxf(pow(LEG_UP + LEG_LOW - 0.12, 2) - joint.length_squared(), 1.0))
 		p.hips.y = minf(p.hips.y, most)
-	p.pelvis = Vector3(-0.10 * bow, side * 0.17 * turn, -side * 0.055 * pass_)
-	p.chest = Vector3(-0.05 - 0.05 * settle - 0.42 * bow + breath * 0.012, -side * 0.15 * cos(PI * (t - 0.05)), side * 0.075 * sin(PI * (t - 0.08)))
-	p.head = Vector3(0.05 * cos(TAU * (t - 0.16)) + 0.62 * bow + look.y, look.x + side * 0.05 * turn, -side * 0.05 * pass_)
+	var twist := look.x * bow * TURN
+	p.pelvis = Vector3(-0.10 * bow, side * 0.17 * turn + twist * 0.4, -side * 0.055 * pass_)
+	p.chest = Vector3(-0.05 - 0.05 * settle - 0.42 * bow + breath * 0.012, -side * 0.15 * cos(PI * (t - 0.05)) + twist, side * 0.075 * sin(PI * (t - 0.08)))
+	p.head = Vector3(0.05 * cos(TAU * (t - 0.16)) + 0.62 * bow + look.y, look.x - twist + side * 0.05 * turn, -side * 0.05 * pass_)
 	# Les mains portent les lucioles : elles suivent avec un peu de retard, sans rien renverser.
 	var y := p.hips.y - 0.95 + 0.16 * cos(TAU * (t - 0.18))
 	var hold := Vector3(side * 0.30 * sin(PI * (t - 0.1)), y, -4.3 + 0.12 * sin(TAU * t))
 	hold = hold.lerp(Vector3(0, 1.75 + breath * 0.05, -5.0), bow)
+	var around := Vector3(p.hips.x, 0, p.hips.z) # ses bras tournent avec son buste
+	p.bent = bow
 	p.cupped = 1.0
 	p.cup_tilt = 0.10 - 0.05 * bow
 	for f in 2:
-		p.wrists[f] = hold + Vector3((f * 2 - 1) * (1.16 + 0.12 * bow), 0, 0.55)
+		p.wrists[f] = around + (hold + Vector3((f * 2 - 1) * (1.16 + 0.12 * bow), 0, 0.55) - around).rotated(Vector3.UP, twist)
+	p.cup_yaw = twist
 	return p
 
 
@@ -106,12 +113,12 @@ func bones() -> Array[Transform3D]:
 		var joint := hip * (HIP_JOINT * Vector3(s, 1, 1))
 		var ankle := feet[f] * Vector3(0, ANKLE, 0)
 		var ahead := -feet[f].basis.z
-		ahead = (Vector3(ahead.x, 0, ahead.z).normalized() * 0.25 - hip.basis.z).normalized() + Vector3(s * 0.06, 0, 0)
+		ahead = (Vector3(ahead.x, 0, ahead.z).normalized() * 0.25 - hip.basis.z).normalized() + hip.basis.x * s * lerpf(0.06, 0.8, bent)
 		_limb(out, THIGH + f * 3, joint, ankle, LEG_UP, LEG_LOW, ahead)
 		out[FOOT + f * 3] = feet[f]
 		var shoulder := up * (SHOULDER * Vector3(s, 1, 1))
 		_limb(out, ARM + f * 3, shoulder, wrists[f], ARM_UP, ARM_LOW, Vector3(s * 1.2, -0.45, -0.1), true)
-		out[HAND + f * 3] = Transform3D(Basis(Vector3.UP, s * 0.98 * cupped) * Basis(Vector3.RIGHT, cup_tilt), wrists[f])
+		out[HAND + f * 3] = Transform3D(Basis(Vector3.UP, s * 0.98 * cupped + cup_yaw) * Basis(Vector3.RIGHT, cup_tilt), wrists[f])
 	return out
 
 
@@ -152,7 +159,7 @@ static func ray(shapes: Array[Array], from: Vector3, dir: Vector3, length: float
 
 ## Entre les deux mains : là où se tiennent les lucioles.
 func cup() -> Vector3:
-	return (wrists[0] + wrists[1]) * 0.5 + Vector3(0, 0.55, -0.6)
+	return (wrists[0] + wrists[1]) * 0.5 + Vector3(0, 0.55, -0.6).rotated(Vector3.UP, cup_yaw)
 
 
 ## Deux os de `a` à `b`, pliés vers `pole` ; l'axe y de chacun remonte vers son départ, son

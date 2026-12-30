@@ -21,9 +21,6 @@ const HIGH := 1.7
 const SLOWS := 0.35
 const BOW := 4.4
 const SIT := 9.0
-## Penché, là où il tend ses mains, à peu près, dans son repère (body) : qui voit ce point le
-## voit.
-const OFFERED := Vector3(0, 4.0, -2.0)
 
 ## Où se posent les pieds (sol montré), pair : le gauche.
 var points := PackedVector3Array()
