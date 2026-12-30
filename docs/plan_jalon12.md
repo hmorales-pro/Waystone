@@ -14,11 +14,12 @@ sait déjà, et rien de nouveau sur le réseau.**
 Ce qui suit l'emporte sur le reste du plan, écrit avant le radeau habité, les pierres de
 passage, l'arbre qui tombe, la nage et la terre ronde.
 
-- **Fait** : 101 sons calculés (`content/waystone/sons.json`, `client/sound/`), banque
+- **Fait** : 105 sons calculés (`content/waystone/sons.json`, `client/sound/`), banque
   gardée dans `user://cache/sons.bin`, bus, écran « Son » (menu et pause), pas, nage,
   plongée, se hisser, prendre et poser à terre comme à bord, l'arbre du premier coup à la
   chute, vent, feuillage, mer, nuit, sous l'eau, sous terre, feux, radeaux, pierres
-  endormies, rallumées et leur allumage, voix des bêtes, carnet, sac, photo.
+  endormies, rallumées et leur allumage, voix des bêtes, pas du géant de mousse, carnet, sac,
+  photo.
 - **Autrement que prévu** : les sons se calculent dans un fil à eux (`SoundKeeper`), pas dans
   la file du moteur (§4.3) : elle retiendrait le jeu, à l'entrée d'un monde comme à la
   fermeture ; aucun son n'est envoyé ni décidé par le serveur (protocole

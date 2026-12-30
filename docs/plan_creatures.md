@@ -418,7 +418,7 @@ Une vue du style peint en qualité moyenne fait aujourd'hui 249 000 à 320 000 t
 - Pourquoi 1 000 à 1 200 : 26 blocs d'envergure font 28 pixels à 600 blocs, 17 à 1 000, 14 à 1 200, sur 1080 lignes, avec le champ de vision du jeu (80°, [LU] `client/player.tscn:19`). Dans la brume peinte, il reste 21 % de contraste à 1 000 blocs et 4 % à 1 500 : plus loin ne servirait à rien [CALCULÉ].
 - La **tache peinte** est aussi le repli de toutes les qualités si la vraie ombre ne porte pas assez loin (96 blocs en moyenne, [LU] `core/constants.gd:1613-1651`).
 - Les nouvelles clés vont dans `WS.QUALITY_PRESETS`, dans les trois réglages, ordonnées en coût et testées.
-- Sons : aucun n'est nécessaire. Si le jalon 12 est fait, quatre sons, à déclarer dans son registre : souffle du dragon, son grondement, eau contre la coque, pas du géant.
+- Sons : aucun n'est nécessaire. Fait : le pas du géant (`waystone:giant.…`, §9). Restent trois sons, à déclarer dans `content/waystone/sons.json` : souffle du dragon, son grondement, eau contre la coque.
 - Style « blocs » (moteur Compatibility) : 40 boîtes par créature, mêmes règles.
 
 ---
@@ -571,6 +571,7 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 - arrivé à son but avant l'aube, il repart ailleurs ; à l'aube, il s'assied à plus de 8 blocs de tous si une place se trouve dans ses six prochains pas ;
 - la mousse le recouvre : une butte que rien ne distingue. **Elle arrête le joueur**, chez lui seulement, à flanc droit, comme un rocher de filon ; debout, il n'arrête personne ;
 - ses lucioles (`essaim.gdshader`) tournent autour des quatre plus proches au plus.
+- son pas s'entend (`client/sound/giant_sounds.gd`, chez chacun, sans message) : grave et mou, là où le pied se pose, jusqu'à 80 blocs, où il se devine à peine ; de près, les feuilles se referment derrière lui ; le bois ploie quand il se penche ou se relève, la mousse se tasse quand il s'assied. Aucune voix, et ses lucioles se taisent.
 
 Reste : les feuilles ne s'écartent pas sur son passage. Pas vérifié : la fluidité sur un vrai ordinateur, deux vrais ordinateurs, le moteur Compatibility.
 

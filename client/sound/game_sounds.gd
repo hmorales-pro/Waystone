@@ -16,6 +16,7 @@ var blocks: BlockSounds
 var ambience: Ambience
 var stones: StoneChant
 var beasts: BeastVoices
+var giant: GiantSounds
 var ui: UiSounds
 var _refused_ms := -REFUSE_MS
 var _crafting_ms := -CRAFT_MS
@@ -61,6 +62,10 @@ func begin(player: Player) -> void:
 	beasts.field = field
 	beasts.game = game
 	add_child(beasts)
+	giant = GiantSounds.new()
+	giant.field = field
+	giant.game = game
+	add_child(giant)
 	player.interaction.selection_changed.connect(func(_slot: int) -> void: ui.say("select"))
 	player.interaction.refused.connect(func(_text: String) -> void: refuse())
 	player.interaction.action_sent.connect(own_gesture)

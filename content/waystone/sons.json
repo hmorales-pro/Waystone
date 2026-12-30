@@ -314,6 +314,21 @@
   {"kind": "noise", "at": 0.36, "band": [220, 1400], "attack": 0.03, "decay": 0.09, "amp": 0.45},
   {"kind": "noise", "at": 0.48, "band": [220, 1300], "attack": 0.03, "decay": 0.1, "amp": 0.3}]},
 
+"waystone:giant.step": {"title": "Pas du géant de mousse", "bus": "betes", "variants": 5, "dur": 1.1, "rate": 16000, "peak": -9, "range": 120, "unit": 24, "soft": 1500, "space": 0.1, "seen": "bete", "layers": [
+  {"kind": "tone", "notes": [[0, 104, 62, 0.62, 1]], "partials": [1, 0.55, 0.2], "attack": 0.075, "release": 0.8, "amp": 0.75},
+  {"kind": "noise", "band": [80, 380], "attack": 0.085, "hold": 0.05, "decay": 0.42, "amp": 1.0},
+  {"kind": "noise", "at": 0.06, "band": [300, 1100], "attack": 0.13, "hold": 0.04, "decay": 0.4, "crunch": [30, 0.6], "amp": 0.3}]},
+"waystone:giant.leaves": {"title": "Les feuilles derrière le géant", "bus": "betes", "variants": 4, "dur": 1.9, "peak": -18, "range": 34, "unit": 7, "soft": 3200, "seen": "bete", "layers": [
+  {"kind": "noise", "at": 0.35, "band": [450, 2400], "attack": 0.35, "hold": 0.08, "decay": 0.75, "crunch": [28, 0.75], "amp": 1.0},
+  {"kind": "grains", "at": 0.5, "n": 16, "hz": [900, 2600], "len": 0.009, "spread": 0.9, "amp": 0.25}]},
+"waystone:giant.bow": {"title": "Le géant se penche, ou se relève", "bus": "betes", "variants": 3, "dur": 4.0, "rate": 16000, "peak": -17, "range": 40, "unit": 9, "soft": 1800, "space": 0.2, "seen": "bete", "layers": [
+  {"kind": "noise", "band": [260, 900], "band_to": [180, 1500], "attack": 1.6, "hold": 0.4, "decay": 1.5, "crunch": [20, 0.5], "amp": 1.0},
+  {"kind": "creak", "at": 0.5, "hold": 2.3, "hz": [104, 188, 310], "decays": [0.1, 0.07, 0.04], "rates": [4, 9], "glide": 0.92, "strike": 0.005, "amp": 0.5}]},
+"waystone:giant.sit": {"title": "Le géant s'assied, la mousse le couvre", "bus": "betes", "variants": 2, "dur": 6.0, "rate": 16000, "peak": -14, "range": 64, "unit": 11, "soft": 1700, "space": 0.15, "seen": "bete", "layers": [
+  {"kind": "noise", "band": [140, 800], "band_to": [70, 320], "attack": 2.2, "hold": 1.0, "decay": 2.4, "crunch": [12, 0.5], "amp": 1.0},
+  {"kind": "noise", "at": 0.6, "band": [350, 1700], "attack": 1.7, "hold": 0.8, "decay": 2.0, "crunch": [26, 0.8], "amp": 0.4},
+  {"kind": "tone", "at": 2.9, "notes": [[0, 92, 56, 1.1, 1]], "partials": [1, 0.5, 0.2], "attack": 0.25, "release": 0.75, "amp": 0.55}]},
+
 "waystone:ui.click": {"title": "Bouton", "bus": "interface", "variants": 3, "dur": 0.12, "peak": -14, "soft": 3000, "layers": [
   {"kind": "modes", "hz": [390, 655, 1060], "decays": [0.06, 0.04, 0.025], "amps": [1, 0.5, 0.2], "strike": 0.003, "amp": 1}]},
 "waystone:ui.select": {"title": "Changer de place dans la barre", "bus": "interface", "variants": 4, "dur": 0.08, "peak": -20, "soft": 2600, "layers": [

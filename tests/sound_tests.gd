@@ -23,6 +23,8 @@ func run() -> void:
 	await t._test_async("son : au premier lancement, le jeu avance et se ferme pendant le calcul ; la fenêtre revenue, il s'entend", _test_launch)
 	t._test("son : l'air de chaque contrée, le jour, la nuit, dessous", _test_air)
 	t._test("son : la voix d'une bête, jamais un cri", _test_beasts)
+	t._test("son : le pas du géant de mousse, un par pied posé, jamais deux", _test_giant)
+	t._test("son : le géant de mousse, grave et doux, il ne fait pas sursauter", _test_giant_soft)
 	t._test("son : les pierres chantent de plus en plus", _test_stones)
 	t._test("son : prendre, poser, une couronne qui part, un refus", _test_blocks)
 	await t._test_async("son : l'écran « Son », au clavier et à la souris", _test_panel)
@@ -193,6 +195,106 @@ func _test_beasts() -> void:
 	t.check(BeastVoices.on_change({}, AnimalBrain.Activity.HAPPY) == _key("voice.happy"), "contente, cela s'entend")
 
 
+## Ce que l'on entend d'une marche, image par image : [clé, place, heure]. `change` la refait
+## à chaque image, comme un message du serveur.
+func _listen(g: GiantSounds, walk: GiantWalk, from: float, to: float, change := Callable()) -> Array:
+	var out := []
+	for k in ceili((to - from) / 0.05):
+		var clock := from + k * 0.05
+		g.follow(change.call(walk, clock) if change.is_valid() else walk, clock)
+		for h: Array in g.field.heard:
+			out.append([h[0], h[1], clock])
+		g.field.heard.clear()
+		g.field._recent.clear() # un pas dit deux fois ne se cache pas là
+	return out
+
+
+func _only(heard: Array, what: String) -> Array:
+	return heard.filter(func(h: Array) -> bool: return h[0] == _key("giant." + what))
+
+
+func _giant_ear() -> GiantSounds:
+	var g := GiantSounds.new()
+	g.field = SoundField.new()
+	return g
+
+
+func _drop_ear(g: GiantSounds) -> void:
+	g.field.free()
+	g.free()
+
+
+func _test_giant() -> void:
+	var line := PackedVector3Array()
+	for i in 9:
+		line.append(Vector3(600, 70, 600 - 6 * i))
+	var walk := GiantWalk.make(line, 100.0, {4: 20.0}, {6: 5.0}) # un arrêt, un pied qu'il garde en l'air
+	var g := _giant_ear()
+	var all := _listen(g, walk, 99.0, 100.0 + walk.duration + 20.0)
+	var steps := _only(all, "step")
+	t.check(steps.size() == walk.steps() and _only(all, "leaves").size() == steps.size(), "un pas à chaque pied posé, des feuilles à chaque pas (%d pour %d)" % [steps.size(), walk.steps()])
+	for i in steps.size():
+		var on := false
+		for f: Dictionary in walk.feet(walk.moment(steps[i][2])):
+			on = on or f["pos"] == steps[i][1] and f["air"] < 0.001
+		var before := true
+		for f: Dictionary in walk.feet(walk.moment(steps[i][2] - 0.1)):
+			before = before and f["pos"] != steps[i][1]
+		t.check(on and before and steps[i][1] == walk.spot(i + 2), "pas %d : là où le pied se pose, à l'instant où il se pose" % (i + 1))
+	var order := all.filter(func(h: Array) -> bool: return h[0] != _key("giant.leaves")).map(func(h: Array) -> String: return h[0].get_slice(".", 1))
+	t.check(order == ["step", "step", "step", "bow", "step", "step", "step", "step", "sit"], "il s'arrête et se penche, repart, s'assied (%s)" % [order])
+	t.check(all.all(func(h: Array) -> bool: return h[0].begins_with(_key("giant."))), "jamais une voix")
+	# Sa marche refaite à chaque image, plus longue, avec un arrêt de plus : aucun pas n'y gagne.
+	_drop_ear(g)
+	g = _giant_ear()
+	var longer := func(w: GiantWalk, clock: float) -> GiantWalk:
+		var now := GiantWalk.from_network(w.to_network())
+		if clock > 117.0:
+			now.halts[4] = 20.0
+		if clock < 130.0:
+			now.points = now.points.slice(0, 7)
+		now.count()
+		return now
+	var again := _listen(g, GiantWalk.make(line, 100.0, {}, {6: 5.0}), 99.0, 100.0 + walk.duration + 20.0, longer)
+	t.check(again == all, "sa marche change à chaque image : les mêmes sons, aux mêmes instants (%d, %d)" % [again.size(), all.size()])
+	# On arrive au milieu, l'horloge saute : rien de ce qu'on a manqué.
+	_drop_ear(g)
+	g = _giant_ear()
+	var late := _listen(g, walk, 109.0, 116.0)
+	t.check(_only(late, "step").size() == 1 and late[0][2] > 111.0, "arrivé au deuxième pas : le suivant seulement (%s)" % [late])
+	t.check(_listen(g, walk, 126.0, 127.0).is_empty(), "l'horloge saute en plein arrêt : rien")
+	t.check(_listen(g, walk, 100.0 + walk.duration + 30.0, 100.0 + walk.duration + 31.0).is_empty(), "arrivé devant sa butte : rien")
+	t.check(_listen(g, null, 300.0, 301.0).is_empty(), "il n'est pas là : rien")
+	# La nuit d'après, il se relève de là : ses points n'ont plus le même rang.
+	var up := GiantWalk.make(line, 400.0, {1: GiantWalk.SIT}, {}, 1)
+	order = _listen(g, up, 400.0, 422.0).map(func(h: Array) -> String: return h[0].get_slice(".", 1))
+	t.check(order == ["bow", "step", "leaves", "step", "leaves"], "il se relève, puis marche (%s)" % [order])
+	_drop_ear(g)
+
+
+## Grave, et sans rien de brusque ; son pas s'entend d'aussi loin que le jeu le dit.
+func _test_giant_soft() -> void:
+	var sounds := SoundCatalog.shared().sounds
+	t.check(["step", "leaves", "bow", "sit"].all(func(k: String) -> bool: return sounds.has(_key("giant." + k))), "ses quatre sons")
+	for key in SoundCatalog.shared().family("giant."):
+		var def: Dictionary = sounds[key]
+		for v: int in def["variants"]:
+			var s := SoundSynth.render(def, key, v)
+			var top := 0.0
+			for i in int(def["rate"] * 0.02):
+				top = maxf(top, absf(s[i]))
+			t.check(top < 0.3 * SoundSynth.PEAK, "%s %d : il monte, il ne claque pas (%.2f)" % [key, v, top])
+			if key == _key("giant.step"):
+				var all := 0.0
+				var turns := 0.0
+				for i in range(1, s.size()):
+					all += s[i] * s[i]
+					turns += pow(s[i] - s[i - 1], 2)
+				var hz: float = sqrt(turns / all) * def["rate"] / TAU
+				t.check(hz < 320.0, "%s %d : grave (%.0f Hz)" % [key, v, hz])
+	t.check(sounds.get(_key("giant.step"), {"range": 0.0})["range"] > WS.GREAT_GIANT_HEARD, "« Un pas lourd, entre les arbres » : on l'entend de là")
+
+
 func _test_stones() -> void:
 	for biome: String in ["mountains", "forest", "marsh", "plains", "beach"]:
 		t.check(SoundCatalog.shared().has(_key("stone." + biome)) and StoneChant.key_of("waystone:" + biome, true) == _key("stone." + biome), "%s a sa note" % biome)
@@ -293,6 +395,21 @@ func _test_play() -> void:
 	await _walk(player, 90)
 	var steps := f.keys_heard("step.")
 	t.check(steps.size() >= 2 and steps.size() <= 8, "marcher : quelques pas (%s)" % [steps])
+	# Le géant de mousse n'est pas là ; il passe à vingt blocs, un pied va se poser.
+	t.check(game.great_field == null and f.keys_heard("giant.").is_empty(), "pas de géant, pas un bruit de lui")
+	var line := PackedVector3Array()
+	for i in 6:
+		line.append(player.global_position + Vector3(20, 0, 12 - 6 * i))
+	game.great_field = GreatField.new()
+	game.great_field.world = world
+	game.great_field.player = player
+	game.add_child(game.great_field)
+	game.great_field.receive({"key": GreatBeasts.GIANT, "clock": 50.0 + WS.GREAT_GIANT_STEP * 0.75, "activity": GreatRoute.Activity.MOVING,
+		"route": GreatRoute.standing(line[5]).to_network(), "walk": GiantWalk.make(line, 50.0).to_network()})
+	await t.create_timer(1.6).timeout
+	t.check(f.keys_heard("giant.") == ([_key("giant.step"), _key("giant.leaves")] as Array[String]), "il passe : un pas, des feuilles (%s)" % [f.keys_heard("giant.")])
+	game.great_field.free()
+	game.great_field = null
 	# Un sol à soi : chaque matière s'entend.
 	var floor_at := Vector3i(player.global_position.floor()) + Vector3i(0, 12, 0)
 	for x in range(-1, 2):
