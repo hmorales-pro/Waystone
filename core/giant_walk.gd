@@ -231,7 +231,7 @@ func feet(m: Moment) -> Array[Dictionary]:
 	pos = pos.lerp(from if u < 0.5 else to, ends)
 	var air := sin(PI * pow(k, 0.85))
 	pos.y = lerpf(from.y, to.y, smoothstep(0.1, 0.75, k)) + air * HIGH
-	pos.y = maxf(pos.y, lerpf(from.y, by.y + 0.9, clampf(k * 2.6, 0.0, 1.0)) if k < 0.5 else 0.0)
+	pos.y = maxf(pos.y, lerpf(from.y if k < 0.5 else to.y, by.y + 0.9, clampf(minf(k, 1.0 - k) * 2.6, 0.0, 1.0)))
 	out[(i + 1) % 2] = {"pos": pos, "yaw": lerp_angle(spot_yaw(maxi(i - 1, 0)), spot_yaw(next), smoothstep(0.2, 0.9, k)),
 		"air": air, "t": k}
 	return out

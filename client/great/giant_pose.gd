@@ -58,7 +58,7 @@ static func walking(walk: GiantWalk, m: GiantWalk.Moment, clock: float, bow := 0
 		p.feet[f] = into * at
 	# Le poids passe d'une jambe à l'autre : il monte en passant, se tasse en se posant.
 	var settle := cos(TAU * (t - 0.04))
-	p.hips = Vector3(side * 0.28 * pass_, HIP - 0.12 - 0.30 * settle + breath * 0.05, 0.15 * turn)
+	p.hips = Vector3(side * 0.28 * pass_, HIP - 0.12 - 0.30 * settle + breath * 0.05, 0.15 * cos(TAU * t))
 	p.hips.y = lerpf(p.hips.y, 5.9 + breath * 0.05, bow)
 	p.hips.z += 0.7 * bow
 	for f in 2: # jamais plus haut que ses jambes ne l'y portent

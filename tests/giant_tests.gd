@@ -71,6 +71,16 @@ func _test_walk() -> void:
 	t.check(fast < 1.8, "il ne saute pas (%.2f blocs/s au plus)" % fast)
 	t.check(turned < 1.0, "il tourne en douceur (%.2f radian/s)" % turned)
 	t.check(legs < 8.0, "ses pieds non plus ne sautent pas (%.2f blocs/s)" % legs)
+	# Une bosse, un creux : il lève le pied par-dessus et le repose, sans le laisser tomber.
+	var hilly := _line(8)
+	hilly[3].y += 3.5
+	hilly[5].y -= 3.0
+	var over := GiantWalk.make(hilly, 0.0)
+	var drop := 0.0
+	for k in 36 * 60:
+		for f in 2:
+			drop = maxf(drop, absf(over.feet(over.moment((k + 1) / 60.0))[f]["pos"].y - over.feet(over.moment(k / 60.0))[f]["pos"].y))
+	t.check(drop < 0.15, "un pied ne tombe pas d'un coup derrière une bosse (%.2f bloc en une image)" % drop)
 	t.check(before.origin.distance_to(walk.points[8].lerp(walk.points[9], 0.5)) < 0.1 and walk.is_over(148.1), "il arrive au bout")
 
 
@@ -1047,6 +1057,22 @@ func _test_giant_view() -> void:
 				jump = maxf(jump, now[i].origin.distance_to(before[i].origin))
 		before = now
 	t.check(jump < 0.75, "aucun os ne saute (%.2f bloc en un dixième de seconde)" % jump)
+	# À chaque changement de pas, et d'un pas à un arrêt : une milliseconde avant et après.
+	jump = 0.0
+	var worst := []
+	walk = GiantWalk.make(_line(9, 5), 10.0, {3: 20.0, 8: 6.0}, {5: 2.0}, 0, {3: Vector3(0.4, GiantWalk.TURNS, 0.0)})
+	for i in range(1, 9):
+		for at: float in [walk.begins(i), walk.begins(i) - float(walk.halts.get(i, 0.0)), walk.duration + 10.0]:
+			var two: Array[Array] = []
+			for clock: float in [at - 0.001, at + 0.001]:
+				var m := walk.moment(clock)
+				two.append(GiantPose.living(walk, m, clock).bones().map(func(b: Transform3D) -> Vector3: return walk.body(m) * b.origin))
+			for k in two[0].size():
+				if (two[0][k] as Vector3).distance_to(two[1][k]) > jump:
+					jump = (two[0][k] as Vector3).distance_to(two[1][k])
+					worst = [k, i, at]
+	t.check(jump < 0.06, "ni d'un pas au suivant (%.3f : os, pas, heure %s)" % [jump, worst])
+	walk = GiantWalk.make(_line(8), 10.0, {3: 20.0})
 	var seated := GiantPose.living(walk, walk.moment(200.0), 200.0)
 	t.check(seated.hips.y < 2.5 and seated.bones()[GiantPose.HEAD].origin.y < 5.5, "assis, il est bas (tête à %.1f)" % seated.bones()[GiantPose.HEAD].origin.y)
 	var field := GreatField.new()
