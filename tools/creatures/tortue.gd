@@ -19,8 +19,9 @@ const TORTUE := {
 	"route": [Vector3(12, 6.0, 44), Vector3(-1, 0.4, 8), 46.0, 0.42, 1.0, 1.0, 0.0, false],
 	"route_devant": [Vector3(15, 3.2, -25), Vector3(-1, 0.8, 2), 50.0, 0.68, 1.0, 1.0, 0.0, false],
 	"route_haut": [Vector3(-14, 26, 14), Vector3(0, 0, 9), 52.0, 0.45, 1.0, 1.0, 0.0, false],
-	"quai": [Vector3(17, 3.4, -13), Vector3(3.5, 0.8, -1), 52.0, 0.42, 1.0, 0.0, 1.0, true],
-	"quai_dessus": [Vector3(13.6, 3.0, -3.0), Vector3(3.0, 1.0, -1.6), 66.0, 0.42, 1.0, 0.0, 1.0, false],
+	"quai": [Vector3(20, 4.2, -14), Vector3(6.5, 0.6, -1), 52.0, 0.42, 1.0, 0.0, 1.0, true],
+	"quai_dessus": [Vector3(13.6, 2.3, -2.0), Vector3(3.0, 1.0, -1.6), 66.0, 0.42, 1.0, 0.0, 1.0, false],
+	"quai_bas": [Vector3(17, -2.6, -9), Vector3(8.5, 0.2, -2), 66.0, 0.42, 1.0, 0.0, 1.0, false],
 	"dessous": [Vector3(11, -5.4, -11), Vector3(0, -0.6, 0), 66.0, 0.42, 1.0, 1.0, 0.0, false],
 	"dessous_pres": [Vector3(1.5, -6.2, 5.0), Vector3(0, -1.2, -1.5), 72.0, 0.42, 1.0, 0.0, 0.0, false],
 	"soir": [Vector3(-20, 2.6, -18), Vector3(0, 1.2, 1), 48.0, 0.72, 1.0, 0.0, 0.0, false],
@@ -108,6 +109,10 @@ func photo(nom: String, oeil: Vector3, vers: Vector3, champ: float, heure: float
 		game.remote_players[id].visible = v[7]
 	if v[7] and _gens.is_empty():
 		passeur("Mael", _la.origin.x, _la.origin.z, _la.origin + _la.basis * Vector3(0, 2, -10), "", Blocks.AIR, WS.SEA_LEVEL + 2.4)
+	if moment.side != 0 and not game.rafts.has(902): # arrêté contre son contour
+		var bord := _la * Vector3(GreatShape.OUTLINE[2].x + WS.RAFT_WIDTH * 0.5, 0, -2.3)
+		radeau(902, bord.x, bord.z, _la.basis.get_euler().y)
+	acteur.rafts = game.rafts
 	await super(nom, _la * (v[0] as Vector3), _la * (v[1] as Vector3), v[2], v[3])
 	if film == nom:
 		await _filmer(nom, v)

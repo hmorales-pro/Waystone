@@ -3,7 +3,7 @@
 #include "res://client/great/tortue_os.gdshaderinc"
 uniform float avance = 0.0; // 0 à l'arrêt, 1 en route
 uniform float fremit = 0.0; // elle va s'éveiller : l'eau tremble autour d'elle
-uniform float quai = 0.0; // sa nageoire posée sur l'eau : le côté, et combien
+uniform float quai = 0.0; // sa nageoire tendue au-dessus de l'eau : le côté, et combien
 varying vec2 fr_l;
 varying float fr_taille;
 varying flat float fr_un;
@@ -38,14 +38,14 @@ float fr_ecume(vec2 l, float d, float t, float fin, float touche, float monte) {
 	// L'eau frémit : des ronds serrés qui partent d'elle.
 	float ronds = sin(d * 5.2 - t * 7.0 + grain * 1.6) * (1.0 - smoothstep(0.5, 5.5, d)) * fremit;
 	e = max(e, 0.75 * smoothstep(0.52, 0.80, ronds + (touche - 0.5) * 0.7));
-	if (abs(quai) > 0.5 && fr_un < 0.5) { // GreatShape.QUAY
-		vec2 v = l - vec2(8.1 * sign(quai), -2.3);
-		vec2 b = vec2(4.08, 2.38);
-		float u = max(v.x * sign(quai) / b.x, 0.0);
-		v.y -= 0.15 * u * u;
-		float q = max(length(v / b), 0.001);
-		float n = (q - 1.0) * length(v) / q;
-		e = max(e, (1.0 - smoothstep(0.10 + grain * 0.2, 0.17 + grain * 0.2, n)) * smoothstep(0.5, 1.0, abs(quai)));
-	}
 	return clamp(e, 0.0, 1.0) * step(-0.6, d);
+}
+
+// Sous sa nageoire tendue (GreatShape.QUAY), l'eau est à l'ombre : 0 à 1.
+float fr_quai(vec2 l) {
+	if (fr_un > 0.5) {
+		return 0.0;
+	}
+	vec2 v = (l - vec2(8.5 * sign(quai), -2.3)) / vec2(4.5, 2.4);
+	return smoothstep(1.12, 0.85, length(v)) * smoothstep(0.55, 1.0, abs(quai));
 }

@@ -229,7 +229,7 @@ func _test_shape() -> void:
 	# Elle flotte : gardée jusqu'à son ventre, pas au-dessous ; et sa nageoire posée porte.
 	t.check(GreatShape.keeps(asleep, place, Vector3i(700, 88, 640)) and not GreatShape.keeps(asleep, place, Vector3i(700, 86, 640)), "sans sol sous elle, jusqu'à son ventre")
 	for side: int in [-1, 1]:
-		t.check(GreatShape.top(GreatShape.turtle(side), side * 9.5, -2.3) > 0.4 and GreatShape.top(GreatShape.turtle(side), side * -9.5, -2.3) == -INF, "sa nageoire en quai, de ce côté seulement (%d)" % side)
+		t.check(GreatShape.top(GreatShape.turtle(side), side * 9.5, -2.3) > 1.0 and GreatShape.top(GreatShape.turtle(side), side * -9.5, -2.3) == -INF, "sa nageoire en quai, de ce côté seulement (%d)" % side)
 	t.check(GreatShape.turtle(0) == asleep, "sans quai, son dos seul")
 
 

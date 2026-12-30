@@ -10,8 +10,12 @@ extends RefCounted
 ## La mère endormie : une boule aplatie, [milieu, demi-tailles, demi-hauteur du dessous].
 ## Son dessin (TurtleMesh) part de ces nombres : on marche sur ce que l'on voit.
 const TURTLE := [[Vector3(0.0, -0.3, 0.0), Vector3(6.0, 2.7, 7.6), 2.2]]
-## Sa nageoire droite posée en quai : large, plate, au ras du pont d'un radeau.
-const QUAY := [Vector3(8.1, 0.05, -2.3), Vector3(4.1, 0.65, 2.4), 0.45]
+## Sa nageoire droite tendue en quai : large, plate dessous, juste au-dessus des planches d'un
+## radeau arrêté contre OUTLINE (WS.RAFT_DECK_HEIGHT - WS.RAFT_DRAFT au-dessus de l'eau).
+const QUAY := [Vector3(8.5, 0.76, -2.3), Vector3(4.5, 0.42, 2.4), 0.04]
+## Ce qu'elle prend sur l'eau, vue de dessus : dos, tête où qu'elle regarde, nageoires en nage
+## (testé sur ses poses) ; la moitié droite, de l'avant à l'arrière.
+const OUTLINE: Array[Vector2] = [Vector2(3.0, -13.0), Vector2(11.4, -8.0), Vector2(11.6, 3.0), Vector2(6.5, 9.4)]
 ## Points d'un contour, pour les collisions : tours, et rangs au-dessus et au-dessous.
 const HULL_SIDES := 28
 const HULL_UP := 7
@@ -28,6 +32,15 @@ static func turtle(side: int) -> Array:
 	if side == 0:
 		return TURTLE
 	return TURTLE + [[(QUAY[0] as Vector3) * Vector3(signi(side), 1, 1), QUAY[1], QUAY[2]]]
+
+
+## Le contour convexe où aucun radeau n'entre (x, z), dans son repère ; le même endormie, la
+## place de sa tête reste libre. La nageoire en quai le dépasse, quel que soit `_side`.
+static func outline(_side := 0) -> PackedVector2Array:
+	var out := PackedVector2Array(OUTLINE)
+	for i in range(OUTLINE.size() - 1, -1, -1):
+		out.append(OUTLINE[i] * Vector2(-1, 1))
+	return out
 
 
 ## De quoi faire ses collisions : pour chaque boule, les points d'une forme convexe.

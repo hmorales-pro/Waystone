@@ -9,8 +9,8 @@ enum {BODY, NECK, NAPE, HEAD, FIN, TIP, FIN_R, TIP_R, REAR, REAR_R, BONES}
 
 const NECK_AT := Vector3(0, -0.40, -5.2)
 const NECK_LONG := 1.9 # deux fois : la nuque suit le cou
-const FIN_AT := Vector3(4.5, 0.05, -2.3)
-const TIP_AT := Vector3(8.3, 0.05, -2.3)
+const FIN_AT := Vector3(4.5, 0.76, -2.3)
+const TIP_AT := Vector3(8.6, 0.76, -2.3)
 const REAR_AT := Vector3(3.3, -0.85, 5.3)
 const TUCK := 6.7 # ce dont la tête rentre
 const STROKE := 4.6 # blocs qu'elle avance d'un battement au suivant
@@ -71,11 +71,11 @@ func _fin(b: Array[Transform3D], f: int) -> void:
 	var spread := smoothstep(0.45, 1.0, out) * (1.0 - tuck)
 	var t := TAU * beat
 	# Elle vole dans l'eau : la rame descend en poussant vers l'arrière, remonte à plat.
-	var back := lerpf(0.42 + 0.05 * sin(idle * 0.5 + f), 0.42 - 0.50 * cos(t), swim)
+	var back := lerpf(0.50 + 0.05 * sin(idle * 0.5 + f), 0.66 - 0.42 * cos(t), swim)
 	var down := lerpf(0.14 + 0.04 * sin(idle * 0.7 + f * 1.4), 0.33 + 0.25 * sin(t), swim)
 	var pitch := lerpf(0.0, 0.42 * sin(t), swim)
 	var lag := lerpf(0.10, 0.24 + 0.22 * sin(t - 0.9), swim)
-	var at := FIN_AT * Vector3(s, 1, 1) + Vector3(0, -0.50, 0)
+	var at := FIN_AT * Vector3(s, 1, 1) + Vector3(0, -1.21, 0)
 	var open := Basis(Vector3.UP, -s * back) * Basis(Vector3.BACK, -s * down) * Basis(Vector3.RIGHT, pitch)
 	# Rentrées : couchées sous le dos, on ne les voit plus.
 	var shut := Basis(Vector3.UP, -s * 1.62) * Basis(Vector3.BACK, -s * 0.05)
@@ -83,14 +83,14 @@ func _fin(b: Array[Transform3D], f: int) -> void:
 	if tuck > 0.0: # un petit au repos : ramenées le long de lui
 		in_at = in_at.lerp(Vector3(s * 4.4, -0.30, -2.2), tuck)
 		shut = Basis(Vector3.UP, -s * lerpf(1.62, 1.15, tuck))
-	var small := lerpf(0.82, 1.0, maxf(spread, tuck))
+	const SMALL := 0.80 # elle ne l'étend tout à fait qu'en quai
 	var q := shut.get_rotation_quaternion().slerp(open.get_rotation_quaternion(), spread)
-	var fin := Transform3D(Basis(q).scaled(Vector3.ONE * small), in_at.lerp(at, spread))
+	var fin := Transform3D(Basis(q).scaled(Vector3.ONE * SMALL), in_at.lerp(at, spread))
 	var bend := Basis(Vector3.UP, -s * lag * spread) * Basis(Vector3.BACK, -s * lag * 0.6 * spread)
 	var k := smoothstep(0.0, 1.0, quay) if signf(side) == s else 0.0
 	if k > 0.0:
 		var flat := Transform3D(Basis(), FIN_AT * Vector3(s, 1, 1))
-		fin = Transform3D(Basis(fin.basis.get_rotation_quaternion().slerp(Quaternion.IDENTITY, k)), fin.origin.lerp(flat.origin, k))
+		fin = Transform3D(Basis(fin.basis.get_rotation_quaternion().slerp(Quaternion.IDENTITY, k)).scaled(Vector3.ONE * lerpf(SMALL, 1.0, k)), fin.origin.lerp(flat.origin, k))
 		bend = Basis(bend.get_rotation_quaternion().slerp(Quaternion.IDENTITY, k))
 	b[FIN + f * 2] = fin
 	b[TIP + f * 2] = fin * Transform3D(bend, (TIP_AT - FIN_AT) * Vector3(s, 1, 1))

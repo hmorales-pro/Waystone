@@ -8,6 +8,7 @@ func run() -> void:
 	t._test("tortue-île : son corps ne bouge pas, sa tête et ses nageoires si", _test_pose)
 	t._test("tortue-île : son maillage", _test_mesh)
 	t._test("tortue-île : ses formes de collision", _test_hulls)
+	t._test("tortue-île : la place qu'elle prend sur l'eau", _test_outline)
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
 	t._test("tortue-île : chez le joueur", _test_actor)
@@ -144,6 +145,29 @@ func _test_hulls() -> void:
 				if q.y > 0.1:
 					worst = maxf(worst, q.y - GreatShape.top(shape, p.x, p.z))
 			t.check(h.size() < 320 and worst < 0.12, "ses points sont sur son dos (%.3f)" % worst)
+
+
+## Rien d'elle n'en sort, sauf sa nageoire en quai ; et celle-ci couvre le bord d'un radeau.
+func _test_outline() -> void:
+	var line := GreatShape.outline(0)
+	t.check(Geometry2D.convex_hull(line).size() == line.size() + 1 and line == GreatShape.outline(1), "convexe, le même des deux côtés")
+	var mesh := TurtleMesh.build(3)
+	var kinds := [TurtleMesh.Kind.SHELL, TurtleMesh.Kind.BELLY, TurtleMesh.Kind.SKIN, TurtleMesh.Kind.HEAD, TurtleMesh.Kind.EYE]
+	var out := {}
+	for swim: float in [0.0, 0.5, 1.0]:
+		for k in 12:
+			for look: float in [0.0, TurtleActor.LOOK_MOST, -TurtleActor.LOOK_MOST]:
+				for high: float in [0.0, 1.0]:
+					var pose := _pose(1.0 if k > 0 else 0.7, swim, k / 12.0)
+					pose.look.x = look
+					pose.high = high
+					for p in _faces(mesh, pose, kinds):
+						if not Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), line):
+							out[Vector3i(p.round())] = true
+	t.check(out.is_empty(), "tout tient dans son contour (dehors : %s)" % [out.keys().slice(0, 6)])
+	var q: Array = GreatShape.turtle(1)[1]
+	var edge: float = GreatShape.OUTLINE[2].x
+	t.check(q[0].x + q[1].x - edge > 1.0 and q[0].y - q[2] > WS.RAFT_DECK_HEIGHT - WS.RAFT_DRAFT, "la nageoire passe d'un bloc au-dessus des planches")
 
 
 func _moment(swim: float, turn := 0.0) -> TurtleMoment:

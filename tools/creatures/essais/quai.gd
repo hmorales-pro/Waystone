@@ -52,23 +52,30 @@ func _run() -> void:
 	root.add_child(_corps)
 	for cote: int in [1, -1]:
 		_dos = dos(cote)
+		var par := Vector3(cote * 11.4, 0, -2.3) # on passe par la nageoire, comme on la voit
 		root.add_child(_dos)
-		await _trajet("du bout de la nageoire au milieu du dos", Vector3(cote * 11.4, 0.6, -2.6), Vector3(0, 0, 0.5), false)
-		await _trajet("du dos au bout de la nageoire", Vector3(0, 2.6, 0.5), Vector3(cote * 11.4, 0, -2.6), false)
-		for haut: float in [0.6, 1.0]:
-			var pont := StaticBody3D.new()
-			var c := CollisionShape3D.new()
-			var b := BoxShape3D.new()
-			b.size = Vector3(3, 1, 4)
-			c.shape = b
-			pont.add_child(c)
-			root.add_child(pont)
-			for ecart: float in [0.0, 0.4]:
-				pont.position = Vector3(cote * (12.1 + ecart + 1.5), haut - 0.5, -2.6)
+		await _trajet("du bout de la nageoire au milieu du dos", Vector3(cote * 12.0, 1.3, -2.3), Vector3(0, 0, 0.5), par)
+		await _trajet("du dos au bout de la nageoire", Vector3(0, 2.6, 0.5), Vector3(cote * 12.0, 0, -2.3))
+		# Un radeau arrêté contre le contour : la nageoire passe au-dessus de ses planches.
+		var haut := WS.RAFT_DECK_HEIGHT - WS.RAFT_DRAFT
+		var bord := 0.0
+		for p in GreatShape.outline(cote):
+			bord = maxf(bord, p.x)
+		var pont := StaticBody3D.new()
+		var c := CollisionShape3D.new()
+		var b := BoxShape3D.new()
+		b.size = Vector3(3, 1, 4)
+		c.shape = b
+		pont.add_child(c)
+		root.add_child(pont)
+		for ecart: float in [0.0, 0.5, 1.0]:
+			for long_: float in [0.0, 1.5, -1.5]:
+				pont.position = Vector3(cote * (bord + ecart + 1.5), haut - 0.5, -2.3 + long_)
 				await physics_frame
-				await _trajet("d'un pont à %.1f de l'eau, à %.1f de la nageoire" % [haut, ecart], Vector3(cote * (13.6 + ecart), haut + 0.05, -2.6), Vector3(0, 0, 0.5), false)
-				await _trajet("et retour sur ce pont, en sautant", Vector3(0, 2.6, 0.5), Vector3(cote * (13.4 + ecart), 0, -2.6), true)
-			pont.free()
+				var de := Vector3(cote * (bord + ecart + 2.4), haut + 0.05, -2.3 + long_)
+				await _trajet("d'un pont à %.1f du contour, décalé de %.1f" % [ecart, long_], de, Vector3(0, 0, 0.5), par)
+				await _trajet("et retour sur ce pont", Vector3(0, 2.6, 0.5), de * Vector3(1, 0, 1), par)
+		pont.free()
 		_dos.free()
 	_dos = dos(0)
 	root.add_child(_dos)
@@ -98,7 +105,7 @@ func _pas(vers: Vector3, saute: bool) -> void:
 	_corps.velocity = Vector3(0, _corps.velocity.y, 0)
 
 
-func _trajet(nom: String, de: Vector3, vers: Vector3, saute: bool) -> void:
+func _trajet(nom: String, de: Vector3, vers: Vector3, par := Vector3.INF) -> void:
 	_place = Transform3D.IDENTITY
 	_va = Vector3.ZERO
 	_tard = Vector3.ZERO
@@ -109,15 +116,15 @@ func _trajet(nom: String, de: Vector3, vers: Vector3, saute: bool) -> void:
 		await _pas(Vector3.ZERO, false)
 	var t := 0.0
 	var bas := INF
-	var coince := 0
 	while t < 12.0:
-		var to := vers - _corps.global_position
+		var to := (par if par.is_finite() else vers) - _corps.global_position
 		to.y = 0.0
+		if to.length() < 0.3 and par.is_finite():
+			par = Vector3.INF # passé par la nageoire : maintenant, tout droit
+			continue
 		if to.length() < 0.3:
 			break
-		var x := _corps.global_position
-		await _pas(to.normalized() * minf(WS.PLAYER_WALK_SPEED, to.length() / DT), saute and coince > 3)
-		coince = coince + 1 if x.distance_to(_corps.global_position) < 0.01 else 0
+		await _pas(to.normalized() * minf(WS.PLAYER_WALK_SPEED, to.length() / DT), false)
 		bas = minf(bas, _corps.global_position.y)
 		t += DT
 	var bon := t < 12.0 and bas > -0.35
