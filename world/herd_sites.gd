@@ -350,8 +350,9 @@ static func _solids_of(shape: WorldShape, x: int, z: int) -> Array:
 ## Vrai si rien de solide, dans le monde non modifié (comme WorldShape.block_at :
 ## relief, arbres) ni dans la Pierre-Mère `mother` (WaystoneSites.mother_site,
 ## {} : pas de pierre), ne coupe la ligne droite de `from` à `to` : chaque
-## bloc traversé est regardé, une fois ; chaque colonne, lue une fois.
-static func sight_clear(shape: WorldShape, from: Vector3, to: Vector3, mother := {}) -> bool:
+## bloc traversé est regardé, une fois ; chaque colonne, lue une fois. Avec
+## `edits`, le pays tel qu'il est : murs bâtis, arbres abattus.
+static func sight_clear(shape: WorldShape, from: Vector3, to: Vector3, mother := {}, edits: ChunkEdits = null) -> bool:
 	var stone := not mother.is_empty()
 	var foot: Vector3i = mother.get("pos", Vector3i.ZERO)
 	var line := to - from
@@ -369,7 +370,11 @@ static func sight_clear(shape: WorldShape, from: Vector3, to: Vector3, mother :=
 	var ground: int = solids[0]
 	var tree: Vector4i = solids[1]
 	while true:
-		if at.y < ground or (at.y >= tree.x and at.y < tree.y) or (at.y >= tree.z and at.y < tree.w) \
+		var put := edits.get_block(at) if edits != null else -1
+		if put >= 0:
+			if not Blocks.get_def(put)["transparent"]:
+				return false
+		elif at.y < ground or (at.y >= tree.x and at.y < tree.y) or (at.y >= tree.z and at.y < tree.w) \
 				or (stone and WS.MOTHER_SHAPE.has(at - foot)):
 			return false
 		var k := next.min_axis_index()

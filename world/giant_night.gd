@@ -59,7 +59,7 @@ static func clearing(shape: WorldShape, from: Vector3) -> Vector3:
 
 
 ## Caché, à `at` (sol), pour des yeux donnés [[place, cap], …] ? `back` : dans le dos suffit.
-static func is_hidden(shape: WorldShape, at: Vector3, eyes: Array, back := false) -> bool:
+static func is_hidden(shape: WorldShape, at: Vector3, eyes: Array, back := false, edits: ChunkEdits = null) -> bool:
 	for e: Array in eyes:
 		var eye: Vector3 = e[0]
 		var way := at - eye
@@ -67,7 +67,7 @@ static func is_hidden(shape: WorldShape, at: Vector3, eyes: Array, back := false
 			return false
 		if back and absf(angle_difference(atan2(-way.x, -way.z), e[1])) > 1.9:
 			continue
-		if HerdSites.sight_clear(shape, eye, at + Vector3.UP * TALL):
+		if HerdSites.sight_clear(shape, eye, at + Vector3.UP * TALL, {}, edits):
 			return false
 	return true
 
@@ -122,7 +122,7 @@ static func _search(sites: GiantSites, target: Vector3, eyes: Array, to: Vector2
 		var dir := Vector2.from_angle(TAU * (luck % 1000) / 1000.0)
 		var far := lerpf(WS.GREAT_GIANT_AWAY_LEAST + 6.0, WS.GREAT_GIANT_AWAY_MOST - 6.0, (luck >> 10) % 100 / 100.0)
 		var from := GiantSites.corner_near(at + dir * far)
-		if is_nan(sites.foot(from)) or not is_hidden(sites.shape, sites.point(from), eyes, back):
+		if is_nan(sites.foot(from)) or not is_hidden(sites.shape, sites.point(from), eyes, back, sites.edits):
 			continue
 		for side: float in [1.2, -1.2]:
 			var by := GiantSites.corner_near(at + dir.rotated(side) * aim.x)

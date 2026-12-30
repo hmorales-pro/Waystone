@@ -3336,6 +3336,8 @@ const GREAT_GIANT_FROM := 0.80
 const GREAT_GIANT_SIT := 0.235
 const GREAT_GIANT_LEAST := 180.0
 const GREAT_GIANT_RETRY := 10.0
+## Recherches sans chemin pour quelqu'un, une même nuit, avant de ne plus chercher là où il est.
+const GREAT_GIANT_SEARCHES := 3
 ## D'où il part et où il passe (blocs, autour de celui qu'il vient voir).
 const GREAT_GIANT_AWAY_LEAST := 100.0
 const GREAT_GIANT_AWAY_MOST := 140.0
@@ -3346,6 +3348,10 @@ const GREAT_GIANT_PASS_MOST := 60.0
 ## blocs : il s'arrête et se penche WELCOME secondes ; ensuite il ne s'arrête plus pour les
 ## mêmes avant AGAIN secondes. Personne à LEFT blocs depuis un moment : il repart.
 const GREAT_GIANT_NEAR := 12.0
+## Seulement qui serait alors devant lui, à FACES radians de son cap au plus : son buste et sa
+## tête se tournent jusque-là. Il s'approche tant qu'il en reste à CLOSE blocs.
+const GREAT_GIANT_FACES := 1.25
+const GREAT_GIANT_CLOSE := 6.0
 const GREAT_GIANT_STILL := 4.0
 const GREAT_GIANT_STILL_SPEED := 1.0
 const GREAT_GIANT_WELCOME := 120.0
@@ -3356,10 +3362,12 @@ const GREAT_GIANT_LEFT := 24.0
 const GREAT_GIANT_UNDER := 2.0
 const GREAT_GIANT_SEAT_ROOM := 6 # blocs autour de lui sans rien de bâti : sa butte (GiantMesh.MOUND)
 const GREAT_GIANT_SEAT_CLEAR := 8.0 # blocs : il ne s'assied pas si près de quelqu'un
+const GREAT_GIANT_SEAT_LOOKS := 8 # pas où il regarde s'il peut s'asseoir
 const GREAT_GIANT_PATIENT := 30.0
-## Il est rencontré (carnet) quand on le regarde à SEEN blocs ou moins ; assis, il reste
-## tant que quelqu'un est à STAYS blocs.
+## On le voit entre les arbres à SEEN blocs ; sa page s'écrit quand on le regarde à MET blocs
+## ou moins, sinon quand il s'éloigne. Assis, il reste tant que quelqu'un est à STAYS blocs.
 const GREAT_GIANT_SEEN := 64.0
+const GREAT_GIANT_MET := 40.0
 const GREAT_GIANT_HEARD := 80.0
 const GREAT_GIANT_STAYS := 200.0
 ## Leur horloge : rappel du serveur (secondes), vitesses de celle d'un joueur qui la

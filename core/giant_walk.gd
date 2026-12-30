@@ -21,6 +21,9 @@ const HIGH := 1.7
 const SLOWS := 0.35
 const BOW := 4.4
 const SIT := 9.0
+## Penché, là où il tend ses mains, à peu près, dans son repère (body) : qui voit ce point le
+## voit.
+const OFFERED := Vector3(0, 4.0, -2.0)
 
 ## Où se posent les pieds (sol montré), pair : le gauche.
 var points := PackedVector3Array()
@@ -208,6 +211,13 @@ func body(m: Moment) -> Transform3D:
 	var pos := from.lerp(b, u).lerp(b.lerp(to, u), u)
 	var way := (b - from).lerp(to - b, u)
 	return Transform3D(Basis(Vector3.UP, atan2(-way.x, -way.z)), pos)
+
+
+## La même, arrêté avant son pas `i` : là où il se penche.
+func halted(i: int) -> Transform3D:
+	var m := Moment.new()
+	m.step = i
+	return body(m)
 
 
 func to_network() -> Dictionary:

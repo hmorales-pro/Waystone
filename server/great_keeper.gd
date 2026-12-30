@@ -169,6 +169,19 @@ func _kept_rects() -> Array[Rect2i]:
 	return out
 
 
+## Ce que le géant évite : les mêmes, là où le dragon est couché ou va se coucher, son nid,
+## et les rochers des filons.
+func giant_avoids() -> Array[Rect2i]:
+	var out := _kept_rects()
+	out.append_array(_rock_rects())
+	var home: Variant = _home()
+	if home != null:
+		out.append(_around(Vector2i(home.x, home.z), WS.GREAT_NEST_HALF))
+	if server.bases.kept_columns.has_area():
+		out.append(server.bases.kept_columns)
+	return out
+
+
 ## Rien n'est-il bâti, creusé ni réservé dans ces colonnes ? Appelée dans un fil aussi :
 ## `edits` a son verrou, `kept` est une copie.
 static func is_free(rect: Rect2i, kept: Array[Rect2i], edits: ChunkEdits) -> bool:
@@ -445,6 +458,8 @@ func wake(stone: Waystones.Stone) -> void:
 		for eye in eyes:
 			people = (people if people.is_finite() else Vector3.ZERO) + eye / eyes.size()
 	kept.append_array(_rock_rects())
+	if giant != null:
+		kept.append_array(giant.columns())
 	for id: int in server.players: # jamais sur quelqu'un
 		var p: Vector3 = server.players[id].position
 		kept.append(_around(Vector2i(floori(p.x), floori(p.z)), int(WS.GREAT_PERCH_PEOPLE) - WS.GREAT_PERCH_HALF))
@@ -779,6 +794,8 @@ func _prepare_perch() -> bool:
 	if not is_finite(best):
 		return anyone
 	kept.append_array(_rock_rects())
+	if giant != null:
+		kept.append_array(giant.columns())
 	var free := is_free.bind(kept, server.world.edits)
 	var shape := server.world.shape
 	var from := {"pos": nest.place.origin, "yaw": nest.place.basis.get_euler().y}

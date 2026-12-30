@@ -10,16 +10,19 @@ const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0),
 var shape: WorldShape
 ## Rect2i (colonnes) -> vrai si rien n'y est bâti ni gardé ; sans elle, tout est libre.
 var free := Callable()
+## Ce qu'on a bâti et abattu, pour ce qui se voit ; null : le pays de la graine.
+var edits: ChunkEdits
 ## La partie se ferme : toute recherche en cours s'arrête là, sans chemin.
 var stopped := false
 var _tight := {} # ligne entre deux coins -> ce qu'elle coûte
 var _feet := {} # coin -> hauteur, NAN s'il n'y a pas de place
 
 
-static func make(p_shape: WorldShape, p_free := Callable()) -> GiantSites:
+static func make(p_shape: WorldShape, p_free := Callable(), p_edits: ChunkEdits = null) -> GiantSites:
 	var s := GiantSites.new()
 	s.shape = p_shape
 	s.free = p_free
+	s.edits = p_edits
 	return s
 
 
