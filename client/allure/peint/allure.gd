@@ -316,6 +316,14 @@ func matiere_geant() -> ShaderMaterial:
 	return peinte("geant", "geant")
 
 
+func matiere_tortue() -> ShaderMaterial:
+	return peinte("tortue", "tortue")
+
+
+func matiere_frange() -> ShaderMaterial:
+	return peinte("frange", "frange")
+
+
 # --- Formes ----------------------------------------------------------------------
 
 func maillage_arbre(p_essence: int, variante: int, loin: bool) -> ArrayMesh:
@@ -1090,6 +1098,8 @@ func _flotteurs() -> void:
 		assis.resize(4)
 		eau.set_shader_parameter("houle", _jeu.swell_sea)
 		fonds.matiere_nenuphar.set_shader_parameter("houle", _jeu.swell_sea)
+		for tortue: ShaderMaterial in [matiere_tortue(), matiere_frange()]:
+			tortue.set_shader_parameter("houle", _jeu.swell_sea)
 		eau.set_shader_parameter("radeaux_houle", assis)
 	var sol: ShaderMaterial = matiere_relief()
 	var montre := [r, tailles, vitesses, coins, rangs, perches] # un radeau amarré ne redit rien

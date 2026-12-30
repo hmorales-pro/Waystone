@@ -390,6 +390,17 @@ func matiere_geant() -> ShaderMaterial:
 	return garde("geant", func() -> Material: return matiere(preload("res://client/great/geant.gdshader")))
 
 
+## La tortue-île et ses petits (TurtleView) : COLOR et CUSTOM0/1 comme TurtleMesh les donne ;
+## doit inclure client/great/tortue_os.gdshaderinc, qui pose ses os.
+func matiere_tortue() -> ShaderMaterial:
+	return garde("tortue", func() -> Material: return matiere(preload("res://client/great/tortue.gdshader")))
+
+
+## L'eau autour d'elle, à plat sur la mer (TurtleView) : frange.gdshaderinc.
+func matiere_frange() -> ShaderMaterial:
+	return garde("frange", func() -> Material: return matiere(preload("res://client/great/frange.gdshader")))
+
+
 ## Matière des fleurs ; la même que le rocher éveillé par défaut.
 func matiere_fleurs_filon() -> Material:
 	return matiere_filon(true)
