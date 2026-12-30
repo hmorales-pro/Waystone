@@ -192,13 +192,13 @@ func _head() -> void:
 	var rings := []
 	for r: Array in [[1.2, 1.25, 1.00, TurtlePose.BODY, TurtlePose.NECK, 0.6], [0.4, 1.14, 0.95, TurtlePose.BODY, TurtlePose.NECK, 0.9], [-0.5, 1.00, 0.86, TurtlePose.NECK, TurtlePose.NAPE, 0.0],
 			[-1.3, 0.90, 0.80, TurtlePose.NECK, TurtlePose.NAPE, 0.2], [-1.9, 0.85, 0.77, TurtlePose.NECK, TurtlePose.NAPE, 0.5], [-2.5, 0.82, 0.76, TurtlePose.NECK, TurtlePose.NAPE, 0.85],
-			[-3.2, 0.82, 0.78, TurtlePose.NAPE, TurtlePose.HEAD, 0.2], [-3.8, 0.84, 0.78, TurtlePose.NAPE, TurtlePose.HEAD, 0.6], [-4.3, 0.80, 0.74, TurtlePose.HEAD, TurtlePose.HEAD, 0.0]]:
+			[-3.2, 0.86, 0.80, TurtlePose.NAPE, TurtlePose.HEAD, 0.2], [-3.8, 0.92, 0.84, TurtlePose.NAPE, TurtlePose.HEAD, 0.6], [-4.3, 0.80, 0.74, TurtlePose.HEAD, TurtlePose.HEAD, 0.0]]:
 		rings.append([TurtlePose.NECK_AT + Vector3(0, 0, r[0]), r[1], r[2], Vector3(r[3], r[4], r[5])])
 	_tube(rings, sides, step)
 	_kind = Kind.HEAD
 	var bone := Vector3(TurtlePose.HEAD, TurtlePose.HEAD, 0)
 	rings = []
-	for r: Array in [[0.35, 0.05, 0.62, 0.55], [0.05, 0.08, 0.98, 0.86], [-0.45, 0.11, 1.20, 1.03], [-1.0, 0.10, 1.26, 1.06], [-1.55, 0.03, 1.17, 0.96],
+	for r: Array in [[0.35, 0.05, 0.62, 0.55], [0.05, 0.08, 0.98, 0.86], [-0.45, 0.11, 1.14, 1.02], [-1.0, 0.10, 1.19, 1.05], [-1.55, 0.03, 1.12, 0.96],
 			[-2.05, -0.09, 0.98, 0.78], [-2.45, -0.18, 0.74, 0.58], [-2.72, -0.24, 0.42, 0.34]]:
 		rings.append([o + Vector3(0, r[1], r[0]), r[2], r[3], bone])
 	_tube(rings, sides + 1, step, true)
@@ -207,10 +207,10 @@ func _head() -> void:
 	_kind = Kind.EYE
 	for f in 2: # l'œil : une lentille posée sur la joue, sous une paupière lourde (peinte)
 		var s := f * 2.0 - 1.0
-		var out := Vector3(s, 0.16, -0.50).normalized()
+		var out := Vector3(s * 0.80, 0.20, -0.66).normalized()
 		var ahead := (Vector3.FORWARD - out * Vector3.FORWARD.dot(out)).normalized()
 		var up := ahead.cross(out) * s
-		var at := o + Vector3(s * 0.97, 0.24, -1.50)
+		var at := o + Vector3(s * 0.88, 0.26, -1.76)
 		var n := 8 if sides < 12 else 12
 		var middle := _vertex(at + out * 0.17, out, bone)
 		var first := _p.size()

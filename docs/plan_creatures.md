@@ -531,7 +531,7 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 ## 9. Étapes
 
 **Fait au 28 décembre 2026** : G0 et G1 (protocole 42, provisoire jusqu'à la fusion). Ce que G1 laisse à la suite :
-- le corps de la tortue (`GreatShape`) suit son dessin à 0,6 bloc près sur la moitié des points, 1,3 sur neuf sur dix : à resserrer en G6 ;
+- le corps de la tortue (`GreatShape`) suit son dessin à 0,6 bloc près sur la moitié des points, 1,3 sur neuf sur dix : resserré en G6 ;
 - seuls le dragon endormi et la tortue ont un corps ; le dragon posé, en vol, et les pas du géant attendent leur étape ;
 - `request_great` est lue et contrôlée, rien n'y est encore accepté ;
 - l'onglet du carnet, le champ `great` du joueur et `tools/great_bench.gd` ne sont pas écrits (G3, G3, G8) ;
@@ -584,6 +584,18 @@ Ce que l'essai 2 impose à G4 : à 15 h 30, une montagne couvre déjà les prés
 Reste : les feuilles ne s'écartent pas sur son passage. Pas vérifié : la fluidité sur un vrai ordinateur, deux vrais ordinateurs, le moteur Compatibility.
 
 Vu par deux programmes (`tools/run_net_test.sh`, « 8 géant ») : une nuit, sa marche, son arrêt devant l'invité, son repos ; places, pose et horloges comparées. Sa butte arrête la visée et ne reçoit aucun bloc, chez le joueur seulement, comme un rocher de filon ; debout, il n'arrête que la caméra de dos (`GiantPose.volumes`).
+
+**G6, le corps et l'image, faits au 30 décembre 2026** (pas encore dans le jeu : ses règles se font à part). Planche : `docs/images/tortue.jpg` ; images et films : `tools/creatures/tortue.gd`.
+
+- `core/turtle_moment.gd` (`TurtleMoment`) est le contrat entre les deux : où elle est, éveillée ou non, son élan, sa nageoire. Tout ce qui se voit s'en déduit ; `client/great/turtle_actor.gd` (`play`) n'envoie rien ;
+- **on marche sur ce que l'on voit** : le dessin (`turtle_mesh.gd`) part des nombres de `GreatShape` ; à 0,3 bloc ou moins sur neuf points sur dix, la nageoire en quai comprise (testé aux trois réglages). `GreatShape.turtle(side)` : avec ou sans quai ; `hulls` : ses formes de collision ; son dessous a sa propre hauteur, et ce qui flotte est gardé jusqu'au ventre ;
+- son dos ne bouge jamais dans son repère, ni souffle ni houle : la mer passe autour. Sa tête, son cou, ses autres nageoires et l'arbuste n'arrêtent et ne portent personne ;
+- monter à pied : `tools/creatures/essais/quai.gd` (le vrai corps du Passeur ; d'un pont à 0,6 et à 1 bloc de l'eau, collé ou à 0,4 bloc, des deux côtés ; retour en sautant ; debout 30 s sans glisser, 1 bloc/s compris) ;
+- ses petits (`turtle_brood.gd`, pur) : en file sur son sillage, serrés contre son flanc gauche au repos ; la place d'un radeau au bout de sa nageoire reste libre des deux côtés. `TurtleActor.rafts` : ce qu'ils évitent, en plus des joueurs ;
+- un seul maillage pour la famille (2 200, 3 500 et 5 000 triangles au plus, 900 à mi-distance, 160 au loin : testé), et l'eau autour d'elle à part (`frange.gdshader` : écume, ombre, sillage, ronds quand elle s'éveille) : deux dessins, plus les ombres.
+
+Pas vérifié : la fluidité sur un vrai ordinateur ; un passager et un radeau dans le vrai jeu ; la mi-distance et le loin à l'œil, sauf une image à 200 blocs.
+
 
 **Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 attendent la fin des transports.
 
