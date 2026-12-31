@@ -20,6 +20,7 @@ func run() -> void:
 	t._test("tortue-île : un radeau sur sa route est écarté, jamais chevauché", _test_pushed)
 	t._test("tortue-île : elle s'éveille au milieu des radeaux", _test_waking)
 	t._test("tortue-île : un radeau coincé l'arrête, il n'entre nulle part", _test_stuck)
+	t._test("tortue-île : bord à bord, ils s'écartent ensemble", _test_neighbours)
 	t._test("tortue-île : à la dérive vers elle, il mouille et dit pourquoi", _test_drift)
 	t._test("tortue-île : bâtir à bord tout contre elle", _test_build)
 	t._test("tortue-île : l'appeler de son dos, et à qui l'on dit qu'elle le pousse", _test_summon)
@@ -208,6 +209,68 @@ func _test_stuck() -> void:
 			inside = inside or walls.any(func(wall: Rect2) -> bool: return vm._zone_gap(r, r.position, wall) < 0.0)
 		t.check(stuck and _moment().swim == 0.0 and least > 0.0, "dans %s : elle s'arrête avant lui (%.2f bloc)" % [case, least])
 		t.check(not inside and vm.waters.fits(r.shape, r.position, r.yaw, false), "et il n'est jamais poussé dedans")
+
+
+## Plusieurs radeaux serrés contre elle : celui du dehors s'écarte d'abord, elle ne s'arrête pas.
+func _test_neighbours() -> void:
+	var rows := {"deux de large": [Vector3(1, 0, 0), Vector3(2, 0, 0)], "trois de large": [Vector3(1, 0, 0), Vector3(2, 0, 0), Vector3(3, 0, 0)], "deux devant": [Vector3(0, 0, -1), Vector3(0, 0, -2)],
+		"quatre en carré": [Vector3(1, 0, 0), Vector3(2, 0, 0), Vector3(1, 0, 1), Vector3(2, 0, 1)], "un de chaque côté": [Vector3(1, 0, 0), Vector3(-1, 0, 0)]}
+	for cells: Dictionary in [{}, Shapes.house()]:
+		for row: String in rows:
+			var vm := _sea()
+			_her(vm, 1.0)
+			var all := _moor_by(vm, cells, rows[row])
+			_her(vm, 1.0, true)
+			var least := INF
+			var apart := INF
+			var stuck := 0
+			var told := {}
+			for i in 60 * 60:
+				_step(vm)
+				stuck += int(not vm.stuck.is_empty())
+				for r in all:
+					least = minf(least, _gap(r))
+				for id in vm.pushed:
+					told[id] = told.get(id, 0) + 1
+				vm.pushed.clear()
+			for r in all:
+				for o in all:
+					if r != o:
+						apart = minf(apart, RaftShape.hull_gap(r.shape.hull, r.plan(), o.shape.hull, o.plan()))
+			t.check(stuck == 0 and _moment().swim == 1.0 and least >= 0.0 and apart > 0.0,
+				"%s, %d blocs : elle passe (%d pas coincés, à %.2f bloc d'elle, %.2f entre eux)" % [row, all[0].shape.cells.size(), stuck, least, apart])
+			t.check(told.values().all(func(n: int) -> bool: return n == 1), "%s : chacun ne l'apprend qu'une fois (%s)" % [row, told])
+	# Celui du dehors est contre la base d'un autre : il n'y entre pas, et c'est elle qui s'arrête.
+	var vm := _sea()
+	_her(vm, 1.0)
+	var all := _moor_by(vm, {}, [Vector3(1, 0, 0), Vector3(2, 0, 0)])
+	var wall := Rect2(all[1].position.x + 1.5 + WS.RAFT_HULL_MARGIN, AT.z - 80.0, 9.0, 160.0)
+	vm.kept = func(_r: VehicleManager.RaftData) -> Array[Rect2]: return [wall]
+	_her(vm, 1.0, true)
+	var stuck := false
+	for i in 60 * 30:
+		_step(vm)
+		stuck = stuck or not vm.stuck.is_empty()
+	t.check(stuck and all.all(func(r: VehicleManager.RaftData) -> bool: return vm._zone_gap(r, r.position, wall) >= 0.0), "serrés contre la base d'un autre : elle s'arrête, aucun n'y entre")
+
+
+## Des radeaux amarrés à côté d'elle, au plus près d'elle et les uns des autres ; `row` : le rang
+## de chacun, à sa droite (x), derrière elle (z).
+func _moor_by(vm: VehicleManager, cells: Dictionary, row: Array) -> Array[VehicleManager.RaftData]:
+	var out: Array[VehicleManager.RaftData] = []
+	for at: Vector3 in row:
+		var r := _raft(vm, out.size() + 1, cells, Vector3.ZERO)
+		r.driver_peer = 0
+		var dir := Vector3(at.x, 0, 0).normalized() if at.x != 0.0 else Vector3(0, 0, at.z).normalized()
+		var d := 3.0
+		while true:
+			var to := AT + dir * d + Vector3(0, 0, at.z * (r.shape.hull.size.y + 1.0) - 2.0 if at.x != 0.0 else 0.0)
+			r.position = Vector3(to.x, Raft.float_height(), to.z)
+			if _gap(r) >= WS.RAFT_HULL_MARGIN and not vm._too_close_to_another(r.position, r.yaw, r.shape, r.id):
+				break
+			d += 0.05
+		out.append(r)
+	return out
 
 
 func _test_drift() -> void:

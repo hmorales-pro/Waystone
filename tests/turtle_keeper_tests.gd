@@ -5,6 +5,7 @@ extends "res://tests/great_tests.gd"
 ## Sur sa carapace, dans son repère ; sur sa nageoire droite, posée.
 const ON := Vector3(0, 2.6, 1)
 const ON_FIN := Vector3(9, 1.2, -2.3)
+const Shapes := preload("res://tests/vehicle_tests.gd")
 const ENTRY := {"mooring": [200, 210], "met": false, "along": 0.0, "way": 1, "robe": "verte"}
 
 
@@ -22,6 +23,7 @@ func run() -> void:
 	t._test("tortue-île : elle reconnaît qui la connaît", _test_greets)
 	t._test("tortue-île : on bâtit sur sa route", _test_shut)
 	t._test("tortue-île : un radeau reste devant elle", _test_stuck)
+	t._test("tortue-île : un radeau pris entre elle et une rive", _test_pinned)
 	t._test("tortue-île : on a bâti là où elle dort", _test_built_on_her)
 	t._test("tortue-île : un monde neuf, et le refus d'un totem", _test_new_world)
 	t._test("tortue-île : ce qu'on raconte, une seule fois", _test_hint)
@@ -609,6 +611,7 @@ func _test_shut() -> void:
 func _test_stuck() -> void:
 	var server := await _swimming()
 	var her := server.great_keeper.turtle
+	Shapes._raft(server.vehicles, 7, {}, Vector3(1000, 0, 1000))
 	var route := her.way
 	server.vehicles.stuck.assign([7])
 	_live(server, 1.0)
@@ -622,7 +625,67 @@ func _test_stuck() -> void:
 	t.check(_live(server, 40.0, func() -> bool: return her.way != route) and her.sense == -1, "au bout de dix secondes, l'autre sens")
 	server.vehicles.stuck.clear()
 	t.check(_live(server, 60.0, func() -> bool: return her.moment().swim == 1.0), "et elle s'en va")
+	t.check(_told(server, 20).count("Un radeau lui barre la route : elle fait demi-tour.") == 1 and not _told(server, 20).has(TurtleKeeper.TURNS_TEXT), "dit pour ce que c'est : un radeau")
+	# L'autre sens est fermé aussi : elle attend, et le dit une fois.
+	_pier(server, her.way.ahead(server.great_keeper.clock, -45.0).origin)
+	route = her.way
+	server.vehicles.stuck.assign([7])
+	_live(server, 150.0)
+	t.check(her.way == route and her.moment().swim == 0.0 and _told(server, 20).count("Un radeau lui barre la route : elle attend qu'il s'écarte.") == 1, "fermé derrière elle : elle attend qu'il s'écarte")
+	server.vehicles.stuck.clear()
+	t.check(_live(server, 20.0, func() -> bool: return her.moment().swim == 1.0) and her.way == route, "il s'écarte : elle continue")
 	_close(server)
+	t._cleanup_test_world()
+
+
+## Elle et les radeaux, au pas de leur simulation ; `each` à chacun.
+func _sail(server: GameServer, seconds: float, each := Callable()) -> void:
+	var keeper := server.great_keeper
+	var her := keeper.turtle
+	for i in roundi(seconds * 20.0):
+		keeper.clock += 0.05
+		for id: int in server.players:
+			server.players[id].position = her.moment().place * server.players[id].raft_local
+		her.tick(0.05)
+		if her._task >= 0:
+			her.finish()
+		server.vehicles.island = {"moment": her.moment(), "soon": her.soon()}
+		server.vehicles.step(0.05, int(keeper.clock * 1000.0))
+		if each.is_valid():
+			each.call()
+
+
+## Pris entre elle et la rive, un radeau ne s'écarte ni dans un sens ni dans l'autre : un
+## demi-tour, un seul, puis elle s'en va.
+func _test_pinned() -> void:
+	for case: Array in [["un petit radeau", {}, 14.0], ["une grande maison", Shapes.house(), 18.0]]:
+		var server := await _her_server()
+		var her := server.great_keeper.turtle
+		var sea: Object = Shapes.Sea.new()
+		server.vehicles.waters = sea
+		var place := her.moment().place
+		var inverse := place.affine_inverse()
+		for x in range(140, 261):
+			for z in range(150, 271):
+				if (inverse * Vector3(x + 0.5, WS.SEA_LEVEL, z + 0.5)).x > case[2]:
+					sea.rocks[Vector2i(x, z)] = 0
+		var r := Shapes._raft(server.vehicles, 1, case[1], place.origin, place.basis.get_euler().y)
+		r.driver_peer = 0
+		var at := place * Vector3(6.85 - r.shape.hull.position.x, 0, -1.0)
+		r.position = Vector3(at.x, Raft.float_height(), at.z)
+		t.check(server.vehicles.waters.fits(r.shape, r.position, r.yaw, true), "%s tient là" % case[0])
+		_someone(server, 20, ON, true)
+		var turns := [0, her.sense, false]
+		_sail(server, 200.0, func() -> void:
+			turns[2] = turns[2] or server.vehicles.stuck.has(1)
+			if her.sense != turns[1]:
+				turns[0] += 1
+				turns[1] = her.sense)
+		var gone := her.moment().place.origin.distance_to(place.origin)
+		t.check(turns[2] and turns[0] == 1 and gone > 60.0 and her.moment().swim == 1.0, "%s, coincé : %d demi-tour, et elle est partie, à %.0f blocs" % [case[0], turns[0], gone])
+		t.check(_told(server, 20).filter(func(said: String) -> bool: return "demi-tour" in said) == ["Un radeau lui barre la route : elle fait demi-tour."], "dit une fois (%s)" % [_told(server, 20)])
+		t.check(server.vehicles.waters.fits(r.shape, r.position, r.yaw, false), "il n'est pas entré dans la rive")
+		_close(server)
 	t._cleanup_test_world()
 
 

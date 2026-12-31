@@ -23,6 +23,8 @@ const STIRS := 0.28
 const STIR_TEXT := "L'eau frémit. Cet îlot respire."
 const LOOK_TEXT := "Regarde, au bout de l'îlot."
 const TURNS_TEXT := "Le passage est fermé : elle fait demi-tour."
+const BLOCKED_TEXT := "Un radeau lui barre la route : elle fait demi-tour."
+const HELD_TEXT := "Un radeau lui barre la route : elle attend qu'il s'écarte."
 const SHUT_TEXT := "Plus de passage : elle reste ici, et elle attend."
 const WAIT_TEXT := "Elle ralentit, et te tend une nageoire."
 const CALLED_TEXT := "Elle s'arrête, le temps que tu montes à bord."
@@ -308,6 +310,9 @@ func finish() -> void:
 	_ready = not _found.is_empty()
 	_shut = not _ready and _needs_way()
 	_next_search = keeper.clock + (0.0 if _ready else WS.GREAT_TURTLE_AGAIN)
+	if not _ready and why_still() == Still.STUCK:
+		for p in _aboard():
+			keeper._say(p, HELD_TEXT)
 
 
 ## Elle prend la route trouvée, une fois éveillée, arrêtée et la nageoire rentrée.
@@ -337,7 +342,9 @@ func _follow_found() -> void:
 	if _found["way"] != sense:
 		sense = _found["way"]
 		for p in _aboard():
-			keeper._say(p, TURNS_TEXT, false)
+			keeper._say(p, BLOCKED_TEXT if why == Still.STUCK else TURNS_TEXT, false)
+		if why == Still.STUCK:
+			server.vehicles.let_stuck_be()
 		keeper.store_file()
 
 

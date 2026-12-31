@@ -65,8 +65,10 @@ class RaftData:
 	var alone := 0.0
 	## Les bases d'autrui où la barre a été lâchée : il a le droit d'en sortir, pas d'y revenir.
 	var leaves: Array[Rect2] = []
-	## La tortue-île l'écarte de sa route : déjà dit, tant qu'elle est près de lui.
+	## Tant que la tortue-île est près de lui : elle l'écarte de sa route, c'est dit ; et elle
+	## a fait demi-tour pour lui, elle ne s'arrête plus à cause de lui.
 	var nudged := false
+	var passed := false
 	## Dernier état envoyé, et combien de fois encore (states_to_send).
 	var sent: Array = []
 	var sends_left := 0
@@ -297,11 +299,12 @@ func island_is_clear() -> bool:
 		return _is_by_island(r) and TurtleRules.raft_gap(out, out.place, r.shape, r.position, r.yaw) < 0.0)
 
 
-## Assez près de la tortue-île pour qu'elle compte, là où elle est ou bientôt.
-func _is_by_island(r: RaftData) -> bool:
+## Assez près de la tortue-île pour qu'elle compte, là où elle est ou bientôt ; `more` : ou
+## d'autant plus loin (blocs).
+func _is_by_island(r: RaftData, more := 0.0) -> bool:
 	if island.is_empty():
 		return false
-	var far := r.shape.radius + WS.GREAT_TURTLE_BERTH + WS.GREAT_TURTLE_BRAKE
+	var far := r.shape.radius + WS.GREAT_TURTLE_BERTH + WS.GREAT_TURTLE_BRAKE + more
 	return r.position.distance_squared_to((island["moment"] as TurtleMoment).place.origin) < far * far
 
 
@@ -330,11 +333,13 @@ func _way_gap(r: RaftData, to: Vector3) -> float:
 
 
 ## Il cède la place à la tortue-île : poussé dehors et de côté, tout doucement, cap, ancre et
-## passagers inchangés ; jamais dans une rive, un autre radeau ou la base d'un autre. N'a-t-il
-## plus où aller, il est dans `stuck`, et c'est elle qui s'arrête. Vrai s'il a bougé.
+## passagers inchangés. N'a-t-il plus où aller, il est dans `stuck`, et c'est elle qui s'arrête.
+## Vrai s'il a bougé.
 func _make_way(r: RaftData, delta: float) -> bool:
 	if not _is_by_island(r):
-		r.nudged = false
+		if not _is_by_island(r, WS.RAFT_LENGTH): # poussé jusqu'au bord, il ne l'apprend pas deux fois
+			r.nudged = false
+			r.passed = false
 		return false
 	var m: TurtleMoment = island["moment"]
 	var gap := _way_gap(r, r.position)
@@ -345,22 +350,43 @@ func _make_way(r: RaftData, delta: float) -> bool:
 	var far := minf(speed * delta, WS.RAFT_HULL_MARGIN - gap)
 	var here := TurtleRules.raft_gap(m, m.place, r.shape, r.position, r.yaw) <= gap
 	var way := _out_of_island(m, m.place if here else island["soon"], r.position)
-	var zones := _kept_zones(r)
 	for aside in DRIFT_ASIDE:
-		var step := way.rotated(aside) * far
-		var to := r.position + Vector3(step.x, 0.0, step.y)
-		if _way_gap(r, to) <= gap or not _can_move(r, to, r.yaw) \
-				or zones.any(func(zone: Rect2) -> bool:
-					var after := _zone_gap(r, to, zone)
-					return after < WS.RAFT_HULL_MARGIN and after < _zone_gap(r, r.position, zone)):
-			continue
-		r.position = to
-		if not r.nudged:
-			r.nudged = true
-			pushed.append(r.id)
-		return true
-	stuck.append(r.id)
+		var side := way.rotated(aside) * far
+		var step := Vector3(side.x, 0.0, side.y)
+		if _way_gap(r, r.position + step) > gap and _shove(r, step):
+			return true
+	if not r.passed:
+		stuck.append(r.id)
 	return false
+
+
+## Pousse le radeau `r` d'un pas ; un autre qui le retient s'écarte d'abord, du même pas. Jamais
+## dans une rive, ni dans la base d'un autre. `behind` : ceux qui poussent. Vrai s'il a bougé.
+func _shove(r: RaftData, step: Vector3, behind: Array[RaftData] = []) -> bool:
+	var to := r.position + step
+	if _is_kept_by_island(r, to, r.yaw) or not _floats_at(r, to, r.yaw) \
+			or _kept_zones(r).any(func(zone: Rect2) -> bool:
+				var after := _zone_gap(r, to, zone)
+				return after < WS.RAFT_HULL_MARGIN and after < _zone_gap(r, r.position, zone)):
+		return false
+	var chain := behind.duplicate()
+	chain.append(r)
+	for id: int in rafts:
+		var other: RaftData = rafts[id]
+		if other != r and _is_kept_by(r, to, r.yaw, other) and (behind.has(other) or not _shove(other, step, chain)):
+			return false
+	r.position = to
+	if not r.nudged and _is_by_island(r):
+		r.nudged = true
+		pushed.append(r.id)
+	return true
+
+
+## La tortue-île a fait demi-tour à cause d'eux. Un radeau pris entre elle et une rive l'est
+## encore après : elle s'en va quand même, sinon elle tournerait là sans fin. Il ne perd rien.
+func let_stuck_be() -> void:
+	for id in stuck:
+		(rafts[id] as RaftData).passed = true
 
 
 ## Vers où pousser ce qui est en `pos`, elle étant en `at` : dehors, par le bord le plus proche de
@@ -509,30 +535,35 @@ func _move_blocked(r: RaftData, to: Vector3, yaw: float) -> bool:
 	if _is_kept_by_island(r, to, yaw):
 		return true
 	for other_id: int in rafts:
-		if other_id == r.id:
-			continue
-		var other: RaftData = rafts[other_id]
-		# Presque toujours : loin. (Deux radeaux simples : 5,5 blocs, plus que
-		# RAFT_MIN_SPACING.)
-		var near := r.shape.radius + other.shape.radius + WS.RAFT_HULL_MARGIN
-		if to.distance_squared_to(other.position) > near * near:
-			continue
-		var o := Vector2(other.position.x, other.position.z)
-		var new_d := Vector2(to.x, to.z).distance_to(o)
-		if new_d < WS.RAFT_MIN_SPACING and new_d < Vector2(r.position.x, r.position.z).distance_to(o):
-			return true
-		if not r.has_grown() and not other.has_grown():
-			continue
-		var gap := RaftShape.hull_gap(r.shape.hull, RaftShape.plan_at(to, yaw), other.shape.hull, other.plan())
-		if gap < WS.RAFT_HULL_MARGIN and gap < RaftShape.hull_gap(r.shape.hull, r.plan(), other.shape.hull, other.plan()):
+		if other_id != r.id and _is_kept_by(r, to, yaw, rafts[other_id]):
 			return true
 	return false
 
 
+## Le même, pour cet autre radeau seul.
+func _is_kept_by(r: RaftData, to: Vector3, yaw: float, other: RaftData) -> bool:
+	# Presque toujours : loin. (Deux radeaux simples : 5,5 blocs, plus que
+	# RAFT_MIN_SPACING.)
+	var near := r.shape.radius + other.shape.radius + WS.RAFT_HULL_MARGIN
+	if to.distance_squared_to(other.position) > near * near:
+		return false
+	var o := Vector2(other.position.x, other.position.z)
+	var new_d := Vector2(to.x, to.z).distance_to(o)
+	if new_d < WS.RAFT_MIN_SPACING and new_d < Vector2(r.position.x, r.position.z).distance_to(o):
+		return true
+	if not r.has_grown() and not other.has_grown():
+		return false
+	var gap := RaftShape.hull_gap(r.shape.hull, RaftShape.plan_at(to, yaw), other.shape.hull, other.plan())
+	return gap < WS.RAFT_HULL_MARGIN and gap < RaftShape.hull_gap(r.shape.hull, r.plan(), other.shape.hull, other.plan())
+
+
 ## Vrai si le radeau peut passer de sa place à `to`, cap `yaw`.
 func _can_move(r: RaftData, to: Vector3, yaw: float) -> bool:
-	if _move_blocked(r, to, yaw):
-		return false
+	return not _move_blocked(r, to, yaw) and _floats_at(r, to, yaw)
+
+
+## Vrai si l'eau y est pour lui.
+func _floats_at(r: RaftData, to: Vector3, yaw: float) -> bool:
 	if not r.has_grown():
 		return waters.fits(r.shape, to, yaw, false)
 	# Au large, rien ne dépassait sous sa coque ni tout près au pas d'avant : il
