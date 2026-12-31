@@ -151,6 +151,8 @@ const VOYAGE_HURT_DROP := 12
 const VOYAGE_FAINT_DROP := 40
 const VOYAGE_DROP_MS := 1000
 const VOYAGE_SEEN_TOLERANCE := 0.01
+## Les mesures faites sur la tortue-île, et sa mise en route.
+const Dos := preload("res://tools/creatures/essais/dos_tortue.gd")
 const SEED := 424242
 const PORT := 24699
 ## Énigmes, en Voyage : une seed qui a celle du marais et celle de la forêt ; ce que
@@ -190,6 +192,21 @@ const GIANT_FILE := "user://__test_reseau_geant.json"
 const GIANT_BESIDE := 8.0
 const GIANT_AWAY := 40.0
 const GIANT_LAG := 0.3
+## La tortue-île, à deux (--role=tortue_host / tortue_client) : la graine de son essai, dans un
+## monde neuf ; le client sur son dos, l'hôte à terre ; ce que le client en a vu, puis son saut,
+## enfin son retour pendant que l'hôte est sur elle. Où ils s'y tiennent (son repère), pendant
+## combien de secondes ils comparent, et à combien de blocs près ; où il saute à l'eau.
+const WORLD_TURTLE := "__test_reseau_tortue"
+const TURTLE_FILE := "user://__test_reseau_tortue.json"
+const TURTLE_JUMP_FILE := "user://__test_reseau_tortue_saut.json"
+const TURTLE_BACK_FILE := "user://__test_reseau_tortue_retour.json"
+const TURTLE_GUEST := Vector3(3.0, 2.0, -3.0)
+const TURTLE_HOST := Vector3(-2.5, 2.0, 3.0)
+const TURTLE_SECONDS := 8.0
+const TURTLE_GAP := 0.3
+const TURTLE_LAG := 0.3
+const TURTLE_WATER := Vector3(16.0, 0.0, -2.3)
+const TURTLE_AWAY := 25.0
 ## Dit par chaque hôte quand son monde est prêt : tools/run_net_test.sh lance alors
 ## le client (à tenir d'accord avec lui).
 const CLIENT_AWAITED := "client attendu"
@@ -463,12 +480,16 @@ func _run() -> void:
 		await _run_giant_host()
 	elif _role == "giant_client":
 		await _run_giant_client()
+	elif _role == "tortue_host":
+		await _run_turtle_host()
+	elif _role == "tortue_client":
+		await _run_turtle_client()
 	elif _role == "version_host":
 		await _run_version_host()
 	elif _role == "version_client":
 		await _run_version_client()
 	else:
-		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, riddle_host, riddle_client, dragon_host, dragon_client, giant_host, giant_client, version_host ou version_client attendu")
+		_fail("--role=host, client, voyage_host, voyage_client, raft_host, raft_client, riddle_host, riddle_client, dragon_host, dragon_client, giant_host, giant_client, tortue_host, tortue_client, version_host ou version_client attendu")
 
 
 func _start_game() -> Player:
@@ -2771,6 +2792,224 @@ func _run_giant_client() -> void:
 	_game.free()
 	_session.stop()
 	quit(0)
+
+
+## La tortue-île, à deux : le client sur son dos pendant qu'elle nage, l'hôte à terre ; il saute,
+## elle s'arrête et lui tend la nageoire de son côté ; il s'en va, et revient sur elle pendant
+## que l'hôte y est. Sa route est posée ici, telle que son gardien l'enverrait.
+func _run_turtle_host() -> void:
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_TURTLE))
+	_remove_files([TURTLE_FILE, TURTLE_JUMP_FILE, TURTLE_BACK_FILE])
+	if _session.start_host(WORLD_TURTLE, TurtleTrial.SEED, PORT) != OK:
+		return _fail("impossible d'ouvrir le port %d" % PORT)
+	_session.options = {WS.RULE_GREAT_BEASTS: true}
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur hôte n'a pas atterri")
+	var server: GameServer = _game.server
+	var great := server.great_keeper
+	if great == null or not await _until_alone(func() -> bool: return great.status == GreatKeeper.Status.ACTIVE) or great.turtle == null:
+		return _fail("pas de tortue dans ce monde neuf")
+	_log("elle dort à son mouillage")
+	_log(CLIENT_AWAITED)
+	if not await _until_alone(func() -> bool: return server.players.size() == 2):
+		return _fail("le client n'est pas venu")
+	var guest := _turtle_guest(server)
+	if not await _until(player, func() -> bool: return guest.arrived):
+		return _fail("le client n'est pas arrivé")
+	var body: TurtleBody = _game.great_field.turtle
+	var her := Dos.Mesures.new(self, _game)
+	await her.set_out(0)
+	_put_on_her(server, guest, TURTLE_GUEST)
+	if not await _until(player, func() -> bool: return guest.raft_id == WS.ABOARD_TURTLE and not guest.waits_aboard):
+		return _fail("le client n'est pas sur elle")
+	# Où l'hôte la voit, et le client sur elle : [heure, horloge, place, place du client].
+	var seen := []
+	var note := func() -> void:
+		var other: RemotePlayer = _game.remote_players.get(guest.peer_id)
+		if other != null:
+			seen.append([Time.get_unix_time_from_system(), _game.great_field.clock.time, body.moment.place.origin, body.global_transform.affine_inverse() * other.global_position])
+	physics_frame.connect(note)
+	if not await _until_later(player, func() -> bool: return FileAccess.file_exists(TURTLE_FILE)):
+		return _fail("le client n'a pas dit ce qu'il a vu d'elle")
+	physics_frame.disconnect(note)
+	var told: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TURTLE_FILE))
+	var clocks := PackedFloat64Array(seen.map(func(s: Array) -> float: return s[1]))
+	var times := PackedFloat64Array(seen.map(func(s: Array) -> float: return s[0]))
+	var apart := 0.0
+	var lag := 0.0
+	var slip := 0.0
+	var count := 0
+	for row: Array in told["seen"]:
+		var i := clocks.bsearch(row[1])
+		var k := times.bsearch(row[0])
+		if i <= 0 or i >= seen.size() or k <= 0 or k >= seen.size():
+			continue
+		count += 1
+		apart = maxf(apart, (seen[i][2] as Vector3).distance_to(Vector3(row[2], row[3], row[4])))
+		lag = maxf(lag, absf(clocks[k] - row[1]))
+		slip = maxf(slip, (seen[k][3] as Vector3).distance_to(Vector3(row[5], row[6], row[7])))
+	var gone: float = (seen[-1][2] as Vector3).distance_to(seen[0][2])
+	_log("%d relevés sur %.0f blocs : elle est à %.2f bloc près, l'horloge à %.2f s, le client sur elle à %.2f bloc" % [count, gone, apart, lag, slip])
+	if count < 100 or gone < 5.0 or apart > TURTLE_GAP or lag > TURTLE_LAG or slip > TURTLE_GAP:
+		return _fail("les deux ne la voient pas à la même place, ou lui sur elle")
+	# Il saute à l'eau : elle s'arrête, et lui tend la nageoire de son côté.
+	if not await _until(player, func() -> bool: return guest.raft_id == 0 and guest.position.y < WS.SEA_LEVEL + 0.2):
+		return _fail("le client n'est pas à l'eau")
+	var side := signf((great.turtle.moment().place.affine_inverse() * guest.position).x)
+	great.turtle.way.then(great.clock + WS.GREAT_TURTLE_TOLD, 0.0, 1.0, 0.0)
+	great.turtle.way.then(great.clock + WS.GREAT_TURTLE_TOLD + WS.GREAT_TURTLE_PACE, 0.0, 1.0, side)
+	great._tell(GreatBeasts.TURTLE)
+	if not await _until_later(player, func() -> bool: return FileAccess.file_exists(TURTLE_JUMP_FILE)):
+		return _fail("le client n'est pas remonté")
+	var jump: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TURTLE_JUMP_FILE))
+	if jump["side"] != body.moment.side or side != body.moment.side or not body.has_quay() \
+			or (body.moment.place.origin - Vector3(jump["x"], jump["y"], jump["z"])).length() > TURTLE_GAP:
+		return _fail("elle ne s'est pas arrêtée au même endroit, du même côté : %s" % [jump])
+	if not await _until(player, func() -> bool: return guest.raft_id == WS.ABOARD_TURTLE):
+		return _fail("le serveur ne sait pas le client remonté")
+	_log("elle s'est arrêtée, nageoire %s tendue ; il est remonté par là" % ("droite" if side > 0.0 else "gauche"))
+	_remove_files([TURTLE_JUMP_FILE])
+	# Il s'en va ; l'hôte prend sa place, et elle repart.
+	if not await _until_alone(func() -> bool: return server.players.size() == 1):
+		return _fail("le client n'est pas parti")
+	var from := guest.raft_local
+	great.turtle.way.then(great.clock, 0.0, 1.0, 0.0)
+	_put_on_her(server, server.get_player(WS.SERVER_PEER_ID), TURTLE_HOST)
+	await her.pas(300)
+	await her.set_out(4)
+	var left_at := body.moment.place.origin
+	if not await _until_alone(func() -> bool: return body.moment.place.origin.distance_to(left_at) > TURTLE_AWAY):
+		return _fail("elle n'avance pas")
+	_tell(TURTLE_BACK_FILE, {"x": from.x, "y": from.y, "z": from.z})
+	if not await _until_alone(func() -> bool: return server.players.size() == 2):
+		return _fail("le client ne revient pas")
+	guest = _turtle_guest(server)
+	if not await _until(player, func() -> bool: return guest.raft_id == WS.ABOARD_TURTLE and guest.arrived and not guest.waits_aboard) \
+			or not await _until(player, func() -> bool: return _seen_on_her(guest.peer_id)):
+		return _fail("revenu, l'hôte ne le voit pas debout sur elle")
+	if not await _until_later(player, func() -> bool: return not FileAccess.file_exists(TURTLE_BACK_FILE)):
+		return _fail("le client ne voit pas l'hôte debout sur elle")
+	if player.carrier_under() != body or body.moment.swim < 1.0:
+		return _fail("l'hôte n'est plus sur elle, ou elle ne nage plus")
+	_log("il est revenu pendant qu'elle nageait, l'hôte dessus")
+	_log("tortue : RÉUSSI")
+	_remove_files([TURTLE_FILE]) # le client s'en va quand il ne le voit plus
+	await _until_alone(func() -> bool: return root.multiplayer.get_peers().is_empty())
+	_game.free()
+	_session.stop()
+	_remove_dir(WS.SAVES_DIR.path_join(WORLD_TURTLE))
+	quit(0)
+
+
+func _run_turtle_client() -> void:
+	if not await _connect():
+		return _fail("pas connecté à l'hôte (tortue)")
+	var player := await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur client n'a pas atterri (tortue)")
+	var body: TurtleBody = _game.great_field.turtle
+	if body == null:
+		return _fail("elle n'est pas arrivée avec le monde")
+	if not await _until_later(player, func() -> bool: return player.carrier_under() == body and not player.waiting_for_terrain and body.moment.swim >= 1.0):
+		return _fail("il n'est pas sur elle, ou elle ne nage pas")
+	var seen := []
+	var going := 0.0
+	while going < TURTLE_SECONDS:
+		await _with_other()
+		await physics_frame
+		going += 1.0 / Engine.physics_ticks_per_second
+		var her := body.moment.place.origin
+		var local := body.next_transform.affine_inverse() * player.global_position
+		seen.append([Time.get_unix_time_from_system(), body.clock.time, her.x, her.y, her.z, local.x, local.y, local.z])
+		if player.carrier_under() != body:
+			return _fail("tombé d'elle, en %s" % local)
+	_log("%.0f secondes sur son dos" % going)
+	await _until(player, _after(1.0)) # l'hôte en voit la fin
+	_tell(TURTLE_FILE, {"seen": seen})
+	# À l'eau, par sa droite ; il attend sa nageoire, et remonte.
+	if not await _heads(player, body, TURTLE_WATER, ["move_forward", "jump"], func() -> bool: return player.in_water):
+		return _fail("il ne saute pas à l'eau (%s)" % (body.next_transform.affine_inverse() * player.global_position))
+	_hold("jump", false)
+	if not await _until_later(player, body.has_quay):
+		return _fail("elle ne lui tend pas la nageoire")
+	var swum := (body.next_transform.affine_inverse() * player.global_position).x
+	if not await _heads(player, body, Vector3(10.0 * signf(swum), 0, -2.3), ["move_forward", "jump"], func() -> bool:
+			return player.hoist == null and player.is_on_floor() and player.carrier_under() == body):
+		return _fail("il ne remonte pas (%s)" % (body.next_transform.affine_inverse() * player.global_position))
+	var at := body.moment.place.origin
+	_tell(TURTLE_JUMP_FILE, {"side": body.moment.side, "x": at.x, "y": at.y, "z": at.z})
+	if not await _until(player, func() -> bool: return not FileAccess.file_exists(TURTLE_JUMP_FILE)):
+		return _fail("l'hôte ne l'a pas vu remonter")
+	_log("à l'eau, puis remonté par la nageoire qu'elle lui tend")
+	# Il coupe, et revient pendant que l'hôte est sur elle.
+	_game.free()
+	_session.stop()
+	if not await _until_alone(func() -> bool: return FileAccess.file_exists(TURTLE_BACK_FILE)):
+		return _fail("l'hôte n'est pas monté sur elle")
+	var from: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TURTLE_BACK_FILE))
+	if not await _connect():
+		return _fail("reconnexion impossible (tortue)")
+	player = await _start_game()
+	if player == null or player.waiting_for_terrain:
+		return _fail("le joueur n'a pas atterri après reconnexion (tortue)")
+	body = _game.great_field.turtle
+	var there := body.next_transform.affine_inverse() * player.global_position
+	# Parti de sa nageoire, rentrée depuis : sur sa carapace, au plus près.
+	var wanted := GreatShape.onto(GreatShape.turtle(0), Vector3(from["x"], from["y"], from["z"]))
+	if player.carrier_under() != body or there.distance_to(wanted) > TURTLE_GAP or body.moment.swim < 1.0:
+		return _fail("revenu en %s au lieu de %s, sur elle" % [there, wanted])
+	if not await _until(player, func() -> bool: return _seen_on_her(WS.SERVER_PEER_ID)):
+		return _fail("il ne voit pas l'hôte debout sur elle")
+	await _until(player, _after(1.0))
+	_remove_files([TURTLE_BACK_FILE])
+	_log("revenu sur elle, en %s ; l'hôte y est debout" % there)
+	if not await _until_later(player, func() -> bool: return not FileAccess.file_exists(TURTLE_FILE)):
+		return _fail("l'hôte n'a pas fini")
+	_log("tortue : RÉUSSI")
+	_game.free()
+	_session.stop()
+	quit(0)
+
+
+func _turtle_guest(server: GameServer) -> ServerPlayer:
+	for id: int in server.players:
+		if id != WS.SERVER_PEER_ID:
+			return server.players[id]
+	return null
+
+
+## Pose `p` sur elle en `local`, par le chemin de tout déplacement du serveur.
+func _put_on_her(server: GameServer, p: ServerPlayer, local: Vector3) -> void:
+	server._move_player_to(p, server.great_keeper.turtle.moment().place * local)
+	server._put_on_turtle(p, local)
+	_game.receive_teleport.rpc_id(p.peer_id, p.position, p.raft_id, p.raft_local)
+
+
+## L'autre joueur se voit-il debout sur elle ?
+func _seen_on_her(peer: int) -> bool:
+	var other: RemotePlayer = _game.remote_players.get(peer)
+	var body: TurtleBody = _game.great_field.turtle
+	return other != null and other.get_carrier() == body and other._ground \
+		and body.carries(body.global_transform.affine_inverse() * other.global_position)
+
+
+## Va vers `to` (son repère, là où il est à cet instant), ces touches tenues, jusqu'à `done`.
+func _heads(player: Player, body: TurtleBody, to: Vector3, keys: Array, done: Callable) -> bool:
+	var t0 := Time.get_ticks_msec()
+	for key: String in keys:
+		_hold(key, true)
+	var ok := false
+	while not ok and Time.get_ticks_msec() - t0 < TIMEOUT_MS:
+		var way := body.next_transform * to - player.global_position
+		if player.hoist == null:
+			player.rotation.y = atan2(-way.x, -way.z)
+		await _with_other()
+		await physics_frame
+		ok = done.call()
+	for key: String in keys:
+		_hold(key, false)
+	return ok
 
 
 ## À `far` blocs du géant, sur le côté de sa route, au sol.
