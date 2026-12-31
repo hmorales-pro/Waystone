@@ -10,8 +10,7 @@ const DRAGON := "waystone:peak_dragon"
 const TURTLE := "waystone:island_turtle"
 const GIANT := "waystone:moss_giant"
 ## Celles que l'on peut rencontrer dans cette version : le carnet ne laisse deviner qu'elles.
-## La tortue s'y ajoute le jour où elle se montre (étape G6).
-const MET_HERE: Array[String] = [DRAGON, GIANT]
+const MET_HERE: Array[String] = [DRAGON, GIANT, TURTLE]
 
 static var _registry := {}
 static var _loaded := false

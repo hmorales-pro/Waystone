@@ -39,6 +39,8 @@ var met := false
 ## Elle s'est éveillée depuis l'ouverture : ce qui est écrit d'elle a changé. Tant qu'elle dort,
 ## son entrée ne se réécrit pas.
 var woken := false
+## Elle ne décide plus rien : sa route est à qui la pose (essais, captures).
+var frozen := false
 
 var _moment: TurtleMoment
 var _moment_of := [] # [route, heure] de `_moment`
@@ -119,7 +121,7 @@ func to_save() -> void:
 ## À chaque pas du gardien ; elle ne regarde autour d'elle que tous les WS.GREAT_CHECK.
 func tick(delta: float) -> void:
 	_since += delta
-	if _since < WS.GREAT_CHECK:
+	if _since < WS.GREAT_CHECK or frozen:
 		return
 	var passed := _since
 	_since = 0.0
@@ -233,9 +235,12 @@ func _watch_people(passed: float) -> void:
 ## plus loin aussi) ; ni couché, ni en l'air, ni à terre, et tant qu'elle a de la patience.
 func _asks(p: ServerPlayer, her: TurtleMoment) -> bool:
 	var far := Vector2(p.position.x - her.place.origin.x, p.position.z - her.place.origin.z).length()
+	var at := Vector3i(p.position.floor())
+	if _waited.has(p.key):
+		at.y = mini(at.y, WS.SEA_LEVEL - 1) # il se hisse : sorti de l'eau, pas encore sur elle
 	return far <= (WS.GREAT_TURTLE_FORGETS if _waited.has(p.key) else WS.GREAT_TURTLE_NEAR) \
 		and _patience.get(p.key, WS.GREAT_TURTLE_STAYS) > 0.0 and p.emote != WS.REST_EMOTE \
-		and (not _leaves.has(p.key) if p.raft_id > 0 else server.world.get_block(Vector3i(p.position.floor())) == Blocks.WATER)
+		and (not _leaves.has(p.key) if p.raft_id > 0 else server.world.get_block(at) == Blocks.WATER)
 
 
 func _is_waiting() -> bool:

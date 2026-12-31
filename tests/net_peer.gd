@@ -2796,7 +2796,7 @@ func _run_giant_client() -> void:
 
 ## La tortue-île, à deux : le client sur son dos pendant qu'elle nage, l'hôte à terre ; il saute,
 ## elle s'arrête et lui tend la nageoire de son côté ; il s'en va, et revient sur elle pendant
-## que l'hôte y est. Sa route est posée ici, telle que son gardien l'enverrait.
+## que l'hôte y est. Sa route est posée au large ; dès qu'il est à l'eau, son gardien décide.
 func _run_turtle_host() -> void:
 	_remove_dir(WS.SAVES_DIR.path_join(WORLD_TURTLE))
 	_remove_files([TURTLE_FILE, TURTLE_JUMP_FILE, TURTLE_BACK_FILE])
@@ -2853,13 +2853,11 @@ func _run_turtle_host() -> void:
 	_log("%d relevés sur %.0f blocs : elle est à %.2f bloc près, l'horloge à %.2f s, le client sur elle à %.2f bloc" % [count, gone, apart, lag, slip])
 	if count < 100 or gone < 5.0 or apart > TURTLE_GAP or lag > TURTLE_LAG or slip > TURTLE_GAP:
 		return _fail("les deux ne la voient pas à la même place, ou lui sur elle")
-	# Il saute à l'eau : elle s'arrête, et lui tend la nageoire de son côté.
+	# Il saute à l'eau : son gardien, seul, l'arrête et lui tend la nageoire de son côté.
+	her.turtle.frozen = false
 	if not await _until(player, func() -> bool: return guest.raft_id == 0 and guest.position.y < WS.SEA_LEVEL + 0.2):
 		return _fail("le client n'est pas à l'eau")
 	var side := signf((great.turtle.moment().place.affine_inverse() * guest.position).x)
-	great.turtle.way.then(great.clock + WS.GREAT_TURTLE_TOLD, 0.0, 1.0, 0.0)
-	great.turtle.way.then(great.clock + WS.GREAT_TURTLE_TOLD + WS.GREAT_TURTLE_PACE, 0.0, 1.0, side)
-	great._tell(GreatBeasts.TURTLE)
 	if not await _until_later(player, func() -> bool: return FileAccess.file_exists(TURTLE_JUMP_FILE)):
 		return _fail("le client n'est pas remonté")
 	var jump: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TURTLE_JUMP_FILE))
@@ -2874,10 +2872,7 @@ func _run_turtle_host() -> void:
 	if not await _until_alone(func() -> bool: return server.players.size() == 1):
 		return _fail("le client n'est pas parti")
 	var from := guest.raft_local
-	great.turtle.way.then(great.clock, 0.0, 1.0, 0.0)
 	_put_on_her(server, server.get_player(WS.SERVER_PEER_ID), TURTLE_HOST)
-	await her.pas(300)
-	await her.set_out(4)
 	var left_at := body.moment.place.origin
 	if not await _until_alone(func() -> bool: return body.moment.place.origin.distance_to(left_at) > TURTLE_AWAY):
 		return _fail("elle n'avance pas")

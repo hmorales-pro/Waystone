@@ -1455,6 +1455,8 @@ func _find_ledge(dir: Vector3) -> Hoist:
 			near.append(child)
 	var turtle := great_field.turtle if great_field != null else null
 	if turtle != null and turtle.has_quay() and _way_to(turtle).length() <= BOARDING_REACH:
+		if _way_to(turtle) == Vector3.ZERO:
+			return _lifted_by(turtle)
 		near.append(turtle)
 	var best: MobileStructure = null
 	for by in near:
@@ -1473,6 +1475,15 @@ func _find_ledge(dir: Vector3) -> Hoist:
 	found.beside = true
 	found.gap = left
 	return found
+
+
+## Il est sous la nageoire qu'elle vient de poser : il l'attendait là. Elle le soulève.
+func _lifted_by(turtle: TurtleBody) -> Hoist:
+	var to := turtle.global_transform.affine_inverse() * global_position
+	to += turtle.way_to_quay(to, WS.PLAYER_RADIUS)
+	to.y = GreatShape.top(TurtleRules.solid(turtle.moment), to.x, to.z)
+	var up := turtle.global_transform * to
+	return Hoist.make(turtle, global_position, up, up, false)
 
 
 ## Vrai si `raft` est à portée : partout où E le serait (nearest_raft), et d'une brassée de

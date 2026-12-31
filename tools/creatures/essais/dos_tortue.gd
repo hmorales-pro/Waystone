@@ -3,19 +3,21 @@ extends SceneTree
 ## un vrai radeau, le serveur ; elle dort, nage, tourne et pivote. Des chiffres, là où
 ## tests/turtle_ride_tests.gd ne dit que oui ou non (les mêmes mesures : `Mesures`).
 ##   godot --headless --fixed-fps 60 --path . -s tools/creatures/essais/dos_tortue.gd
-##     -- [--essais=debout,saut,hisser,nage,radeau,horloge] [--relief=0]
+##     -- [--essais=debout,saut,hisser,nage,radeau,horloge,vivante] [--relief=0]
+## Sa route y est posée à la main ; « vivante » la laisse à son gardien : il saute, elle l'attend.
 ## Code 1 si l'une d'elles sort de ses limites.
 
 const MONDE := "__dos_tortue"
 const GRAINE := 2024
 const GLISSE := 0.05 # blocs, dans son repère
-const ESSAIS := ["debout", "saut", "hisser", "nage", "radeau", "horloge"]
+const ESSAIS := ["debout", "saut", "hisser", "nage", "radeau", "horloge", "vivante"]
 
 
 ## Ce qui se mesure sur elle, dans la partie `game` ouverte ; `tree` : qui fait passer le temps.
 class Mesures:
 	extends RefCounted
 	const PAS := 60 # par seconde
+	const BACK := Vector3(3.0, 2.2, -3.0)
 	const TOUCHES: Array[String] = ["move_forward", "jump", "sprint", "descend"]
 
 	var tree: SceneTree
@@ -59,7 +61,9 @@ class Mesures:
 		give(way)
 		await pas(int(WS.GREAT_TURTLE_QUAY * PAS) + 30)
 
+	## Sa route est la nôtre : son gardien n'y touche plus (`vivante` la lui rend).
 	func give(way: TurtleWay) -> void:
+		turtle.frozen = true
 		turtle.way = way
 		server.great_keeper._tell(GreatBeasts.TURTLE)
 
@@ -103,6 +107,38 @@ class Mesures:
 			await tree.physics_frame
 			most = maxf(most, (local() - there).length())
 		return most
+
+	## Il saute de son dos à l'eau vers `out` (son repère), y reste `waits` secondes, puis revient vers
+	## `back` : [l'attendait-elle, arrêtée, sa nageoire posée de son côté ; combien elle a avancé ; en
+	## combien de secondes il est de nouveau debout sur elle (-1 : jamais) ; où].
+	func dives(out: Vector3, waits: float, back: Vector3) -> Array:
+		put(BACK)
+		await pas(60)
+		var from := body.moment.way
+		await heads(out, ["move_forward", "jump"], 8.0, func() -> bool: return player.in_water)
+		await pas(int(waits * PAS))
+		var m := body.moment
+		var kept := m.swim == 0.0 and body.has_quay() and m.side == (1 if local().x >= 0.0 else -1)
+		var gone := m.way - from
+		var after := await heads(back, ["move_forward", "jump"], 20.0,
+			func() -> bool: return player.hoist == null and player.carrier_under() == body and player.is_on_floor())
+		return [kept, gone, after, local()]
+
+	## Va vers `to` (son repère, là où c'est à chaque instant), ces touches tenues, jusqu'à `done` :
+	## au bout de combien de secondes ; -1 : jamais.
+	func heads(to: Vector3, keys: Array, seconds: float, done: Callable) -> float:
+		press(keys)
+		var after := -1.0
+		for i in int(seconds * PAS):
+			if player.hoist == null:
+				var way := body.next_transform * to - player.global_position
+				player.rotation.y = atan2(-way.x, -way.z)
+			await tree.physics_frame
+			if done.call():
+				after = float(i) / PAS
+				break
+		press([])
+		return after
 
 	## Un saut sur place : [de combien il retombe à côté, le serveur l'y a-t-il gardé, et était-il
 	## bien en l'air].
@@ -274,11 +310,18 @@ func _hisser() -> void:
 
 
 func _nage() -> void:
-	await _m.set_out(0)
-	await _m.pas(400)
+	for en_route: bool in [true, false]:
+		await _m.set_out(0, 0.0, en_route)
+		await _m.pas(400)
+		print("  ", "elle nage" if en_route else "elle est arrêtée")
+		# Arrêtée, son ventre ne passe pas : il en sort de lui-même avant que le souffle ne baisse.
+		await _flotte(20.0 if en_route else WS.BREATH_SECONDS * (1.0 - WS.BREATH_LOW))
+
+
+func _flotte(most: float) -> void:
 	for quoi: Array in [["droit devant", Vector3(0, -WS.SWIM_FLOAT, -13)], ["sous elle", Vector3(0, -3.4, 1)], ["dedans", Vector3(1, 0.4, 2)], ["dedans, au bord", Vector3(5, 0.0, 0)], ["sous la tête", Vector3(0, -1.6, -9.5)]]:
-		var r := await _m.floats(quoi[1], 20.0)
-		_dit(r[0] >= 0.0 and not r[1], "%s : à l'air en %.2f s, dedans à la fin : %s, en %s" % [quoi[0], r[0], r[1], r[2]])
+		var r := await _m.floats(quoi[1], 45.0)
+		_dit(r[0] >= 0.0 and r[0] < most and not r[1], "%s : à l'air en %.2f s, dedans à la fin : %s, en %s" % [quoi[0], r[0], r[1], r[2]])
 
 
 func _radeau() -> void:
@@ -346,3 +389,34 @@ func _horloge() -> void:
 	await _m.pas(10)
 	_dit((_m.local() - there).length() <= GLISSE and _m.body.moment.place.origin.distance_to(was) > 5.0 and _m.player.is_on_floor(),
 		"horloge recalée de 7 s : elle saute de %.1f blocs, lui de %.4f dans son repère, tenu %d pas de plus, au sol %s, forces %d" % [_m.body.moment.place.origin.distance_to(was), (_m.local() - there).length(), held, _m.player.is_on_floor(), _m.server.get_player(WS.SERVER_PEER_ID).body.health])
+
+
+## Son gardien décide de tout : il plonge de chaque côté, elle s'arrête et lui tend sa nageoire,
+## il remonte par son dos ou par là ; puis elle repart.
+func _vivante() -> void:
+	await _m.set_out(0)
+	_m.turtle.frozen = false
+	_m.put(Mesures.BACK)
+	await _m.pas(900)
+	for quoi: Array in [["du flanc droit", Vector3(16, 0, -2), 0.0], ["du flanc gauche", Vector3(-16, 0, -2), -10.0], ["de l'arrière", Vector3(1, 0, 17), 0.0], ["de la tête", Vector3(2, 0, -17), 10.0]]:
+		var r := await _m.dives(quoi[1], 16.0, Vector3(quoi[2], 0, -2.3))
+		_dit(r[0] and r[1] < 10.0, "plongé %s : elle s'arrête %.1f blocs plus loin, nageoire de son côté : %s" % [quoi[0], r[1], r[0]])
+		_dit(r[2] >= 0.0, "  revenu vers %s : debout sur elle en %.1f s, en %s" % ["son dos" if quoi[2] == 0.0 else "sa nageoire", r[2], r[3]])
+		if r[2] >= 0.0:
+			_m.put(Mesures.BACK)
+		await _m.pas(1200)
+		_dit(_m.body.moment.swim > 0.0 and _m.body.moment.quay == 0.0, "  elle est repartie, nageoire rentrée")
+	# Il l'attend juste là où elle pose sa nageoire : elle le soulève, d'un appui sur Espace.
+	_m.put(Vector3(9.5, -WS.SWIM_FLOAT, -2.3))
+	for i in 1200:
+		_m.player.global_position = _m.body.next_transform * Vector3(9.5, _m.local().y, -2.3)
+		await _m.pas(1)
+		if _m.body.has_quay():
+			break
+	await _m.pas(30)
+	var under := _m.local()
+	_m.press(["jump"])
+	await _m.pas(10)
+	_m.press([])
+	await _m.pas(130)
+	_dit(_m.player.carrier_under() == _m.body and _m.player.is_on_floor() and _m.local().y > 0.5, "sous sa nageoire (%s) : elle le soulève, en %s" % [under, _m.local()])

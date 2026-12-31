@@ -422,9 +422,6 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 			grove_keeper.unstick(p)
 			if great_keeper != null:
 				great_keeper.unstick(p)
-			var beside: Variant = _turtle().beside(p) if _turtle() != null else null
-			if beside != null: # il nageait là où elle dort
-				p.position = beside
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -2232,8 +2229,8 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Body.Support:
 	var pos := p.position
 	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
-	if p.raft_id == WS.ABOARD_TURTLE:
-		var back := _shell_under(pos, WS.RAFT_DECK_TOLERANCE if fast else WS.BODY_NEAR_GROUND)
+	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null:
+		var back := _turtle().back_under(_foot_points(pos), pos.y, WS.RAFT_DECK_TOLERANCE if fast else WS.BODY_NEAR_GROUND)
 		return Body.Support.new(minf(back, pos.y), 1.0) if back > -INF else null
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
 		var raft := vehicles.get_raft(p.raft_id)
@@ -2251,24 +2248,12 @@ func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Bo
 	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
 	var support := shown if on_shown else grid
 	if great_keeper != null: # la mousse du dragon endormi porte, et amortit tout ; la tortue aussi
-		var back := maxf(great_keeper.back_under(_foot_points(pos), pos.y, reach), _shell_under(pos, reach))
+		var back := great_keeper.back_under(_foot_points(pos), pos.y, reach)
 		if back > -INF and (support == null or back > support.floor_y):
 			return Body.Support.new(minf(back, pos.y), 1.0)
 	if falling and support != null and support.natural:
 		support.passing = not _touches_shown_floor(pos)
 	return support
-
-
-## Hauteur du dos de la tortue-île sous les pieds `pos`, à `reach` au plus ; -INF : rien.
-func _shell_under(pos: Vector3, reach: float) -> float:
-	var out := -INF
-	if _turtle() != null:
-		var m := _turtle().moment()
-		for point: Vector2 in _foot_points(pos):
-			var y := GreatShape.top_at(TurtleRules.solid(m), m.place, point.x, point.y)
-			if y <= pos.y + WS.BODY_EDGE_SINK and pos.y - y <= reach:
-				out = maxf(out, y)
-	return out
 
 
 ## Appui des blocs, sur la grille. Sous chaque point du pied, le premier bloc

@@ -7,6 +7,7 @@ const Dos := preload("res://tools/creatures/essais/dos_tortue.gd")
 const Build := preload("res://tests/raft_build_tests.gd")
 const DT := 1.0 / 60.0
 const ENTRY := {"mooring": [300, 310], "met": false, "along": 0.0, "way": 1}
+const BOOTS := "waystone:walking_boots"
 const BACK := Vector3(3.0, 1.95, -3.0) # sur sa carapace, loin de l'arbre
 
 
@@ -284,6 +285,13 @@ func _climb(m: Dos.Mesures, sides: Array) -> void:
 	await m.hold_out(1)
 	var fin := await m.climbs(Vector3(14.5, 0, -2.3), Vector3(10.0, 0, -2.3))
 	t.check(fin[0] and fin[3] and fin[4], "par la nageoire qu'elle tend : en %.1f s (%s)" % [fin[1], fin[2]])
+	m.put(Vector3(9.5, -WS.SWIM_FLOAT, -2.3))
+	await m.pas(30)
+	m.press(["jump"])
+	await m.pas(10)
+	m.press([])
+	await m.pas(90)
+	t.check(m.player.carrier_under() == m.body and m.player.is_on_floor() and m.local().y > 0.5, "pris dessous, d'un appui sur Espace, elle le soulève (%s)" % m.local())
 
 
 func _tree(m: Dos.Mesures) -> void:
@@ -301,6 +309,20 @@ func _tree(m: Dos.Mesures) -> void:
 		least = minf(least, near[0].distance_to(near[1]))
 	m.press([])
 	t.check(least > trunk[2] + WS.PLAYER_RADIUS - 0.05 and least < trunk[2] + WS.PLAYER_RADIUS + 0.1, "son arbre l'arrête, à %.2f bloc de son milieu" % least)
+	# Avec les bottes : ni contre son arbre, ni de sa nageoire à sa carapace, elle n'a de marche.
+	m.player.set_worn({WS.EQUIP_FEET: BOOTS})
+	await m.hold_out(1)
+	var hops := [0]
+	for from: Vector3 in [foot + Vector3(2.2, 0.2, 0.0), Vector3(10.5, 1.4, -2.3)]:
+		m.put(from, foot)
+		await m.pas(30)
+		m.press(["move_forward"])
+		for i in 90:
+			await m.pas(1)
+			hops[0] += int(m.player.velocity.y - m.body.velocity_at(m.player.global_position).y > 3.0)
+		m.press([])
+	t.check(Equipment.climbs(m.player.worn()) and hops[0] == 0 and m.local().x < 6.0, "aux pieds, les bottes n'y sautillent pas ; de la nageoire, on va sur elle à pied (%s)" % m.local())
+	m.player.set_worn({})
 	var eye := m.body.next_transform * (foot + Vector3(2.0, 1.0, 0.0))
 	var seen := m.body.ray(eye, m.body.next_transform.basis * Vector3.LEFT, 5.0)
 	t.check(absf(seen - (2.0 - trunk[2])) < 0.35, "il se vise, à %.2f bloc" % seen)

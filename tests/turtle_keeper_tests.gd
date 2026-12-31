@@ -461,8 +461,11 @@ func _test_fin() -> void:
 	var her := server.great_keeper.turtle
 	var p := _someone(server, 30, _swim(12.0))
 	_live(server, 20.0, func() -> bool: return her.moment().quay == 1.0, func() -> void: _put(server, p, _swim(12.0)))
-	_put(server, p, ON_FIN, true)
 	var least := [1.0]
+	_put(server, p, ON_FIN + Vector3(3, -1, 0))
+	_live(server, 2.0, Callable(), func() -> void: least[0] = minf(least[0], her.moment().quay))
+	t.check(least[0] == 1.0, "il se hisse, sorti de l'eau et pas encore sur elle : elle ne la lui retire pas")
+	_put(server, p, ON_FIN, true)
 	_live(server, WS.GREAT_TURTLE_STAYS + 20.0, Callable(), func() -> void: least[0] = minf(least[0], her.moment().quay))
 	t.check(least[0] == 1.0 and her.why_still() == TurtleKeeper.Still.WAITS, "les pieds sur sa nageoire : elle ne bouge pas, si longtemps que ce soit")
 	_put(server, p, ON, true)

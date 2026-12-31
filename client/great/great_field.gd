@@ -359,5 +359,5 @@ func _aim_head(from: Vector3, dir: Vector3, length: float) -> float:
 func turtle_news() -> Dictionary:
 	if turtle == null:
 		return {}
-	var middle := Vector3.ONE * WS.WORLD_SIZE * 0.5
-	return {"side": Passages.way_text(middle, Vector3i(turtle.moment.place.origin.floor())).get_slice(",", 0), "asleep": turtle.moment.awake == 0.0}
+	var at := turtle.moment.place.origin
+	return {"side": GreatSites.side_of(Vector2(at.x, at.z)), "asleep": turtle.moment.awake == 0.0}
