@@ -39,6 +39,7 @@ var _c := PackedColorArray()
 var _a := PackedFloat32Array()
 var _b := PackedFloat32Array()
 var _i := PackedInt32Array()
+var _outward := {} # premier indice des triangles déjà tournés vers dehors
 var _rest := TurtlePose.rest()
 var _fine: Dictionary
 var _kind := Kind.SHELL
@@ -59,13 +60,9 @@ static func build(fine: int) -> ArrayMesh:
 
 func _finish() -> ArrayMesh:
 	for t in range(0, _i.size(), 3): # le devant de chaque triangle du côté de ses normales
-		if int(_a[_i[t] * 4 + 3]) == Kind.GRASS: # un brin se voit des deux côtés
+		if _outward.has(t) or int(_a[_i[t] * 4 + 3]) == Kind.GRASS: # un brin se voit des deux côtés
 			continue
-		var a := _p[_i[t]]
-		if (a - _p[_i[t + 2]]).cross(a - _p[_i[t + 1]]).dot(_n[_i[t]] + _n[_i[t + 1]] + _n[_i[t + 2]]) < 0.0:
-			var k := _i[t + 1]
-			_i[t + 1] = _i[t + 2]
-			_i[t + 2] = k
+		_turn(t, _n[_i[t]] + _n[_i[t + 1]] + _n[_i[t + 2]])
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = _p
@@ -79,6 +76,15 @@ func _finish() -> ArrayMesh:
 		Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	out.custom_aabb = AABB(Vector3(-34, -5, -34), Vector3(68, 13, 68)) # la famille, où qu'elle soit
 	return out
+
+
+## Le triangle `t` (son premier indice) montre son devant du côté de `out`.
+func _turn(t: int, out: Vector3) -> void:
+	var a := _p[_i[t]]
+	if (a - _p[_i[t + 2]]).cross(a - _p[_i[t + 1]]).dot(out) < 0.0:
+		var k := _i[t + 1]
+		_i[t + 1] = _i[t + 2]
+		_i[t + 2] = k
 
 
 func _vertex(p: Vector3, n: Vector3, bone: Vector3, aux := Vector4.ZERO, shade := 1.0, luck := 0.5) -> int:
@@ -269,6 +275,7 @@ func _rear(f: int) -> void:
 
 func _ball(o: Vector3, b: Basis, h: Vector3, n: int, m: int, bone: int, foot := Vector4.ZERO, bump := 0.0) -> void:
 	var first := _p.size()
+	var from := _i.size()
 	for i in m + 1:
 		var f := PI * i / m
 		for j in n + 1:
@@ -285,6 +292,10 @@ func _ball(o: Vector3, b: Basis, h: Vector3, n: int, m: int, bone: int, foot := 
 				_i.append_array([a, a + 1, a + n + 2])
 			if i < m - 1:
 				_i.append_array([a, a + n + 2, a + n + 1])
+	# Le dehors d'une boule se juge de son milieu : très plate, ses normales trompent au bout.
+	for t in range(from, _i.size(), 3):
+		_turn(t, (_p[_i[t]] + _p[_i[t + 1]] + _p[_i[t + 2]]) / 3.0 - o)
+		_outward[t] = true
 
 
 static func _on_back(x: float, z: float) -> Vector3:

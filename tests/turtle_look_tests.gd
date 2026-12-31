@@ -133,6 +133,7 @@ func _test_mesh() -> void:
 		for p: Vector3 in a[Mesh.ARRAY_NORMAL]:
 			bad += int(not p.is_finite() or absf(p.length() - 1.0) > 0.01)
 		t.check(bad == 0, "finesse %d : ses normales" % f)
+		t.check(_wrong_paws(a) == 0, "finesse %d : ses pattes de derrière, tournées vers dehors d'un bout à l'autre" % f)
 	# Fermée dessous : du fond, on ne voit pas au travers.
 	var under := _faces(TurtleMesh.build(2), _pose(1.0), [TurtleMesh.Kind.BELLY, TurtleMesh.Kind.SHELL])
 	for x in range(-4, 5, 2):
@@ -141,6 +142,29 @@ func _test_mesh() -> void:
 			for i in range(0, under.size(), 3):
 				hits += int(Geometry3D.segment_intersects_triangle(Vector3(x + 0.03, -6, z + 0.04), Vector3(x + 0.03, -0.5, z + 0.04), under[i], under[i + 1], under[i + 2]) != null)
 			t.check(hits > 0, "un ventre en %d, %d" % [x, z])
+
+
+## Les faces des pattes de derrière, à elle et aux petits, qui montrent leur dos : d'une seule
+## face, la peau y ferait un trou.
+func _wrong_paws(a: Array) -> int:
+	var paws := {}
+	var points: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var bones: PackedFloat32Array = a[Mesh.ARRAY_CUSTOM0]
+	var order: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	for i in points.size():
+		var bone := int(bones[i * 4])
+		if bone % TurtlePose.BONES in [TurtlePose.REAR, TurtlePose.REAR_R]:
+			var box: AABB = paws.get(bone, AABB(points[i], Vector3.ZERO))
+			paws[bone] = box.expand(points[i])
+	var wrong := 0
+	for t0 in range(0, order.size(), 3):
+		var paw: Variant = paws.get(int(bones[order[t0] * 4]))
+		if paw != null:
+			var p := points[order[t0]]
+			var q := points[order[t0 + 1]]
+			var r := points[order[t0 + 2]]
+			wrong += int((p - r).cross(p - q).dot((p + q + r) / 3.0 - (paw as AABB).get_center()) <= 0.0)
+	return wrong
 
 
 func _test_hulls() -> void:
