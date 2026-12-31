@@ -473,6 +473,16 @@ func _test_fin() -> void:
 	var together := [0.0]
 	_live(server, 20.0, func() -> bool: return her.moment().swim == 1.0, func() -> void: together[0] = maxf(together[0], her.moment().swim * her.moment().quay))
 	t.check(her.moment().swim == 1.0 and together[0] == 0.0, "la nageoire rentrée d'abord")
+	# De sa carapace, il y redescend pendant qu'elle attend un autre, qui s'en va.
+	var other := _someone(server, 31, _swim(12.0))
+	_live(server, 20.0, func() -> bool: return her.moment().quay == 1.0, func() -> void: _put(server, other, _swim(12.0)))
+	_put(server, p, ON_FIN, true)
+	_live(server, 1.0)
+	_put(server, other, _swim(300.0))
+	_live(server, 10.0)
+	t.check(her.moment().quay == 1.0 and her.why_still() == TurtleKeeper.Still.WAITS, "qui y redescend n'est pas mis à l'eau")
+	_put(server, p, ON, true)
+	t.check(_live(server, 20.0, func() -> bool: return her.moment().swim > 0.0), "remonté : elle repart")
 	_close(server)
 	t._cleanup_test_world()
 
