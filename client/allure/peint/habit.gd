@@ -64,21 +64,26 @@ func _pret(espece: Dictionary) -> bool:
 			out["loin"] = Betes.silhouette(espece)), out]
 	if not WorkerThreadPool.is_task_completed(_taches[cle][0]):
 		return false
+	_prendre(cle)
+	return true
+
+
+func _prendre(cle: String) -> void:
 	WorkerThreadPool.wait_for_task_completion(_taches[cle][0])
 	_sculptes[cle] = _taches[cle][1]
 	_taches.erase(cle)
-	return true
+
+
+## La partie se ferme : ce qui se prépare encore s'attend. L'habit, lui, reste jusqu'à la fin
+## du programme, trop tard pour rendre à la carte graphique des formes que nul n'a prises.
+func finir() -> void:
+	for cle: String in _taches.keys():
+		_prendre(cle)
 
 
 ## Vrai si aucune forme ne se prépare (outils de capture).
 func pret() -> bool:
 	return _taches.is_empty()
-
-
-func _notification(quoi: int) -> void:
-	if quoi == NOTIFICATION_PREDELETE:
-		for cle: String in _taches:
-			WorkerThreadPool.wait_for_task_completion(_taches[cle][0])
 
 
 ## Les bêtes d'une espèce vues de loin (AnimalFar) : la même silhouette ronde.

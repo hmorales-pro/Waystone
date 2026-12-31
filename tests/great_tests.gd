@@ -1025,6 +1025,11 @@ func _test_no_readback() -> void:
 		while not WorkerThreadPool.is_task_completed(task):
 			await t.process_frame
 		WorkerThreadPool.wait_for_task_completion(task)
+	# Une partie fermée pendant que cela se prépare : l'allure, qui reste, a tout pris.
+	var habit: RefCounted = load("res://client/allure/peint/habit.gd").new()
+	t.check(not habit._pret(def), "les formes d'une bête se préparent dans un fil")
+	habit.finir()
+	t.check(habit.pret() and habit._pret(def), "la partie se ferme : elles sont là, plus rien ne se prépare")
 
 
 ## Ce qu'un joueur en voit : les yeux fermés, puis ouverts, sans une pose folle.

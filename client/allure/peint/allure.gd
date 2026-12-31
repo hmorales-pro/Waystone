@@ -945,6 +945,8 @@ func _passer_la_surface(dedans: bool) -> void:
 ## l'air. Matières et réglages du pays servent d'une partie à l'autre.
 func quitter_l_eau() -> void:
 	_prendre_nuages() # un calcul laissé en file, et le programme ne se fermerait plus
+	if _habit != null:
+		_habit.finir()
 	if _dans_l_eau:
 		_passer_la_surface(false)
 	RenderingServer.global_shader_parameter_set("peint_eau", Vector4.ZERO)
