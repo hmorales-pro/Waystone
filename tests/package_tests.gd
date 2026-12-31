@@ -97,6 +97,15 @@ func _test_mac_model() -> void:
 
 func _test_joined_texts() -> void:
 	var packer: GDScript = load("res://tools/empaqueter.gd")
+	# Deux moitiés, de 100 octets à 64 et de 60 à 200 ; coupé, le jeu ne s'ouvrirait que sur certains Mac.
+	var program := PackedByteArray()
+	for n: int in [0xcafebabe, 2, 0x01000007, 3, 64, 100, 0, 0x0100000c, 0, 200, 60, 0]:
+		program.append_array([n >> 24 & 0xff, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff])
+	program.resize(260)
+	t.check(packer.mac_entier(program) and not packer.mac_entier(program.slice(0, 259)) and not packer.mac_entier(program.slice(0, 40)) and not packer.mac_entier(PackedByteArray()),
+		"le programme du Mac : ses deux moitiés, entières")
+	program[7] = 1
+	t.check(not packer.mac_entier(program), "une seule moitié : refusé")
 	for file: String in t._files_under("res://client/polices"):
 		if file.ends_with(".txt"):
 			t.check(file in packer.LICENCES.values(), "Licences.txt : %s y est" % file)

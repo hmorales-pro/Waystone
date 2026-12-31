@@ -7,6 +7,9 @@ extends SceneTree
 ## Waystone.zip, tel que Godot l'a exporté.
 
 const ARCHIVE := "Waystone.zip"
+const PROGRAMME_MAC := "Waystone.app/Contents/MacOS/Waystone"
+## Deux programmes en un, Intel et Apple (mach-o/fat.h ; nombres écrits du plus fort au plus faible).
+const DEUX_EN_UN := 0xcafebabe
 const TEXTES := "res://tools/paquet/lis_moi_%s.txt"
 const LICENCES := {"Voxel Tools": "res://addons/zylann.voxel/LICENSE.md", "Dans Voxel Tools": "res://tools/paquet/licences_voxel.txt",
 	"Police Alegreya Sans": "res://client/polices/LICENCE_alegreya_sans.txt", "Police Bellota": "res://client/polices/LICENCE_bellota.txt",
@@ -25,6 +28,13 @@ func _initialize() -> void:
 	for systeme in DirAccess.get_directories_at(dossier):
 		var archive := dossier.path_join(systeme).path_join(ARCHIVE)
 		var texte := FileAccess.get_file_as_string(TEXTES % systeme)
+		if systeme == "mac":
+			var lu := ZIPReader.new()
+			if lu.open(archive) != OK or not mac_entier(lu.read_file(PROGRAMME_MAC)):
+				printerr("Le programme du Mac est coupé : le disque était sans doute plein pendant la fabrication. Fais de la place, puis relance.")
+				quit(1)
+				return
+			lu.close()
 		var zip := ZIPPacker.new()
 		if texte.is_empty() or licences.is_empty() or not FileAccess.file_exists(archive) \
 				or zip.open(archive, ZIPPacker.APPEND_ADDINZIP) != OK:
@@ -41,6 +51,18 @@ func _initialize() -> void:
 			return
 		print("Lis-moi.txt et Licences.txt : ", systeme)
 	quit()
+
+
+## `programme` porte-t-il ses deux moitiés, pour les Mac Intel et Apple, chacune entière ? Disque
+## plein, Godot le coupe sans rien dire.
+static func mac_entier(programme: PackedByteArray) -> bool:
+	var lis := func(at: int) -> int: return programme[at] << 24 | programme[at + 1] << 16 | programme[at + 2] << 8 | programme[at + 3]
+	if programme.size() < 48 or lis.call(0) != DEUX_EN_UN or lis.call(4) != 2:
+		return false
+	for k in 2: # où commence chaque moitié, et sa taille
+		if lis.call(8 + 20 * k + 12) == 0 or lis.call(8 + 20 * k + 8) + lis.call(8 + 20 * k + 12) > programme.size():
+			return false
+	return true
 
 
 ## Marqué comme de l'UTF-8 : sans quoi TextEdit, sur Mac, et de vieux Blocs-notes y

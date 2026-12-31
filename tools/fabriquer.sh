@@ -150,8 +150,10 @@ for s in $systems; do
 	put_back
 done
 
-"$GODOT" --headless --path . -s tools/empaqueter.gd -- "--dossier=$work" "--version=$version ($commit)" >.godot/empaqueter.log 2>&1 \
-	|| fail "Les textes joints ne s'ajoutent pas (tout est dans .godot/empaqueter.log)."
+"$GODOT" --headless --path . -s tools/empaqueter.gd -- "--dossier=$work" "--version=$version ($commit)" >.godot/empaqueter.log 2>&1 || {
+	grep -F "Le programme du Mac est coupé" .godot/empaqueter.log >&2 || true
+	fail "Les textes joints ne s'ajoutent pas (tout est dans .godot/empaqueter.log)."
+}
 
 # Ce qui doit être dans chaque archive, et ce qui n'a rien à y faire. Les fichiers du
 # jeu sont dans un seul bloc : leurs noms y sont écrits en clair (un octet qui suit un
