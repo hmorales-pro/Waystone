@@ -346,7 +346,39 @@ func _test_refusals() -> void:
 		t.check([field.touch_text(false), field.touch_text(true)] == words.map(GameServer.refusal_text), "ce qu'on dit d'elle : « %s », « %s »" % [field.touch_text(false), field.touch_text(true)])
 		var totem := Vector3i((m.body.moment.place * Vector3(20, 0, 0)).floor())
 		t.check(m.player.totem_refusal(totem) == GameServer.refusal_text(TurtleRules.NEAR + TurtleRules.TOTEM_MORE if awake == 0.0 else TurtleRules.NEAR_AWAKE), "un totem : « %s »" % m.player.totem_refusal(totem))
+	await _build_by_her(m)
 	await _quit_game()
+
+
+## Bâtir à bord, tout contre elle, pendant qu'elle avance : le joueur et le serveur d'accord.
+func _build_by_her(m: Dos.Mesures) -> void:
+	await m.set_out(0)
+	await m.pas(300)
+	var vm := m.server.vehicles
+	m.server.handle_summon_raft(WS.SERVER_PEER_ID, m.player.global_position, 0.0)
+	var r := vm.raft_of_owner(m.server.get_player(WS.SERVER_PEER_ID).key)
+	t.check(r != null, "son radeau est là")
+	if r == null:
+		return
+	var by := m.player.interaction
+	var node: Raft = m.game.rafts[r.id]
+	var other := 0
+	var words := {}
+	for i in 180:
+		var at := m.body.moment.place * Vector3(11.6 + 1.5 + WS.RAFT_HULL_MARGIN + 0.1, 0, 4.0 - i / 20.0)
+		r.position = Vector3(at.x, Raft.float_height(), at.z)
+		r.yaw = m.body.moment.place.basis.get_euler().y
+		node.next_transform = Raft.transform_at(r.position, r.yaw)
+		by.target_raft = node # ce qu'il vise se relit à chaque image
+		for x: int in [-1, WS.RAFT_WIDTH]:
+			by.raft_place = Vector3i(x, 0, 0)
+			var its := vm.room_refusal(r, by.raft_place)
+			words[its] = words.get(its, 0) + 1
+			other += int(by._raft_place_refusal(Blocks.PLANKS) != its)
+		await m.pas(1)
+	by.raft_place = null
+	by.target_raft = null
+	t.check(other <= 4 and words.get(TurtleRules.NEAR_AWAKE, 0) > 50 and words.get("", 0) > 50, "à bord, tout contre elle : %s, %d avis contraires" % [words, other])
 
 
 ## Un autre joueur sur son dos, vu d'ici : debout, au même endroit d'elle, sur de la mousse.

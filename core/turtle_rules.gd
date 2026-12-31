@@ -61,28 +61,21 @@ static func raft_gap(m: TurtleMoment, at: Transform3D, shape: RaftShape, pos: Ve
 
 static func _gap(line: PackedVector2Array, at: Transform3D, box: Rect2, pos: Vector3, yaw: float) -> float:
 	var b := at.basis
-	var hers := Transform2D(Vector2(b.x.x, b.x.z), Vector2(b.z.x, b.z.z), Vector2(at.origin.x, at.origin.z)) * line
+	var hers := Transform2D(Vector2(b.x.x, b.x.z), Vector2(b.z.x, b.z.z), Vector2(at.origin.x, at.origin.z))
 	var raft := RaftShape.plan_at(pos, yaw)
-	var corners := raft * PackedVector2Array([box.position, Vector2(box.end.x, box.position.y), box.end, Vector2(box.position.x, box.end.y)])
-	var gap := -INF
-	for axis: Vector2 in [raft.x, raft.y, -raft.x, -raft.y]:
-		gap = maxf(gap, _least(hers, axis) - _most(corners, axis))
-	for i in hers.size():
-		var out := (hers[(i + 1) % hers.size()] - hers[i]).normalized()
+	# Les côtés du radeau, dans son repère à lui ; puis les siens, dans le sien.
+	var low := Vector2.INF
+	var high := -Vector2.INF
+	for p in raft.affine_inverse() * (hers * line):
+		low = low.min(p)
+		high = high.max(p)
+	var gap := maxf(maxf(low.x - box.end.x, box.position.x - high.x), maxf(low.y - box.end.y, box.position.y - high.y))
+	var c := hers.affine_inverse() * (raft * PackedVector2Array([box.position, Vector2(box.end.x, box.position.y), box.end, Vector2(box.position.x, box.end.y)]))
+	for i in line.size():
+		var out := (line[(i + 1) % line.size()] - line[i]).normalized()
 		out = Vector2(out.y, -out.x) # vers dehors : le contour tourne de x vers z
-		gap = maxf(gap, _least(corners, out) - hers[i].dot(out))
+		gap = maxf(gap, minf(minf(c[0].dot(out), c[1].dot(out)), minf(c[2].dot(out), c[3].dot(out))) - line[i].dot(out))
 	return gap
-
-
-static func _least(points: PackedVector2Array, axis: Vector2) -> float:
-	var out := INF
-	for p in points:
-		out = minf(out, p.dot(axis))
-	return out
-
-
-static func _most(points: PackedVector2Array, axis: Vector2) -> float:
-	return -_least(points, -axis)
 
 
 ## Pourquoi le bloc de plus `cell` d'un radeau de forme `shape` ne se pose pas à cause d'elle : sa
