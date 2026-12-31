@@ -200,8 +200,22 @@ static func fills(shape: Array, place: Transform3D, cell: Vector3i) -> bool:
 
 
 ## Les pieds en `local` (son repère) sont-ils portés ? D'un peu sous son dos jusqu'à `up`
-## au-dessus ; INF : déjà dessus, un saut n'est pas un départ.
+## au-dessus ; INF : déjà dessus, un saut n'est pas un départ. Au bord, son corps rond s'appuie
+## encore quand ses pieds en dépassent, et ils sont alors plus bas.
 static func carries(shape: Array, local: Vector3, up := WS.RAFT_ABOARD_HEIGHT) -> bool:
+	if _bears(shape, local, up):
+		return true
+	if top(shape, local.x, local.z) > -INF:
+		return false
+	for b: Array in shape:
+		var middle := Vector2(b[0].x, b[0].z)
+		var at := Vector2(local.x, local.z).move_toward(middle, WS.PLAYER_RADIUS)
+		if _bears([b], Vector3(at.x, local.y + WS.PLAYER_RADIUS, at.y), up + WS.PLAYER_RADIUS):
+			return true
+	return false
+
+
+static func _bears(shape: Array, local: Vector3, up: float) -> bool:
 	var y := top(shape, local.x, local.z)
 	return y > -INF and local.y >= y - WS.RAFT_DECK_TOLERANCE and local.y <= y + up
 
@@ -209,7 +223,7 @@ static func carries(shape: Array, local: Vector3, up := WS.RAFT_ABOARD_HEIGHT) -
 ## `local` s'il est porté ; sinon le premier point, en allant vers le milieu du premier
 ## morceau, où l'on tient debout.
 static func onto(shape: Array, local: Vector3) -> Vector3:
-	if carries(shape, local):
+	if _bears(shape, local, WS.RAFT_ABOARD_HEIGHT):
 		return local
 	var middle := Vector2(shape[0][0].x, shape[0][0].z)
 	var at := Vector2(local.x, local.z)

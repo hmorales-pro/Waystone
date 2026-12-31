@@ -362,6 +362,18 @@ func receive_world_info(info: Dictionary) -> void:
 	# Son apparence telle que le serveur l'a vérifiée (les autres voient la
 	# même) ; vérifiée ici aussi : rien de reçu n'est affiché sans contrôle.
 	_spawn_local_player(info["spawn"], Appearance.sanitize(info.get("appearance"), Session.get_nickname()))
+	# Avant les autres joueurs et le retour à bord : la tortue-île peut porter chacun d'eux.
+	if info.get("great") is Dictionary:
+		great_field = GreatField.new()
+		great_field.name = "GreatField"
+		great_field.world = world
+		great_field.player = local_player
+		great_field.others = remote_players
+		great_field.rafts = rafts
+		great_field.sky = sky
+		add_child(great_field)
+		great_field.setup(info["great"])
+		local_player.great_field = great_field
 	passages.setup(world, bases, info.get("passages"), local_player, waystones, journal, world_rules)
 	passage_boats.setup(world, local_player, passages)
 	local_player.interaction.setup_hotbar(info.get("hotbar", Hotbar.DEFAULT), inventory)
@@ -379,8 +391,8 @@ func receive_world_info(info: Dictionary) -> void:
 	receive_home(int(info.get("home_base", 0)), int(info.get("home_raft", 0)), info.get("home_bed", Vector3i.ZERO))
 	# Parti à bord, il y revient.
 	var aboard: Variant = info.get("aboard")
-	if aboard is Array and aboard.size() == 2 and aboard[0] is int and aboard[1] is Vector3 and rafts.has(aboard[0]):
-		local_player.teleport(info["spawn"], rafts[aboard[0]], aboard[1])
+	if aboard is Array and aboard.size() == 2 and aboard[0] is int and aboard[1] is Vector3 and carrier(aboard[0]) != null:
+		local_player.teleport(info["spawn"], carrier(aboard[0]), aboard[1])
 	# Une fois par session : les règles de ce monde.
 	hud.notify("Règles du monde : %s — %s." % [world_rules.display_name(), world_rules.summary()])
 	_setup_body(info.get("body"))
@@ -388,18 +400,6 @@ func receive_world_info(info: Dictionary) -> void:
 		_follow_day()
 		forest.repousses.souches(info.get("stumps"))
 	animal_field.setup(info.get("animals"), world)
-	if info.get("great") is Dictionary:
-		great_field = GreatField.new()
-		great_field.name = "GreatField"
-		great_field.world = world
-		great_field.player = local_player
-		great_field.others = remote_players
-		great_field.sky = sky
-		add_child(great_field)
-		for id: int in remote_players:
-			remote_players[id].great_field = great_field
-		great_field.setup(info["great"])
-		local_player.great_field = great_field
 	if info.get("great_new") == true:
 		hud.queue_text_card(GREAT_NOTICE_TITLE, GREAT_NOTICE_TEXT + (GREAT_NOTICE_HOST if Session.is_server() else ""))
 	if animal_field.enabled:
@@ -712,11 +712,19 @@ func receive_home(base_id: int, raft_id: int, bed: Vector3i) -> void:
 	home_bed = bed
 
 
+## Ce qui porte ses passagers sous le numéro `id` (ServerPlayer.raft_id) : un radeau, ou la
+## tortue-île ; null : rien d'affiché.
+func carrier(id: int) -> MobileStructure:
+	if id == WS.ABOARD_TURTLE:
+		return great_field.turtle if great_field != null else null
+	return rafts.get(id)
+
+
 ## Le serveur replace le joueur (retour chez lui).
 func receive_teleport(pos: Vector3, raft_id: int, local: Vector3) -> void:
 	teleports_received += 1
 	if local_player != null:
-		local_player.teleport(pos, rafts.get(raft_id), local)
+		local_player.teleport(pos, carrier(raft_id), local)
 		if local_player.landing != null:
 			hud.leave_by_stone()
 
@@ -902,7 +910,7 @@ func receive_message(text: String) -> void:
 	if StoneRiddles.is_told(text):
 		hud.show_text_card(StoneRiddles.CARD_TITLE, text) # il vient de la demander (E)
 		return
-	hud.notify_message(text)
+	hud.notify_message(KeyLabels.fill(text) if text == TurtleRules.GOING else text)
 
 
 ## Le seul chemin d'arrivée d'un autre joueur (liste de world_info, ou

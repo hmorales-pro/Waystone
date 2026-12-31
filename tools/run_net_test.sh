@@ -65,6 +65,9 @@ client_relief=1
 scenario "7 dragon" "dragon_" . .
 # Le géant de mousse : une nuit, sa marche, son arrêt devant l'invité, son repos à l'aube.
 scenario "8 géant" "giant_" . .
+# La tortue-île : l'invité sur son dos, son saut, son retour pendant qu'elle nage.
+client_relief=0 scenario "9 tortue" "tortue_" . .
+client_relief=1
 
 # Deux versions du jeu : chacune est l'hôte à son tour.
 version="$(sed -n 's/^const PROTOCOL_VERSION := //p' core/constants.gd)"

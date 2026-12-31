@@ -18,6 +18,8 @@ const WARM_FRAMES := 240
 ## chaque pas compte pour son passage le plus court : la machine fait autre chose en
 ## même temps, et l'allure du processeur change.
 const PASSES := 4
+## À combien de blocs de la tortue-île les radeaux partent, tout autour.
+const RING := 30.0
 ## Budgets (ms).
 const STEP_MAX_MS := 0.3
 const COMB_STEP_MAX_MS := 0.5 # la pire des formes, un pont tout en dents
@@ -29,11 +31,13 @@ var _seed := 123
 
 ## `RAFTS` radeaux répartis sur toutes les eaux du monde, dont la moitié loin du
 ## départ, qui avancent et tournent à chaque pas. `ashore` : ils poussent sans
-## cesse contre la rive la plus proche.
+## cesse contre la rive la plus proche, ou contre la tortue-île (`turtle`).
 class Route:
 	var title := ""
 	var cells := {} # vide : le radeau d'origine
 	var ashore := false
+	## La tortue-île est au milieu de ceux du départ, éveillée : ils poussent contre elle.
+	var turtle := false
 	var at_most := 0.0 # ms par pas
 	var starts: Array[Vector3] = [] # places des radeaux, cherchées au premier passage
 	var times := PackedFloat64Array() # durée de chaque pas (ms), au passage le plus court
@@ -49,6 +53,10 @@ class Route:
 		at_most = p_at_most
 		times.resize(FRAMES)
 		times.fill(1e9)
+
+	func with_turtle() -> Route:
+		turtle = true
+		return self
 
 	func report() -> bool:
 		var sorted := times.duplicate()
@@ -89,6 +97,7 @@ func _run() -> void:
 		Route.new("maisons au large", Shapes.house(), false, STEP_MAX_MS),
 		Route.new("peignes au large", Shapes.comb(), false, COMB_STEP_MAX_MS),
 		Route.new("maisons contre une rive", Shapes.house(), true, STEP_MAX_MS),
+		Route.new("maisons contre la tortue-île", Shapes.house(), true, STEP_MAX_MS).with_turtle(),
 	]
 	for k in PASSES:
 		for route in routes:
@@ -120,12 +129,16 @@ func _sail(server: GameServer, route: Route) -> void:
 		if not route.cells.is_empty():
 			vm.set_structure(r, BlockStructure.from_blocks(route.cells))
 		if route.starts.size() == i:
-			route.starts.append(_place(server, i, r.shape))
+			route.starts.append(_around(vm, i) if route.turtle and i < 4 else _place(server, i, r.shape))
 		r.position = route.starts[i]
+		if route.turtle:
+			r.yaw = -i * TAU / 4.0 # l'avant vers elle
 		vm.rafts[r.id] = r
 	route.gone = 0.0
 	route.open = 0
 	var read := vm.waters.columns_read
+	var middle := route.starts[0] - Vector3(0, 0, RING)
+	var way := TurtleWay.resting(Vector3(middle.x, WS.SEA_LEVEL, middle.z), 0.0, 0.0, 1.0)
 	for f in WARM_FRAMES + FRAMES:
 		if f == WARM_FRAMES:
 			read = vm.waters.columns_read
@@ -137,6 +150,9 @@ func _sail(server: GameServer, route: Route) -> void:
 			if not route.ashore and r.speed == 0.0 and f > 60 and not back:
 				r.set_meta("back", f + 120)
 			vm.set_input(r.driver_peer, -1.0 if back else 1.0, turn, f)
+		if route.turtle:
+			var m := way.moment(f * DELTA)
+			vm.island = {"moment": m, "soon": m.place}
 		var from := {}
 		for id: int in vm.rafts:
 			from[id] = vm.rafts[id].position
@@ -149,6 +165,7 @@ func _sail(server: GameServer, route: Route) -> void:
 				route.gone += (from[id] as Vector3).distance_to(vm.rafts[id].position)
 				route.open += int(vm.rafts[id].open_water == vm.waters.version)
 	route.read = vm.waters.columns_read - read
+	vm.island = {}
 
 
 ## Place du radeau `i` : quatre près du départ, quatre au bout du monde.
@@ -163,6 +180,11 @@ func _place(server: GameServer, i: int, shape: RaftShape) -> Vector3:
 			if vm.can_float_at(p, 0.0, shape) and not vm._too_close_to_another(p, 0.0, shape, 0):
 				return p
 	return near
+
+
+## Place du radeau `i`, un de chaque côté de la tortue-île, au large.
+func _around(vm: VehicleManager, i: int) -> Vector3:
+	return (Shapes.open_sea(vm, RING * 2.0) as Vector3) + Vector3(0, 0, RING).rotated(Vector3.UP, -i * TAU / 4.0)
 
 
 ## Un bloc posé à bord de la maison. Une image relit la forme et refait les

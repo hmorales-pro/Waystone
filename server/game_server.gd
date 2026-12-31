@@ -422,6 +422,9 @@ func new_player(peer_id: int, proof: String, nickname: String, appearance: Varia
 			grove_keeper.unstick(p)
 			if great_keeper != null:
 				great_keeper.unstick(p)
+			var beside: Variant = _turtle().beside(p) if _turtle() != null else null
+			if beside != null: # il nageait là où elle dort
+				p.position = beside
 	# Base de réapparition retirée (ou invitation retirée) pendant son absence.
 	if p.home_base != 0 and not _bases_unreadable and not _is_member_of(p, p.home_base):
 		p.home_base = 0
@@ -641,7 +644,8 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		p.arrived = true
 		p.set_look(yaw, pitch)
 		if raft_position_valid(p, raft_id, raft_local):
-			p.set_raft_position(raft_id, raft_local, vehicles.get_raft(raft_id).owner_key)
+			var raft := vehicles.get_raft(raft_id)
+			p.set_raft_position(raft_id, raft_local, raft.owner_key if raft != null else "")
 		else:
 			p.set_raft_position(0, Vector3.ZERO)
 		_see_overboard(p, was_aboard)
@@ -657,14 +661,37 @@ func handle_report_position(peer_id: int, pos: Vector3, yaw: float, pitch: float
 		sample_body(p, pos, Time.get_ticks_msec() / 1000.0)
 
 
+## Où est ce qui porte ses passagers sous le numéro `raft_id` (ServerPlayer.raft_id) : un
+## radeau, ou la tortue-île ; null : il n'y a rien de tel.
+func _carrier_place(raft_id: int) -> Variant:
+	if raft_id == WS.ABOARD_TURTLE:
+		return _turtle().moment().place if _turtle() != null else null
+	var raft := vehicles.get_raft(raft_id) if raft_id != 0 and vehicles != null else null
+	return Raft.transform_at(raft.position, raft.yaw) if raft != null else null
+
+
+## `raft_id`, qui est là, porte-t-il des pieds en `local`, dans son repère ? `already` : il les
+## portait déjà ; un saut, ou la descente d'un toit, n'est pas un départ.
+func _carries(raft_id: int, local: Vector3, already: bool) -> bool:
+	if raft_id == WS.ABOARD_TURTLE:
+		return GreatShape.carries(TurtleRules.solid(_turtle().moment()), local, INF if already else WS.RAFT_ABOARD_HEIGHT)
+	var shape := vehicles.get_raft(raft_id).shape
+	return shape.is_aboard(local) or already and shape.is_above(local)
+
+
+## La tortue-île de ce monde, ou null.
+func _turtle() -> TurtleKeeper:
+	return great_keeper.turtle if great_keeper != null else null
+
+
 ## Posé à bord, `p` s'y dit-il enfin (à `local` du radeau `raft_id`) ? Il part alors de
 ## là, où que le radeau soit allé pendant que le pays se chargeait chez lui. Faux : ce
 ## rapport date d'avant, on l'oublie, le temps de WS.BODY_TELEPORT_GRACE.
 func _has_joined_aboard(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
-	var raft := vehicles.get_raft(p.raft_id)
-	if raft != null and raft_id == p.raft_id and raft.shape.is_aboard(local) \
+	var at: Variant = _carrier_place(p.raft_id)
+	if at != null and raft_id == p.raft_id and _carries(raft_id, local, false) \
 			and local.distance_to(p.raft_local) <= WS.BODY_TELEPORT_ACK_DISTANCE:
-		p.position = Raft.transform_at(raft.position, raft.yaw) * local
+		p.position = at * local
 	elif not p.has_waited_enough(Time.get_ticks_msec()):
 		return false
 	p.waits_aboard = false
@@ -691,6 +718,23 @@ func _tell_moored() -> void:
 	vehicles.moored.clear()
 
 
+const PUSHED_TEXT := "%s pousse %s radeau, tout doucement."
+
+
+## La tortue-île écarte un radeau de sa route : à qui est à bord, et à son propriétaire s'il est
+## assez près pour le voir. Tant que sa tête n'est pas sortie, on ne la nomme pas.
+func _tell_pushed() -> void:
+	for raft_id in vehicles.pushed:
+		var raft := vehicles.get_raft(raft_id)
+		var who := "La tortue-île" if _turtle() != null and _turtle().moment().awake == 1.0 else "Quelque chose"
+		for id: int in players:
+			var p: ServerPlayer = players[id]
+			var own := p.key == raft.owner_key
+			if p.raft_id == raft_id or own and p.position.distance_to(raft.position) <= WS.GREAT_TURTLE_FORGETS:
+				game.receive_message.rpc_id(id, PUSHED_TEXT % [who, "ton" if own else "ce"])
+	vehicles.pushed.clear()
+
+
 ## `p` était à bord du radeau `was` au rapport d'avant (0 : d'aucun) : s'il vient de tomber, ou
 ## de sauter, à l'eau d'un radeau qui file, le radeau l'attend. Descendu à terre, ou emmené
 ## par le serveur (_move_player_to) : rien.
@@ -711,26 +755,26 @@ func _see_overboard(p: ServerPlayer, was: int) -> void:
 		vehicles.moor_for(raft, p.peer_id)
 
 
-## Ceux qui n'ont pas encore ouvert les yeux à bord avancent avec leur radeau.
+## Ceux qui n'ont pas encore ouvert les yeux à bord avancent avec ce qui les porte.
 func _carry_waiting() -> void:
 	for id: int in players:
 		var p: ServerPlayer = players[id]
 		if p.waits_aboard:
-			var raft := vehicles.get_raft(p.raft_id)
-			p.position = Raft.transform_at(raft.position, raft.yaw) * p.raft_local
+			var at: Variant = _carrier_place(p.raft_id)
+			if at != null:
+				p.position = at * p.raft_local
 
 
 ## Vrai si le joueur `p` peut être à bord du radeau `raft_id`, à `local` dans son
 ## repère : le radeau existe, `local` est sur son pont, sur ce qu'on y a bâti, ou
 ## juste au-dessus le temps d'un saut (RaftShape.is_aboard) ; plus haut, le temps de
 ## descendre d'un toit, s'il y était déjà ; et à moins de WS.RAFT_PASSENGER_TOLERANCE
-## de la position du joueur.
+## de la position du joueur. De même sur le dos de la tortue-île.
 func raft_position_valid(p: ServerPlayer, raft_id: int, local: Vector3) -> bool:
-	var raft := vehicles.get_raft(raft_id) if raft_id != 0 and vehicles != null else null
-	if raft == null or not (raft.shape.is_aboard(local) or p.raft_id == raft_id and raft.shape.is_above(local)):
+	var at: Variant = _carrier_place(raft_id)
+	if at == null or not local.is_finite() or not _carries(raft_id, local, p.raft_id == raft_id):
 		return false
-	var at := Raft.transform_at(raft.position, raft.yaw) * local
-	return at.distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
+	return (at * local as Vector3).distance_to(p.position) <= WS.RAFT_PASSENGER_TOLERANCE
 
 
 ## Position reçue d'un joueur, bridée selon les règles du monde (voir
@@ -743,7 +787,8 @@ func _update_position(peer_id: int, pos: Vector3) -> void:
 		var at_helm := vehicles != null and vehicles.raft_driven_by(peer_id) != null
 		var from := p.position
 		var accepted := p.accept_reported_position(pos, now, rules(), at_helm)
-		journal_keeper.moved(p, from, accepted, p.raft_id != 0 or at_helm)
+		# Porté par la tortue-île : ni à pied, ni en radeau.
+		journal_keeper.moved(p, from, accepted and p.raft_id != WS.ABOARD_TURTLE, p.raft_id != 0 or at_helm)
 
 
 ## Un joueur revient (même pseudo, même jeton, vérifié par check_join) alors
@@ -793,8 +838,10 @@ func _physics_process(delta: float) -> void:
 		for id: int in players:
 			vehicles.aboard[players[id].raft_id] = true
 			tell_worn(players[id], Time.get_ticks_msec())
+		vehicles.island = {"moment": _turtle().moment(), "soon": _turtle().soon()} if _turtle() != null else {}
 		vehicles.step(delta, Time.get_ticks_msec())
 		_tell_moored()
+		_tell_pushed()
 		_carry_waiting()
 		animal_keeper.step(delta, Time.get_ticks_msec())
 		body_tick(delta)
@@ -907,6 +954,8 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	if own == null and _rafts_unreadable and _vehicles_unreadable:
 		_raft_refusal(peer_id, RAFT_NOT_KEPT)
 	journal_keeper.gesture(p, Journal.SUMMON_RAFT)
+	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null: # elle l'attend, qu'il le rejoigne
+		_turtle().wait_for(p, raft.position)
 	return ""
 
 
@@ -1929,10 +1978,24 @@ func _put_aboard(p: ServerPlayer, raft: VehicleManager.RaftData, local: Vector3)
 	p.wait_aboard(Time.get_ticks_msec())
 
 
+## Pose `p` sur le dos de la tortue-île, où qu'elle soit : en `local`, ou s'il n'y tient pas (il
+## était sur sa nageoire), au point le plus proche en allant vers le milieu. Faux : pas de tortue.
+func _put_on_turtle(p: ServerPlayer, local: Vector3) -> bool:
+	if _turtle() == null:
+		return false
+	var at := GreatShape.onto(GreatShape.turtle(0), local)
+	p.position = _turtle().moment().place * at
+	p.set_raft_position(WS.ABOARD_TURTLE, at)
+	p.wait_aboard(Time.get_ticks_msec())
+	return true
+
+
 ## Parti à bord d'un radeau, `p` y revient : à la même place si elle est libre, sinon
 ## au plus près. Faux : le radeau n'est plus là, ou n'a plus de place ; sa position
 ## dans le monde fait foi.
 func _put_back_aboard(p: ServerPlayer) -> bool:
+	if p.saved_aboard.has("turtle"):
+		return _put_on_turtle(p, p.saved_aboard["local"])
 	var raft := vehicles.raft_of_owner(p.saved_aboard["owner"]) if vehicles != null and not p.saved_aboard.is_empty() else null
 	var place: Variant = raft.shape.place_at(p.saved_aboard["local"]) if raft != null else null
 	if place != null:
@@ -2019,8 +2082,13 @@ func sample_body(p: ServerPlayer, reported: Vector3, now: float) -> void:
 func _sample_fall(p: ServerPlayer, now: float) -> int:
 	var y := p.position.y
 	var support := _support_at(p, p.body.vertical_speed(y, now), p.body.keeps_falling(y, now))
-	# À bord, l'eau sous le radeau n'amortit rien.
-	return p.body.on_sample(p.position, now, support, _cushion_below if p.raft_id == 0 else Callable())
+	# À bord, l'eau sous le radeau n'amortit rien ; la mousse de la tortue-île, tout.
+	var cushion := Callable()
+	if p.raft_id == 0:
+		cushion = _cushion_below
+	elif p.raft_id == WS.ABOARD_TURTLE:
+		cushion = func(_pos: Vector3) -> float: return 1.0
+	return p.body.on_sample(p.position, now, support, cushion)
 
 
 ## Le temps passe pour les corps des joueurs connectés : l'appétit baisse
@@ -2041,7 +2109,7 @@ func body_tick(delta: float) -> void:
 		var warm := p.body.health < WS.BODY_HEALTH_MAX and _rests_by_fire(p, delta)
 		if p.body.regen(delta * (WS.BODY_REST_REGEN_FACTOR if warm else 1.0), with_appetite):
 			_send_body(p, Body.CAUSE_REGEN)
-			if warm:
+			if warm and p.raft_id != WS.ABOARD_TURTLE: # ce n'est pas un feu
 				journal_keeper.gesture(p, Journal.REST_BY_FIRE)
 		elif peckish:
 			_send_body(p, Body.CAUSE_NONE)
@@ -2065,16 +2133,19 @@ func _runs_out_of_breath(p: ServerPlayer, delta: float) -> bool:
 
 
 ## Au coin du feu : `p` est à WS.BODY_REST_REACH blocs ou moins d'un feu de
-## camp (à terre ou à bord), ou du totem d'une base dont il est membre. Assis ou debout, peu
-## importe (une émote ne change aucune règle). Relu toutes les
-## WS.BODY_REST_CHECK_SECONDS secondes ; feux et totems sont toujours posés par
-## un joueur, donc dans les modifications (comme Recipes.station_near).
+## camp (à terre ou à bord), ou du totem d'une base dont il est membre, ou sur le dos tiède
+## de la tortue-île. Assis ou debout, peu importe (une émote ne change aucune règle). Relu
+## toutes les WS.BODY_REST_CHECK_SECONDS secondes ; feux et totems sont toujours posés par un
+## joueur, donc dans les modifications (comme Recipes.station_near).
 func _rests_by_fire(p: ServerPlayer, delta: float) -> bool:
 	p.by_fire_wait -= delta
 	if p.by_fire_wait > 0.0:
 		return p.by_fire
 	p.by_fire_wait = WS.BODY_REST_CHECK_SECONDS
 	var fires: Array[int] = [Blocks.CAMPFIRE]
+	if p.raft_id == WS.ABOARD_TURTLE:
+		p.by_fire = true
+		return true
 	p.by_fire = _has_raft_by(p, func(shape: RaftShape, eye: Vector3) -> bool: return shape.has_block_near(eye, WS.BODY_REST_REACH, fires))
 	var hearths: Array[int] = [Blocks.CAMPFIRE, Blocks.TOTEM]
 	for pos in world.edits.find_blocks_near(Vector3i(p.eye_position().floor()), WS.BODY_REST_REACH, hearths):
@@ -2161,6 +2232,9 @@ func _send_body(p: ServerPlayer, cause: String) -> void:
 func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Body.Support:
 	var pos := p.position
 	var fast := vertical_speed < -WS.BODY_NEAR_GROUND_SPEED
+	if p.raft_id == WS.ABOARD_TURTLE:
+		var back := _shell_under(pos, WS.RAFT_DECK_TOLERANCE if fast else WS.BODY_NEAR_GROUND)
+		return Body.Support.new(minf(back, pos.y), 1.0) if back > -INF else null
 	if p.raft_id != 0 or vehicles.raft_driven_by(p.peer_id) != null:
 		var raft := vehicles.get_raft(p.raft_id)
 		if raft == null or raft.driver_peer == p.peer_id:
@@ -2176,13 +2250,25 @@ func _support_at(p: ServerPlayer, vertical_speed: float, falling := false) -> Bo
 	var shown := _shown_support(pos, reach)
 	var on_shown := shown != null and (grid == null or absf(shown.floor_y - pos.y) < absf(grid.floor_y - pos.y))
 	var support := shown if on_shown else grid
-	if great_keeper != null: # la mousse du dragon endormi porte, et amortit tout
-		var back := great_keeper.back_under(_foot_points(pos), pos.y, reach)
+	if great_keeper != null: # la mousse du dragon endormi porte, et amortit tout ; la tortue aussi
+		var back := maxf(great_keeper.back_under(_foot_points(pos), pos.y, reach), _shell_under(pos, reach))
 		if back > -INF and (support == null or back > support.floor_y):
 			return Body.Support.new(minf(back, pos.y), 1.0)
 	if falling and support != null and support.natural:
 		support.passing = not _touches_shown_floor(pos)
 	return support
+
+
+## Hauteur du dos de la tortue-île sous les pieds `pos`, à `reach` au plus ; -INF : rien.
+func _shell_under(pos: Vector3, reach: float) -> float:
+	var out := -INF
+	if _turtle() != null:
+		var m := _turtle().moment()
+		for point: Vector2 in _foot_points(pos):
+			var y := GreatShape.top_at(TurtleRules.solid(m), m.place, point.x, point.y)
+			if y <= pos.y + WS.BODY_EDGE_SINK and pos.y - y <= reach:
+				out = maxf(out, y)
+	return out
 
 
 ## Appui des blocs, sur la grille. Sous chaque point du pied, le premier bloc
@@ -2602,7 +2688,7 @@ func handle_place(peer_id: int, pos: Vector3i, block_id: int) -> String:
 			# Zone protégée d'une pierre de chemin (totem compris), puis la base.
 			refusal = waystone_keeper.build_refusal(pos)
 			if refusal.is_empty() and great_keeper != null:
-				refusal = great_keeper.build_refusal(pos)
+				refusal = great_keeper.place_refusal(pos)
 			if refusal.is_empty():
 				refusal = bases.creation_refusal(p, pos) if block_id == Blocks.TOTEM else bases.build_refusal(p.key, pos)
 			if refusal.is_empty() and Blocks.is_passage(block_id):

@@ -5,6 +5,10 @@ extends AnimatableBody3D
 ## serveur qui calcule où elle est ; ici on suit en douceur l'état reçu. Comme
 ## c'est un AnimatableBody3D déplacé dans _physics_process, les joueurs debout
 ## dessus sont emportés ; celui qui saute l'est par Player (velocity_at).
+##
+## Ce qui porte sans être fait de blocs en hérite aussi (le dos de la tortue-île,
+## TurtleBody) : `structure` y est nulle, et qui n'a affaire qu'à un porteur ne lit que
+## carrier_id, carries, is_above, bed_under et matter_at.
 
 var structure: BlockStructure
 ## Nombre de fois où les blocs ont changé, d'après le serveur.
@@ -60,6 +64,32 @@ func _exit_tree() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
+
+
+## Son numéro pour le serveur (ServerPlayer.raft_id) ; 0 : elle ne porte personne.
+func carrier_id() -> int:
+	return 0
+
+
+## Vrai si des pieds en `local` (son repère) sont à bord : debout sur elle, ou en l'air le
+## temps d'un saut.
+func carries(_local: Vector3) -> bool:
+	return false
+
+
+## Vrai si elle est quelque part sous ces pieds : qui en vient n'en est pas descendu.
+func is_above(_local: Vector3) -> bool:
+	return false
+
+
+## Case du lit sous qui est couché en `local`, ou null.
+func bed_under(_local: Vector3) -> Variant:
+	return null
+
+
+## Matière (Blocks.sound_of) sous des pieds en `local`.
+func matter_at(_local: Vector3) -> String:
+	return ""
 
 
 ## Décalage des cellules vers l'origine du nœud.
@@ -191,47 +221,49 @@ func _move_to(pos: Vector3, yaw: float, placement: int, snap: bool) -> bool:
 	_target_yaw = yaw
 	_time_left = WS.RAFT_GLIDE
 	if snap or not _has_state:
-		# Placement d'un coup. Avec sync_to_physics, AnimatableBody3D annule une
-		# position donnée par le code hors du pas de physique (cas des RPC) :
-		# le radeau reviendrait à l'ancienne place puis glisserait jusqu'à la
-		# nouvelle en emportant ses passagers. On coupe donc la synchronisation
-		# et on ne la remet qu'après deux pas de physique. Le moteur physique
-		# déduirait aussi une vitesse énorme du saut et l'appliquerait aux
-		# joueurs debout dessus : on coupe les collisions pendant ces deux pas.
-		if _resync_frames == 0:
-			_collision_layer_saved = collision_layer
-		collision_layer = 0
-		sync_to_physics = false
-		next_transform = transform_at(_target_position, _target_yaw)
-		global_transform = next_transform
-		_from = _target_position
-		_velocity = Vector3.ZERO
-		_spin = 0.0
-		_late_velocity = Vector3.ZERO
-		_late_spin = 0.0
-		_resync_frames = 2
+		_put(_target_position, _target_yaw)
 	_has_state = true
 	return true
 
 
-func _physics_process(delta: float) -> void:
-	if not _has_state:
-		return
-	if _resync_frames > 0:
-		_resync_frames -= 1
-		if _resync_frames == 0:
-			sync_to_physics = true
-			collision_layer = _collision_layer_saved
-		return
-	# Droit vers la place reçue, à vitesse constante, pour y être un peu après
-	# l'arrivée de l'état suivant : elle ne s'arrête pas entre deux états, et ne
-	# dépasse jamais le dernier.
-	var part := clampf(delta / _time_left, 0.0, 1.0) if _time_left > 0.0 else 1.0
-	_time_left -= delta
+## Placée d'un coup. Avec sync_to_physics, AnimatableBody3D annule une
+## position donnée par le code hors du pas de physique (cas des RPC) :
+## le radeau reviendrait à l'ancienne place puis glisserait jusqu'à la
+## nouvelle en emportant ses passagers. On coupe donc la synchronisation
+## et on ne la remet qu'après deux pas de physique (_is_settling). Le moteur
+## physique déduirait aussi une vitesse énorme du saut et l'appliquerait aux
+## joueurs debout dessus : on coupe les collisions pendant ces deux pas.
+func _put(pos: Vector3, yaw: float) -> void:
+	if _resync_frames == 0:
+		_collision_layer_saved = collision_layer
+	collision_layer = 0
+	sync_to_physics = false
+	next_transform = transform_at(pos, yaw)
+	global_transform = next_transform
+	_from = pos
+	_velocity = Vector3.ZERO
+	_spin = 0.0
+	_late_velocity = Vector3.ZERO
+	_late_spin = 0.0
+	_resync_frames = 2
+
+
+## Un pas de physique de plus depuis _put : vrai tant qu'elle ne bouge pas encore.
+func _is_settling() -> bool:
+	if _resync_frames == 0:
+		return false
+	_resync_frames -= 1
+	if _resync_frames == 0:
+		sync_to_physics = true
+		collision_layer = _collision_layer_saved
+	return true
+
+
+## Un pas de physique de `delta` secondes, de là où elle est à `pos` : ses passagers la
+## suivent.
+func _go(pos: Vector3, yaw: float, delta: float) -> void:
 	var from := global_position
 	var from_yaw := global_rotation.y
-	var pos := from.lerp(_target_position, part)
-	var yaw := lerp_angle(from_yaw, _target_yaw, part)
 	next_transform = transform_at(pos, yaw)
 	global_transform = next_transform
 	_from = from
@@ -239,3 +271,14 @@ func _physics_process(delta: float) -> void:
 	_late_spin = _spin
 	_velocity = (pos - from) / delta
 	_spin = angle_difference(from_yaw, yaw) / delta
+
+
+func _physics_process(delta: float) -> void:
+	if not _has_state or _is_settling():
+		return
+	# Droit vers la place reçue, à vitesse constante, pour y être un peu après
+	# l'arrivée de l'état suivant : elle ne s'arrête pas entre deux états, et ne
+	# dépasse jamais le dernier.
+	var part := clampf(delta / _time_left, 0.0, 1.0) if _time_left > 0.0 else 1.0
+	_time_left -= delta
+	_go(global_position.lerp(_target_position, part), lerp_angle(global_rotation.y, _target_yaw, part), delta)

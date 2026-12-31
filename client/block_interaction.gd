@@ -344,7 +344,7 @@ func can_take_target() -> bool:
 func can_place_at_target() -> bool:
 	if raft_place != null:
 		return _goes_in_raft_place(held_block()) and not _is_own_raft_place()
-	return target_place != null and not is_kept_from_me(target_place) \
+	return target_place != null and not is_kept_from_me(target_place) and _turtle_refusal(target_place) == "" \
 		and not _is_own_place(target_place) and not _is_someone_there() and not _is_in_rock(target_place)
 
 
@@ -393,6 +393,12 @@ func is_kept_from_me(pos: Vector3i) -> bool:
 ## Gardé pour tous : par une pierre de chemin, ou par le dragon couché.
 func _is_kept_for_all(pos: Vector3i) -> bool:
 	return player.waystones.guard_contains(pos) or (player.great_field != null and player.great_field.keeps(pos))
+
+
+## Pourquoi rien ne se pose en `pos` à cause de la tortue-île (GreatKeeper.place_refusal), ou "".
+## Jamais gardé : elle avance. Prendre un bloc ne la regarde pas.
+func _turtle_refusal(pos: Vector3i) -> String:
+	return player.great_field.place_refusal(pos) if player.great_field != null else ""
 
 
 func _forget_zones() -> void:
@@ -455,14 +461,20 @@ func _raft_take_refusal() -> String:
 
 
 ## De même pour poser `block` dans la case visée. Ce que dit la forme du radeau se
-## garde ; la place qu'il a là où il est se redemande toujours : il avance.
+## garde ; la place qu'il a là où il est se redemande toujours : il avance, et la tortue-île
+## aussi.
 func _raft_place_refusal(block := held_block()) -> String:
 	var refusal := _raft_answer(raft_place, block, func() -> String:
 		return target_raft.shape.place_refusal(raft_place, target_raft.driver_peer != 0, block))
 	if refusal != "" or _world() == null:
 		return refusal
 	var at := target_raft.next_transform
-	return raft_waters().room_refusal(target_raft.shape, raft_place, block, at.origin, at.basis.get_euler().y)
+	var yaw := at.basis.get_euler().y
+	refusal = raft_waters().room_refusal(target_raft.shape, raft_place, block, at.origin, yaw)
+	var turtle := player.great_field.turtle if player.great_field != null else null
+	if refusal != "" or turtle == null:
+		return refusal
+	return TurtleRules.raft_refusal(turtle.moment, target_raft.shape, raft_place, at.origin, yaw)
 
 
 ## L'eau autour du joueur, comme la lit le serveur pour les radeaux.
@@ -609,7 +621,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# bloc derrière elle quand elle s'enfuit.
 		_held_action = HELD_NONE
 	elif event.is_action_pressed("break_block"):
-		# Appuyé sur un rocher (ou sur le dragon, ou la butte du géant), le bouton gardé ne
+		# Appuyé sur un rocher (ou sur une grande créature), le bouton gardé ne
 		# prend ni ne pose rien à côté :
 		# le rocher s'effacerait sans que personne l'ait voulu. Gardé avant le coup :
 		# l'arbre qu'il abat le fait oublier (tree_fell).
@@ -1017,7 +1029,7 @@ func try_place() -> bool:
 			_refuse({InHand.OTHER_SLOT: OTHER_SLOT_TEXT, InHand.BAG_ONLY: BAG_ONLY_TEXT}.get(in_hand(), NOTHING_TEXT))
 		return false
 	if aims_great:
-		_refuse(player.great_field.touch_text())
+		_refuse(player.great_field.touch_text(true))
 		return false
 	if aims_rock:
 		_refuse(ROCK_PLACE_TEXT)
@@ -1047,6 +1059,11 @@ func try_place() -> bool:
 		if not refusal.is_empty():
 			if not again: # la première pierre posée, le bouton gardé n'en demande pas une autre
 				_refuse(refusal)
+			return false
+		refusal = _turtle_refusal(pos)
+		if not refusal.is_empty():
+			if not again:
+				_refuse(GameServer.refusal_text(refusal))
 			return false
 	_ask(block, -1, pos)
 	_predict(pos, block)

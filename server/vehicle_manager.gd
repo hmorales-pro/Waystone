@@ -10,7 +10,9 @@ extends RefCounted
 ##   n'arrête ce qu'on y a bâti (RaftShape, RaftWaters) ;
 ## - un seul barreur, qui doit être à côté pour prendre la barre ;
 ## - on bâtit à bord selon RaftShape (la forme) et ce que l'eau et les autres
-##   radeaux laissent (room_refusal) ; droits et inventaire : GameServer.
+##   radeaux laissent (room_refusal) ; droits et inventaire : GameServer ;
+## - aucun n'entre dans la place de la tortue-île, et elle écarte ceux qui sont sur sa route
+##   (_island_gap, _make_way).
 ##
 ## Sauvegarde : rafts.json (où ils sont, format inchangé) et vehicles.json (leurs
 ## blocs, VehicleSave), réunis à l'ouverture (load_save puis load_vehicles).
@@ -63,6 +65,8 @@ class RaftData:
 	var alone := 0.0
 	## Les bases d'autrui où la barre a été lâchée : il a le droit d'en sortir, pas d'y revenir.
 	var leaves: Array[Rect2] = []
+	## La tortue-île l'écarte de sa route : déjà dit, tant qu'elle est près de lui.
+	var nudged := false
 	## Dernier état envoyé, et combien de fois encore (states_to_send).
 	var sent: Array = []
 	var sends_left := 0
@@ -196,6 +200,8 @@ func set_structure(raft: RaftData, structure: BlockStructure) -> void:
 ## radeau, "" s'il y tient (RaftWaters.room_refusal, et les autres radeaux).
 func room_refusal(raft: RaftData, cell: Vector3i, block_id := Blocks.PLANKS) -> String:
 	var refusal := waters.room_refusal(raft.shape, cell, block_id, raft.position, raft.yaw)
+	if refusal == "" and not island.is_empty():
+		refusal = TurtleRules.raft_refusal(island["moment"], raft.shape, cell, raft.position, raft.yaw)
 	if refusal != "":
 		return refusal
 	var hull := raft.shape.hull.merge(Rect2(RaftShape.point(Vector2i(cell.x, cell.z) * RaftShape.STEPS), Vector2.ONE))
@@ -226,7 +232,7 @@ func find_open_water(center: Vector3, run: float) -> Variant:
 
 ## Vrai si un radeau de forme `shape` posé là serait trop près d'un autre que
 ## `except_id` : WS.RAFT_MIN_SPACING entre les centres et, dès que l'un des deux
-## a grandi, WS.RAFT_HULL_MARGIN entre les coques.
+## a grandi, WS.RAFT_HULL_MARGIN entre les coques. La tortue-île : _island_gap.
 func _too_close_to_another(pos: Vector3, yaw: float, shape: RaftShape, except_id: int) -> bool:
 	for id: int in rafts:
 		var o: RaftData = rafts[id]
@@ -280,9 +286,100 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVe
 	return ["", raft, asked.distance_to(raft.position) > WS.RAFT_LENGTH]
 
 
-## Plus aucun radeau là où sa tête et ses nageoires vont sortir ?
+## Plus aucun radeau là où sa tête et ses nageoires vont sortir ? Même tant qu'elle dort.
 func island_is_clear() -> bool:
-	return true
+	if island.is_empty():
+		return true
+	var out := TurtleMoment.new()
+	out.place = (island["moment"] as TurtleMoment).place
+	out.awake = 1.0
+	return not rafts.values().any(func(r: RaftData) -> bool:
+		return _is_by_island(r) and TurtleRules.raft_gap(out, out.place, r.shape, r.position, r.yaw) < 0.0)
+
+
+## Assez près de la tortue-île pour qu'elle compte, là où elle est ou bientôt.
+func _is_by_island(r: RaftData) -> bool:
+	if island.is_empty():
+		return false
+	var far := r.shape.radius + WS.GREAT_TURTLE_BERTH + WS.GREAT_TURTLE_BRAKE
+	return r.position.distance_squared_to((island["moment"] as TurtleMoment).place.origin) < far * far
+
+
+## Place (blocs) entre elle, là où elle est, et un radeau de forme `shape` en `to`, cap `yaw` ;
+## INF : pas de tortue, ou elle est loin.
+func _island_gap(shape: RaftShape, to: Vector3, yaw: float) -> float:
+	if island.is_empty():
+		return INF
+	var m: TurtleMoment = island["moment"]
+	var far := shape.radius + WS.GREAT_TURTLE_BERTH + WS.RAFT_HULL_MARGIN
+	return TurtleRules.raft_gap(m, m.place, shape, to, yaw) if to.distance_squared_to(m.place.origin) < far * far else INF
+
+
+## Vrai si, en `to`, le radeau serait à moins d'un demi-bloc d'elle, et plus près qu'avant.
+func _is_kept_by_island(r: RaftData, to: Vector3, yaw: float) -> bool:
+	var gap := _island_gap(r.shape, to, yaw)
+	return gap < WS.RAFT_HULL_MARGIN and gap < _island_gap(r.shape, r.position, r.yaw)
+
+
+## Les écarts qui comptent pour lui céder la place : le plus petit, là où elle est et là où elle
+## sera avant d'avoir pu s'arrêter.
+func _way_gap(r: RaftData, to: Vector3) -> float:
+	var m: TurtleMoment = island["moment"]
+	var gap := TurtleRules.raft_gap(m, m.place, r.shape, to, r.yaw)
+	return gap if island["soon"] == m.place else minf(gap, TurtleRules.raft_gap(m, island["soon"], r.shape, to, r.yaw))
+
+
+## Il cède la place à la tortue-île : poussé dehors et de côté, tout doucement, cap, ancre et
+## passagers inchangés ; jamais dans une rive, un autre radeau ou la base d'un autre. N'a-t-il
+## plus où aller, il est dans `stuck`, et c'est elle qui s'arrête. Vrai s'il a bougé.
+func _make_way(r: RaftData, delta: float) -> bool:
+	if not _is_by_island(r):
+		r.nudged = false
+		return false
+	var m: TurtleMoment = island["moment"]
+	var gap := _way_gap(r, r.position)
+	if gap >= WS.RAFT_HULL_MARGIN - PUSH_LEAST:
+		return false
+	# Elle s'éveille : la place de sa tête et de ses nageoires se libère plus vite.
+	var speed := WS.GREAT_TURTLE_PUSH if m.awake in [0.0, 1.0] else WAKING_PUSH
+	var far := minf(speed * delta, WS.RAFT_HULL_MARGIN - gap)
+	var here := TurtleRules.raft_gap(m, m.place, r.shape, r.position, r.yaw) <= gap
+	var way := _out_of_island(m, m.place if here else island["soon"], r.position)
+	var zones := _kept_zones(r)
+	for aside in DRIFT_ASIDE:
+		var step := way.rotated(aside) * far
+		var to := r.position + Vector3(step.x, 0.0, step.y)
+		if _way_gap(r, to) <= gap or not _can_move(r, to, r.yaw) \
+				or zones.any(func(zone: Rect2) -> bool:
+					var after := _zone_gap(r, to, zone)
+					return after < WS.RAFT_HULL_MARGIN and after < _zone_gap(r, r.position, zone)):
+			continue
+		r.position = to
+		if not r.nudged:
+			r.nudged = true
+			pushed.append(r.id)
+		return true
+	stuck.append(r.id)
+	return false
+
+
+## Vers où pousser ce qui est en `pos`, elle étant en `at` : dehors, par le bord le plus proche de
+## son contour, et de côté ; droit devant elle, il serait poussé sans fin.
+static func _out_of_island(m: TurtleMoment, at: Transform3D, pos: Vector3) -> Vector2:
+	var line := TurtleRules.hull(m)
+	var local := at.affine_inverse() * pos
+	var p := Vector2(local.x, local.z)
+	var out := Vector2.ZERO
+	var best := -INF
+	for i in line.size():
+		var side := (line[(i + 1) % line.size()] - line[i]).normalized()
+		side = Vector2(side.y, -side.x)
+		if (p - line[i]).dot(side) > best:
+			best = (p - line[i]).dot(side)
+			out = side
+	out = (out + Vector2(1.0 if p.x >= 0.0 else -1.0, 0.0)).normalized()
+	var to := at.basis * Vector3(out.x, 0.0, out.y)
+	return Vector2(to.x, to.z)
 
 
 ## Vrai si un radeau de forme `shape` peut se poser là. `own` : celui qu'on déplace, ou
@@ -292,7 +389,8 @@ func _can_moor(pos: Vector3, yaw: float, shape: RaftShape, own: RaftData, bodies
 	for feet in bodies:
 		if shape.hits_body(to_raft * feet, WS.PLAYER_RADIUS + WS.RAFT_SUMMON_CLEARANCE):
 			return false
-	return not _too_close_to_another(pos, yaw, shape, own.id if own != null else 0) and can_float_at(pos, yaw, shape)
+	return not _too_close_to_another(pos, yaw, shape, own.id if own != null else 0) \
+		and _island_gap(shape, pos, yaw) >= WS.RAFT_HULL_MARGIN and can_float_at(pos, yaw, shape)
 
 
 ## Place la plus proche de `pos` où tient ce radeau, plutôt en s'éloignant du joueur en
@@ -365,11 +463,12 @@ func stop_driving(peer_id: int, drift := false) -> int:
 	raft.alone = 0.0
 	var zones := _kept_zones(raft)
 	raft.leaves = zones.filter(func(zone: Rect2) -> bool: return _zone_gap(raft, raft.position, zone) < 0.0)
-	if drift and raft.speed > WS.DRIFT_LEAST_SPEED and _has_sea_room(raft, raft.flow, zones):
+	var stops := _sea_refusal(raft, raft.flow, zones) if drift else ""
+	if drift and raft.speed > WS.DRIFT_LEAST_SPEED and stops == "":
 		raft.anchored = false
 		raft.speed = 0.0
 	else:
-		_moor(raft, MOORED_SHORE if drift else "")
+		_moor(raft, "" if not drift else stops if stops != "" else MOORED_SHORE)
 	return raft.id
 
 
@@ -405,8 +504,10 @@ func covers_columns(rect: Rect2i) -> bool:
 ## Vrai si le radeau `r` passant en `to`, cap `yaw`, se rapprocherait d'un autre
 ## radeau déjà trop près (s'éloigner reste possible, tourner aussi) : à moins de
 ## RAFT_MIN_SPACING entre les centres ou, dès que l'un des deux a grandi, de
-## RAFT_HULL_MARGIN entre les coques.
+## RAFT_HULL_MARGIN entre les coques. De même de la tortue-île.
 func _move_blocked(r: RaftData, to: Vector3, yaw: float) -> bool:
+	if _is_kept_by_island(r, to, yaw):
+		return true
 	for other_id: int in rafts:
 		if other_id == r.id:
 			continue
@@ -466,8 +567,10 @@ func _can_free(r: RaftData, to: Vector3, yaw: float) -> bool:
 ## Avance la simulation. Renvoie vrai si un radeau a bougé.
 func step(delta: float, now_ms: int) -> bool:
 	var moved := false
+	stuck.clear()
 	for id: int in rafts:
 		var r: RaftData = rafts[id]
+		moved = _make_way(r, delta) or moved # à l'ancre aussi
 		if r.driver_peer == 0 and not r.anchored:
 			moved = _drift(r, delta) or moved
 			continue
@@ -500,11 +603,13 @@ func step(delta: float, now_ms: int) -> bool:
 				r.position = new_pos
 				moved = true
 			else:
-				r.speed = 0.0 # échoué contre la rive ou un autre radeau : on s'arrête
+				r.speed = 0.0 # échoué contre la rive, un autre radeau ou la tortue : on s'arrête
 	return moved
 
 
 const MOORED_SHORE := "la rive est tout près"
+const MOORED_ISLAND := "l'îlot est tout près" # tant que sa tête n'est pas sortie
+const MOORED_TURTLE := "la tortue est tout près"
 const MOORED_ALONE := ""
 const MOORED_NIGHT := "tu dormais"
 const MOORED_OVERBOARD := "%s est à l'eau"
@@ -517,6 +622,10 @@ const ABOUT_TURN := -0.5
 const DRIFT_ZONE_STEP := 0.5
 ## Il est sur son élan tant qu'il va plus vite que tant de fois le courant.
 const RUSH := 1.5
+## La tortue-île ne pousse pas un radeau pour moins (blocs) ; et ceux qui sont là où sa tête et
+## ses nageoires vont sortir, elle les écarte à cette vitesse (blocs/s).
+const PUSH_LEAST := 0.001
+const WAKING_PUSH := 3.0
 
 
 ## Un pas d'un radeau à la dérive : il prend le courant, s'y tourne à peine, longe ce qui le
@@ -532,22 +641,27 @@ func _drift(r: RaftData, delta: float) -> bool:
 		var zones := _kept_zones(r)
 		r.leaves = r.leaves.filter(func(zone: Rect2) -> bool: return _zone_gap(r, r.position, zone) < 0.0)
 		# Encore sur son élan : c'est droit devant qu'il va, pas où va le courant.
-		if r.flow.length() > WS.CURRENT_SPEED * RUSH and not _has_sea_room(r, r.flow, zones):
-			_moor(r, MOORED_SHORE)
+		var stops := _sea_refusal(r, r.flow, zones) if r.flow.length() > WS.CURRENT_SPEED * RUSH else ""
+		if stops != "":
+			_moor(r, stops)
 			return false
 		var way := current.at(r.position.x, r.position.z, world_time) if current != null else Vector2.ZERO
 		if way == Vector2.ZERO:
 			way = r.flow.limit_length(WS.CURRENT_SPEED)
+		# Il longe une rive ; contre la tortue-île, il s'arrête : on y montera peut-être.
+		stops = _sea_refusal(r, way, zones)
 		var found := false
 		for aside in DRIFT_ASIDE:
+			if stops in [MOORED_ISLAND, MOORED_TURTLE]:
+				break
 			if aside != 0.0 and way.rotated(aside).normalized().dot(r.flow.normalized()) < ABOUT_TURN:
 				continue
-			if _has_sea_room(r, way.rotated(aside), zones):
+			if (stops if aside == 0.0 else _sea_refusal(r, way.rotated(aside), zones)) == "":
 				r.stream = way.rotated(aside)
 				found = true
 				break
 		if not found:
-			_moor(r, MOORED_SHORE)
+			_moor(r, stops)
 			return false
 	r.flow = r.flow.move_toward(r.stream, WS.DRIFT_ACCELERATION * delta)
 	var to := r.position + Vector3(r.flow.x, 0.0, r.flow.y) * delta
@@ -555,7 +669,7 @@ func _drift(r: RaftData, delta: float) -> bool:
 	if _can_move(r, to, yaw):
 		r.yaw = yaw
 	elif not _can_move(r, to, r.yaw):
-		_moor(r, MOORED_SHORE)
+		_moor(r, _island_word() if _is_kept_by_island(r, to, r.yaw) else MOORED_SHORE)
 		return false
 	r.position = to
 	return true
@@ -584,17 +698,24 @@ static func _look_ahead(speed: float) -> float:
 	return WS.DRIFT_CLEARANCE + speed * speed / (2.0 * WS.RAFT_ACCELERATION)
 
 
-## Vrai si, allant à la vitesse `way` (blocs/s), il garde un peu de large devant lui, et de
-## quoi s'arrêter si l'ancre tombait. `zones` : les bases où il n'entre pas (_kept_zones),
-## sa coque entière, leurs coins compris ; sauf celles d'où il s'en va (RaftData.leaves).
-func _has_sea_room(r: RaftData, way: Vector2, zones: Array[Rect2]) -> bool:
+func _island_word() -> String:
+	return MOORED_TURTLE if (island["moment"] as TurtleMoment).awake == 1.0 else MOORED_ISLAND
+
+
+## "" si, allant à la vitesse `way` (blocs/s), il garde un peu de large devant lui, et de quoi
+## s'arrêter si l'ancre tombait ; sinon ce qui le retient, tel qu'on le dit. `zones` : les bases
+## où il n'entre pas (_kept_zones), sa coque entière, leurs coins compris ; sauf celles d'où il
+## s'en va (RaftData.leaves).
+func _sea_refusal(r: RaftData, way: Vector2, zones: Array[Rect2]) -> String:
 	var ahead := _look_ahead(way.length())
 	var looks := maxi(2, ceili(ahead / WS.DRIFT_CLEARANCE))
 	for i in looks:
 		var step := way.normalized() * ahead * (i + 1) / looks
 		var to := r.position + Vector3(step.x, 0.0, step.y)
+		if _is_kept_by_island(r, to, r.yaw):
+			return _island_word()
 		if _too_close_to_another(to, r.yaw, r.shape, r.id) or not waters.fits(r.shape, to, r.yaw, false):
-			return false
+			return MOORED_SHORE
 	for zone in zones:
 		if r.leaves.has(zone):
 			continue
@@ -604,8 +725,8 @@ func _has_sea_room(r: RaftData, way: Vector2, zones: Array[Rect2]) -> bool:
 			var step := way.normalized() * ahead * (i + 1) / steps
 			var gap := _zone_gap(r, r.position + Vector3(step.x, 0.0, step.y), zone)
 			if gap < WS.RAFT_HULL_MARGIN and gap < now: # la longer, s'en éloigner : toujours
-				return false
-	return true
+				return MOORED_SHORE
+	return ""
 
 
 ## Tout le monde a dormi : les radeaux qui filaient ont mouillé.
