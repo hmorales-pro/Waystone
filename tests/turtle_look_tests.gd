@@ -13,6 +13,7 @@ func run() -> void:
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
 	t._test("tortue-île : les noms passent devant son écume", _test_names)
+	t._test("tortue-île : les poissons s'ouvrent devant elle", _test_fish)
 	t._test("tortue-île : chez le joueur", _test_actor)
 
 
@@ -306,6 +307,60 @@ func _test_names() -> void:
 	sign.free()
 	a.me.free()
 	a.free()
+
+
+class _Field extends Node:
+	var turtle: TurtleBody
+
+
+class _Sea extends Node:
+	var local_player := Node3D.new()
+	var remote_players := {}
+	var great_field := _Field.new()
+
+
+## Là où un banc croise sa route, plus un poisson dans son corps.
+func _test_fish() -> void:
+	const Bancs := preload("res://client/allure/peint/bancs.gd")
+	var shape := WorldShape.new(2024)
+	var ring := GreatSites.loop(shape)
+	var sea := _Sea.new()
+	t.root.add_child(sea)
+	t.root.add_child(sea.local_player)
+	sea.great_field.turtle = TurtleBody.new()
+	var b: Node = Bancs.new()
+	b.jeu = sea
+	b.matiere = ShaderMaterial.new()
+	var shell := [[Vector3(0, -0.3, 0), Vector3(5.8, 2.5, 7.4), 2.0]]
+	var before := 0
+	var after := 0
+	for k in range(0, ring.size(), maxi(ring.size() / 160, 1)):
+		var m := TurtleMoment.new()
+		var next := ring[(k + 1) % ring.size()]
+		m.place = Transform3D(Basis(Vector3.UP, atan2(ring[k].x - next.x, ring[k].y - next.y)), Vector3(ring[k].x, WS.SEA_LEVEL, ring[k].y))
+		sea.great_field.turtle.moment = m
+		sea.local_player.global_position = m.place * Vector3(15, 3, 0)
+		b._nageurs(0.1)
+		var her: Vector4 = b.matiere.get_shader_parameter("nageurs")[0]
+		for bank in Bancs.autour(shape, ChunkEdits.new(), ring[k], 24.0):
+			var many := Bancs.combien(bank, 1.0)
+			for i in many:
+				var at: Vector3 = Bancs.place(bank, i, many, k * 7.0)[0]
+				var into := m.place.affine_inverse()
+				before += int(GreatShape.holds(shell, into * at))
+				# Ce que poisson.gdshader en fait ; le plus hardi (h.y nul).
+				var r := her.w * 0.8
+				var e := at - Vector3(her.x, her.y, her.z)
+				e.y -= clampf(e.y, 0.0, 1.5)
+				if e.length() < r:
+					at += e / maxf(e.length(), 0.05) * (r - e.length()) * 0.9
+				after += int(GreatShape.holds(shell, into * at))
+	t.check(before > 0 and after == 0, "%d poissons sur son chemin, %d dans son corps" % [before, after])
+	b.free()
+	sea.great_field.turtle.free()
+	sea.great_field.free()
+	sea.local_player.free()
+	sea.free()
 
 
 func _test_actor() -> void:

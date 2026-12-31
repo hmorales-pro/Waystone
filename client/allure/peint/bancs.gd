@@ -18,6 +18,8 @@ const PAS := 3.0 # déplacement du joueur avant de recompter les bancs
 const MARGE := 10.5 # au-delà de la portée : la plus grande boucle, et PAS
 const MAX := 460 # poissons posés
 const GENS := 4
+## La tortue-île les écarte de tout son corps : son milieu sous l'eau, et un rayon (blocs).
+const TORTUE := Vector2(-1.5, 10.5)
 const PAR_IMAGE := 4 # carrés nouveaux comptés par image : moins d'une milliseconde
 ## Par sorte : poissons, ampleur de la boucle, vitesse, taille, écart à plat, écart en hauteur,
 ## longueur du banc (blocs).
@@ -147,7 +149,8 @@ static func fuite(vitesse: float, calme: float) -> float:
 	return lerpf(FUITE.y, FUITE.z, smoothstep(NAGE, VITE, vitesse))
 
 
-## Ceux qui sont dans l'eau : les poissons s'en écartent, de tout leur corps.
+## Ceux qui sont dans l'eau : les poissons s'en écartent, de tout leur corps. La tortue-île
+## d'abord, si elle est là.
 func _nageurs(delta: float) -> void:
 	var gens: Array[Node3D] = [jeu.local_player]
 	for id: int in jeu.remote_players:
@@ -157,7 +160,12 @@ func _nageurs(delta: float) -> void:
 	gens.sort_custom(func(x: Node3D, y: Node3D) -> bool: return x.global_position.distance_squared_to(ici) < y.global_position.distance_squared_to(ici))
 	var l := PackedVector4Array()
 	var suite := {}
-	for n: Node3D in gens.slice(0, GENS):
+	var ile: Node3D = jeu.great_field.turtle if jeu.get("great_field") != null else null
+	if ile != null:
+		var la: Vector3 = ile.moment.place.origin
+		if la.distance_to(ici) < portee + TORTUE.y:
+			l.append(Vector4(la.x, la.y + TORTUE.x, la.z, TORTUE.y))
+	for n: Node3D in gens.slice(0, GENS - l.size()):
 		var c := n.global_position
 		var e: Array = _avant.get(n, [c, 0.0, 0.0, FUITE.y])
 		var vite := minf((c - (e[0] as Vector3)).length() / maxf(delta, 0.001), VITE * 1.5)
