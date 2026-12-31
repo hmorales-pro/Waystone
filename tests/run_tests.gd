@@ -25316,8 +25316,10 @@ func _test_solo_journal() -> void:
 	_set_inventory({})
 
 	# Radeau : appeler, prendre la barre ; aide aux touches réelles ; distance en radeau.
-	if _raft_spot != null:
-		var spot: Vector3 = _raft_spot
+	var water: Variant = _raft_spot if _raft_spot != Vector3.ZERO else server.vehicles.find_open_water(player.global_position, 12.0)
+	check(water != null, "de l'eau pour un radeau")
+	if water != null:
+		var spot: Vector3 = water
 		_teleport(player, spot + Vector3(0, 4, 5))
 		await _frames(3)
 		check(server.handle_summon_raft(me, spot, 0.0) == "", "radeau appelé")
