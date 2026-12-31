@@ -11,6 +11,7 @@ func run() -> void:
 	t._test("tortue-île : la place qu'elle prend sur l'eau", _test_outline)
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
+	t._test("tortue-île : elle regarde qui est sur son dos", _test_look_back)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
 	t._test("tortue-île : jusqu'où elle se voit, et de quelle finesse", _test_far)
 	t._test("tortue-île : les noms passent devant son écume", _test_names)
@@ -265,6 +266,41 @@ func _test_shy() -> void:
 	t.check(a.brood[0].origin.distance_to(calm) > 3.0, "un radeau aussi (%.1f)" % a.brood[0].origin.distance_to(calm))
 	raft.free()
 	a.play(m, 40.0, 0.1) # un radeau parti ne casse rien
+	a.me.free()
+	a.free()
+
+
+## Debout n'importe où sur sa carapace, on la voit se retourner ; et elle ne change pas de côté
+## à chaque pas de qui se promène au milieu.
+func _test_look_back() -> void:
+	var m := _moment(0.0)
+	var none := 0
+	var spots := 0
+	for x in range(-5, 6):
+		for z in range(-7, 8):
+			var y := GreatShape.top(GreatShape.turtle(0), x, z)
+			if y < 0.4:
+				continue
+			spots += 1
+			var look := TurtleActor.look_to(m.place, [m.place * Vector3(x, y, z)] as Array[Vector3])
+			none += int(not look.is_finite() or absf(look.x) < 1.0 or x != 0 and signf(look.x) != -signf(x))
+	t.check(spots > 100 and none == 0, "%d endroits de son dos, %d sans un regard de ce côté-là" % [spots, none])
+	var a := _actor()
+	m.awake = 1.0
+	var turns := 0
+	var side := 0.0
+	for k in 1200: # une minute à aller et venir d'un pas de part et d'autre du milieu
+		var x := 0.6 * sin(k * 0.05 * 1.7)
+		a.me.global_position = m.place * Vector3(x, GreatShape.top(GreatShape.turtle(0), x, 1.0), 1.0)
+		a.play(m, 5.0 + k * 0.05, 0.05)
+		if absf(a._look.x) > 0.8 and signf(a._look.x) != side:
+			side = signf(a._look.x)
+			turns += 1
+	t.check(turns == 1 and absf(a._look.x) > 1.0, "elle le garde du même œil (%d fois retournée, %.2f)" % [turns, a._look.x])
+	for k in 200:
+		a.me.global_position = m.place * Vector3(3.0 * side, 2.0, 1.0)
+		a.play(m, 70.0 + k * 0.05, 0.05)
+	t.check(a._look.x * side < -1.0, "passé de l'autre côté : elle se tourne vers lui (%.2f)" % a._look.x)
 	a.me.free()
 	a.free()
 

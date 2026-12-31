@@ -13,6 +13,7 @@ const NEAR := 2.5
 const LOOK_AT := 48.0 # elle regarde qui approche
 const LOOK_SPEED := 1.1
 const LOOK_MOST := 1.25
+const LOOK_OVER := 1.2 # sur son dos, passé son milieu d'autant, elle le regarde de l'autre œil
 ## Un petit s'écarte de qui arrive : place gardée au-delà de son corps ; ce qu'il peut faire en
 ## une seconde, pour rejoindre sa place.
 const SHY := 1.8
@@ -118,7 +119,7 @@ func _people(at: Vector3) -> Array[Vector3]:
 
 
 func _keep_look(m: TurtleMoment, people: Array[Vector3], delta: float) -> void:
-	var to := look_to(m.place, people)
+	var to := look_to(m.place, people, _look.x)
 	var some := to.is_finite()
 	var ease_ := minf(delta * LOOK_SPEED, 1.0)
 	_look = _look.lerp(to if some else Vector2.ZERO, ease_)
@@ -126,12 +127,17 @@ func _keep_look(m: TurtleMoment, people: Array[Vector3], delta: float) -> void:
 
 
 ## Lacet et tangage de sa tête vers le premier de `people` que son cou peut suivre ; INF si
-## personne. Qui marche sur son dos est derrière elle : elle tourne la tête, un peu.
-static func look_to(place: Transform3D, people: Array[Vector3]) -> Vector2:
+## personne. Qui est sur son dos est derrière elle : elle tourne la tête tant qu'elle peut, de
+## son côté, et le garde du même œil (`now` : son lacet) tant qu'il va et vient au milieu.
+static func look_to(place: Transform3D, people: Array[Vector3], now := 0.0) -> Vector2:
 	for p in people:
-		var to := place.affine_inverse() * p - Vector3(0, 2.6, -8.6)
+		var local := place.affine_inverse() * p
+		var to := local - Vector3(0, 2.6, -8.6)
 		var yaw := atan2(-to.x, -to.z)
-		if absf(yaw) < PI * 0.80:
+		var carried := GreatShape.carries(GreatShape.turtle(0), local, INF)
+		if carried and absf(to.x) < LOOK_OVER and now != 0.0:
+			yaw = absf(yaw) * signf(now)
+		if carried or absf(yaw) < PI * 0.80:
 			return Vector2(clampf(yaw, -LOOK_MOST, LOOK_MOST), clampf(atan2(to.y, Vector2(to.x, to.z).length()), -0.45, 0.35))
 	return Vector2(INF, INF)
 
