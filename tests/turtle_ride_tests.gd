@@ -163,6 +163,16 @@ func _test_body_on_her() -> void:
 				tom.set_raft_position(WS.ABOARD_TURTLE, BACK)
 				server._sample_fall(tom, now)
 		t.check(tom.body.health == full, "%d saut(s) de %.1f blocs : aucune force perdue (%d)" % [case[1], case[0], tom.body.health])
+	# Retombé de vingt blocs, et reparti d'un bond vers le bord entre deux rapports : jamais vu posé.
+	tom.body = Body.new()
+	var rim := Vector3(5.4, BACK.y + 1.2, 0.0)
+	for at: Vector3 in [BACK + Vector3.UP * 20.0, BACK + Vector3.UP * 14.0, BACK + Vector3.UP * 7.0, BACK + Vector3.UP, rim]:
+		now += 0.3
+		tom.set_raft_position(WS.ABOARD_TURTLE if at == rim else 0, at)
+		tom.position = server.great_keeper.turtle.moment().place * at
+		t.check(server._support_at(tom, tom.body.vertical_speed(tom.position.y, now)) == null, "en l'air, à %.1f" % (at.y - BACK.y))
+		server._sample_fall(tom, now)
+	t.check(tom.body.health == full, "reparti d'un bond : aucune force perdue non plus (%d)" % tom.body.health)
 	# Le repos : comme au coin du feu, sans en noter le geste.
 	var rest := func(aboard: int) -> float: # secondes pour reprendre deux forces
 		tom.body = Body.new()
