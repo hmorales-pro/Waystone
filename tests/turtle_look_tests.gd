@@ -12,6 +12,7 @@ func run() -> void:
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
+	t._test("tortue-île : les noms passent devant son écume", _test_names)
 	t._test("tortue-île : chez le joueur", _test_actor)
 
 
@@ -294,6 +295,17 @@ func _test_fin_over() -> void:
 				last = p
 		t.check(in_planks == 0, "nageoire %d : %d points dans les planches, jusqu'à %.2f" % [side, in_planks, deep])
 	t.check(jump < 0.9, "elle se pose sans à-coup (%.2f par quarantième)" % jump)
+
+
+func _test_names() -> void:
+	var a := _actor()
+	var sign := Label3D.new()
+	UiStyle.world_sign(sign)
+	t.check(sign.render_priority > a.view.water.render_priority and sign.outline_render_priority > a.view.water.render_priority and sign.outline_render_priority < sign.render_priority
+		and sign.render_priority < WS.EDGE_OVERLAY_RENDER_PRIORITY, "un nom se dessine après l'écume, son contour dessous (%d, %d ; %d)" % [sign.render_priority, sign.outline_render_priority, a.view.water.render_priority])
+	sign.free()
+	a.me.free()
+	a.free()
 
 
 func _test_actor() -> void:
