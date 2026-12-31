@@ -228,12 +228,17 @@ static func onto(shape: Array, local: Vector3) -> Vector3:
 	var middle := Vector2(shape[0][0].x, shape[0][0].z)
 	var at := Vector2(local.x, local.z)
 	while at != middle:
-		var y := top(shape, at.x, at.y)
-		var next := at.move_toward(middle, ONTO_STEP)
-		if y > 0.0 and top(shape, next.x, next.y) - y <= ONTO_STEP:
+		if stands(shape, at):
 			break
-		at = next
+		at = at.move_toward(middle, ONTO_STEP)
 	return Vector3(at.x, top(shape, at.x, at.y), at.y)
+
+
+## Tient-on debout en `at` (x, z) sur le premier morceau, sans glisser ?
+static func stands(shape: Array, at: Vector2) -> bool:
+	var y := top(shape, at.x, at.y)
+	var next := at.move_toward(Vector2(shape[0][0].x, shape[0][0].z), ONTO_STEP)
+	return y > 0.0 and top(shape, next.x, next.y) - y <= ONTO_STEP
 
 
 ## Sa nageoire en quai, seule ; vide si elle n'en tend pas.

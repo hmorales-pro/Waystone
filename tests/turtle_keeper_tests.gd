@@ -539,6 +539,11 @@ func _test_fin() -> void:
 		_put(server, p, Vector3(x, GreatShape.top(GreatShape.fin(1), x, ON_FIN.z), ON_FIN.z), true)
 		_live(server, 10.0)
 		t.check(her.moment().quay == 1.0, "arrêté à sa racine (%.1f) : elle la lui laisse" % x)
+	# Dans un coin, elle seule le tient : dessous, la carapace est trop raide, ou n'est plus là.
+	for at: Vector3 in [Vector3(5.29, 0.82, -4.03), Vector3(5.7, 0.66, -0.18), Vector3(6.2, 0.74, -0.08)]:
+		_put(server, p, at, true)
+		_live(server, 10.0)
+		t.check(her.moment().quay == 1.0, "arrêté dans un coin (%s) : elle la lui laisse" % at)
 	_put(server, p, ON, true)
 	t.check(_live(server, 20.0, func() -> bool: return her.moment().swim > 0.0), "remonté : elle repart")
 	# Il y redescend juste quand elle la rentre : elle le porte encore, et la retend.

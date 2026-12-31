@@ -194,6 +194,14 @@ static func knows(p: ServerPlayer) -> bool:
 
 # --- Qui elle attend ------------------------------------------------------------------------
 
+## Est-ce sa carapace qui le porte (en l'air aussi, s'il saute) ? Pas à la racine de sa nageoire,
+## qui passe au-dessus, ni au bord : si elle la rentrait, il glisserait à l'eau.
+static func _is_on_shell(shell: Array, her: TurtleMoment, at: Vector3) -> bool:
+	if not GreatShape.carries(shell, at, INF) or GreatShape.top(TurtleRules.solid(her), at.x, at.z) > GreatShape.top(shell, at.x, at.z):
+		return false
+	return not her.bears or GreatShape.stands(shell, Vector2(at.x, at.z)) or not GreatShape.carries(GreatShape.fin(her.side), at)
+
+
 func _watch_people(passed: float) -> void:
 	var her := moment()
 	var waits := why_still() == Still.WAITS and her.swim == 0.0
@@ -204,8 +212,7 @@ func _watch_people(passed: float) -> void:
 		here[p.key] = true
 		if p.raft_id == WS.ABOARD_TURTLE:
 			_leaves.erase(p.key)
-			var at := p.raft_local # à sa racine, la nageoire passe au-dessus de la carapace
-			if GreatShape.carries(shell, at, INF) and GreatShape.top(TurtleRules.solid(her), at.x, at.z) <= GreatShape.top(shell, at.x, at.z):
+			if _is_on_shell(shell, her, p.raft_local):
 				_rides[p.key] = _rides.get(p.key, 0.0) + passed
 				if _rides[p.key] >= WS.GREAT_TURTLE_SURE:
 					_waited.erase(p.key)
