@@ -338,7 +338,7 @@ func _keep_turtle(delta: float) -> void:
 		return
 	if turtle_actor == null:
 		if _preparing_turtle < 0:
-			if player.global_position.distance_to(turtle.moment.place.origin) < TurtleActor.FAR[VisualSettings.quality()]:
+			if player.global_position.distance_to(turtle.moment.place.origin) < TurtleActor.reach():
 				_preparing_turtle = WorkerThreadPool.add_task(TurtleView.prepare.bind(VisualSettings.quality()), true, "Corps de la tortue")
 			return
 		if not WorkerThreadPool.is_task_completed(_preparing_turtle):

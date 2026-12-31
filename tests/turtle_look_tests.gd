@@ -12,6 +12,7 @@ func run() -> void:
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
+	t._test("tortue-île : jusqu'où elle se voit, et de quelle finesse", _test_far)
 	t._test("tortue-île : les noms passent devant son écume", _test_names)
 	t._test("tortue-île : les poissons s'ouvrent devant elle", _test_fish)
 	t._test("tortue-île : chez le joueur", _test_actor)
@@ -296,6 +297,40 @@ func _test_fin_over() -> void:
 				last = p
 		t.check(in_planks == 0, "nageoire %d : %d points dans les planches, jusqu'à %.2f" % [side, in_planks, deep])
 	t.check(jump < 0.9, "elle se pose sans à-coup (%.2f par quarantième)" % jump)
+
+
+## La longue-vue rapproche : ce qu'elle montre ne disparaît pas parce que la vue de base est
+## courte ; et son arbre garde ses feuilles tant qu'on les distingue.
+func _test_far() -> void:
+	var a := _actor()
+	var m := _moment(0.0)
+	m.awake = 1.0
+	var camera := Camera3D.new()
+	t.root.add_child(camera)
+	camera.current = true
+	var keep := VisualSettings._quality
+	for level: String in ["basse", "moyenne", "haute"]:
+		VisualSettings._quality = level
+		TurtleView.prepare(level)
+		var seen := func(away: float, fov: float) -> bool:
+			camera.fov = fov
+			camera.global_position = m.place * Vector3(0, 3, away)
+			a.play(m, 0.0, 0.05)
+			return a.visible
+		t.check(not seen.call(TurtleActor.FAR[level] + 20.0, WS.FP_VIEW_FOV), "%s : à l'œil nu, plus rien au-delà de %.0f" % [level, TurtleActor.FAR[level]])
+		t.check(seen.call(TurtleActor.FAR[level] + 20.0, WS.SPYGLASS_FOV), "%s : dans la longue-vue, si" % level)
+		t.check(not seen.call(1500.0, WS.SPYGLASS_FOV), "%s : jusqu'au bout du pays, non" % level)
+		var near: Mesh = null
+		seen.call(5.0, WS.FP_VIEW_FOV)
+		near = a.view.body.mesh
+		seen.call(VisualSettings.get_value("great_lod_distance") * 1.5, WS.FP_VIEW_FOV)
+		t.check(a.view.body.mesh == near, "%s : à %.0f blocs, toutes ses feuilles" % [level, VisualSettings.get_value("great_lod_distance") * 1.5])
+		seen.call(TurtleActor.FAMILY_FAR + 5.0, WS.FP_VIEW_FOV)
+		t.check(a.view.body.mesh != near, "%s : au loin, une silhouette" % level)
+	VisualSettings._quality = keep
+	camera.free()
+	a.me.free()
+	a.free()
 
 
 func _test_names() -> void:

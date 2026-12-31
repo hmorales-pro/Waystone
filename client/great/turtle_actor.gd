@@ -4,9 +4,12 @@ extends Node3D
 ## grandes créatures, sa pose, son regard, l'eau autour d'elle, ses petits. Tout est déduit
 ## ici, rien n'est envoyé. Elle n'arrête ni ne porte personne : c'est GreatShape qui le dit.
 
-## Jusqu'où elle se voit (blocs), par qualité ; au-delà de FAMILY_FAR, une silhouette.
+## Jusqu'où elle se voit (blocs, à l'œil nu ; la longue-vue rapproche), par qualité ; au-delà
+## de FAMILY_FAR, une silhouette. Elle garde toutes ses feuilles NEAR fois plus loin que ce
+## que le réglage donne à une grande créature : son arbre se découpe sur la mer nue.
 const FAR := {"basse": 300.0, "moyenne": 600.0, "haute": 800.0}
 const FAMILY_FAR := 170.0
+const NEAR := 2.5
 const LOOK_AT := 48.0 # elle regarde qui approche
 const LOOK_SPEED := 1.1
 const LOOK_MOST := 1.25
@@ -45,13 +48,13 @@ func play(m: TurtleMoment, clock: float, delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	var eye := camera.global_position if camera != null else me.global_position
 	var distance := Vector2(eye.x - m.place.origin.x, eye.z - m.place.origin.z).length()
-	visible = distance < FAR[VisualSettings.quality()]
+	var seems := DragonActor.seems(distance, camera.fov) if camera != null else distance
+	visible = seems < FAR[VisualSettings.quality()] and distance < reach()
 	if not visible:
 		brood.clear()
 		_clock = NAN
 		return
-	var seems := DragonActor.seems(distance, camera.fov) if camera != null else distance
-	var near: float = VisualSettings.get_value("great_lod_distance")
+	var near: float = VisualSettings.get_value("great_lod_distance") * NEAR
 	var slack := 0.92 if _step > 0 else 1.0
 	_step = 2 if seems > FAMILY_FAR * (0.95 if _step == 2 else 1.0) else 1 if seems > near * slack else 0
 	view.set_fineness(VisualSettings.quality(), _step)
@@ -83,6 +86,11 @@ func play(m: TurtleMoment, clock: float, delta: float) -> void:
 			p.look = Vector2(0.45 * sin(clock * 0.21 + luck) * (1.0 - m.swim), 0.0)
 		eyes[i] = smoothstep(0.72, 1.0, awake) * _blink(clock + luck * 5.0) * (0.78 if i == 0 else 1.0)
 	view.show_family(m.place, _poses, brood, eyes, smoothstep(0.0, 1.0, m.swim), stir_of(m.awake), m.side * m.quay)
+## Jusqu'où elle peut se voir (blocs), dans la longue-vue comprise.
+static func reach() -> float:
+	return VisualSettings.get_value("great_distance")
+
+
 
 
 ## L'eau frémit quand elle s'éveille : au début, avant que la tête sorte, puis plus rien.
