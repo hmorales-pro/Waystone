@@ -413,6 +413,8 @@ func _test_refusals() -> void:
 		var words := [TurtleRules.WARM, TurtleRules.WARM] if awake == 0.0 else [TurtleRules.SHELL, TurtleRules.BACK]
 		t.check([field.touch_text(false), field.touch_text(true)] == words.map(GameServer.refusal_text), "ce qu'on dit d'elle : « %s », « %s »" % [field.touch_text(false), field.touch_text(true)])
 		var totem := Vector3i((m.body.moment.place * Vector3(20, 0, 0)).floor())
+		var said := m.game.hud.current_piste() as Dictionary
+		t.check(m.player.carrier_under() == m.body and said.is_empty(), "sur son dos, rien de ce qu'il refuse n'est conseillé (« %s »)" % said.get("text", ""))
 		t.check(m.player.totem_refusal(totem) == GameServer.refusal_text(TurtleRules.NEAR + TurtleRules.TOTEM_MORE if awake == 0.0 else TurtleRules.NEAR_AWAKE), "un totem : « %s »" % m.player.totem_refusal(totem))
 	await _build_by_her(m)
 	await _quit_game()
