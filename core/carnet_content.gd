@@ -52,6 +52,11 @@ const EPILOGUE_FIELDS: Array[String] = ["day", "regions", "on_foot", "by_raft", 
 const FIELD_GIFT_LOG := "gift_log"
 const FIELD_EMPTY_LOG := "empty_log"
 const FIELD_SHOO_LOG := "shoo_log"
+## Tortue-île : où elle est en ce moment (turtle_line). Ces deux phrases et son `hint` ont un
+## gabarit, le côté de l'île (« à l'est »).
+const FIELD_ASLEEP := "text_asleep"
+const FIELD_SWIMS := "text_swims"
+const SIDE := "cote"
 ## Une ligne par fait noté avec l'espèce (fact_text ; « text_close » dit son
 ## caractère, connu seulement une fois approchée) : ce préfixe, puis le fait
 ## (Journal.FACTS, testé).
@@ -59,7 +64,7 @@ const FACT_PREFIX := "text_"
 const FACT_FIELDS: Array[String] = ["text_close", "text_watched", "text_petted", "text_gift", "text_fed"]
 const FIELDS: Array[String] = [FIELD_NAME, FIELD_TEXT, FIELD_HINT, FIELD_LOG, FIELD_OF, FIELD_WHERE, FIELD_TEXT_LIT, FIELD_TEXT_RIDDLE,
 	FIELD_HINT_REGION, FIELD_HINT_VEIN, FIELD_LOG_LIT, FIELD_EPILOGUE, FIELD_EPILOGUE_TRAVEL, FIELD_EPILOGUE_WALK, FIELD_EPILOGUE_WITH,
-	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG]
+	FIELD_EPILOGUE_ABSENT, FIELD_EPILOGUE_END, FIELD_GIFT_LOG, FIELD_EMPTY_LOG, FIELD_SHOO_LOG, FIELD_ASLEEP, FIELD_SWIMS]
 ## Texte et indice d'une entrée sans données.
 const GENERIC_TEXT := "Noté en chemin."
 const GENERIC_HINT := "Quelque part sur l'île…"
@@ -191,6 +196,11 @@ static func log_of(cat: String, key: String) -> String:
 ## Ligne d'un fait noté avec l'entrée (Journal.FACTS), "" sans données.
 static func fact_text(cat: String, key: String, fact: String) -> String:
 	return _field(cat, key, FACT_PREFIX + fact, "")
+
+
+## Ce que `field` dit de la tortue-île quand elle est de ce côté de l'île (GreatSites.side_of).
+static func turtle_line(field: String, side: String) -> String:
+	return _field(Journal.GRANDES, GreatBeasts.TURTLE, field, "").format({SIDE: side})
 
 
 ## Nom générique d'une clé : sans espace de noms, « _ » en espaces, première

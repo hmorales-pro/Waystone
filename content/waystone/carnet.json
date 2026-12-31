@@ -776,7 +776,9 @@
 		"waystone:island_turtle": {
 			"name": "Tortue-île",
 			"text": "Un îlot, son arbre, et trois plus petits qui le suivent. Quand on y pose le pied, ils se mettent en route.",
-			"hint": "On raconte qu'un îlot manque sur la carte.",
+			"hint": "On raconte qu'un îlot et trois plus petits manquent sur la carte, {cote} de l'île.",
+			"text_asleep": "Elle dort {cote} de l'île.",
+			"text_swims": "Elle nage {cote} de l'île.",
 			"log": "Posé le pied sur un îlot qui nage."
 		},
 		"waystone:moss_giant": {

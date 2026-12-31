@@ -16207,8 +16207,8 @@ func _test_carnet_content() -> void:
 	var unknown_actions := PackedStringArray()
 	for t in all_texts:
 		for action in KeyLabels.placeholders(t):
-			# Gabarits des pierres de chemin (remplis à l'affichage), jamais des touches.
-			if not InputMap.has_action(action) and not Waystones.TEMPLATE_FIELDS.has(action):
+			# Gabarits des pierres de chemin et de la tortue-île (remplis à l'affichage), jamais des touches.
+			if not InputMap.has_action(action) and not Waystones.TEMPLATE_FIELDS.has(action) and action != CarnetContent.SIDE:
 				unknown_actions.append(action)
 	check(unknown_actions.is_empty(), "touches entre accolades : des actions de l'InputMap (%s)" % ", ".join(unknown_actions))
 

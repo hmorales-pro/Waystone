@@ -322,7 +322,11 @@ func select_tab(t: int) -> void:
 
 
 func is_tab_shown(t: int) -> bool:
-	return t != Tab.GREAT or not page_entries(t, journal, false).is_empty()
+	return t != Tab.GREAT or not great_entries(journal, _turtle_news()).is_empty()
+
+
+func _turtle_news() -> Dictionary:
+	return turtle.call() if turtle.is_valid() else {}
 
 
 func select_entry(i: int) -> void:
@@ -419,9 +423,10 @@ func detail_scroll_position() -> int:
 ## cela n'existe pas (`rules` ; null : on ne sait pas, pas de page vide), ni les
 ## gestes envers les bêtes dans un monde sans bêtes.
 ## Pierres : stone_entries (`ws` : les pierres reçues). Bêtes : beast_entries.
+## Grandes créatures : great_entries (`news` : où est la tortue).
 ## Les entrées notées que le contenu du carnet ne décrit pas sont ignorées.
 static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = null,
-		rules: WorldRules = null) -> Array[Dictionary]:
+		rules: WorldRules = null, news := {}) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if t < 0 or t >= TAB_CATEGORIES.size() or TAB_CATEGORIES[t].is_empty():
 		return out
@@ -430,11 +435,8 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 		return stone_entries(j, ws)
 	if cat == Journal.BETES:
 		return beast_entries(j, rules)
-	if cat == Journal.GRANDES and (j == null or not CarnetContent.keys_of(cat).any(func(k: String) -> bool: return j.has(cat, k))):
-		return out
 	if cat == Journal.GRANDES:
-		return _group_entries(cat, CarnetContent.keys_of(cat).filter(func(k: String) -> bool:
-			return k in GreatBeasts.MET_HERE or j.has(cat, k)), j, "")
+		return great_entries(j, news)
 	if cat != Journal.SAVOIR_FAIRE:
 		out.append_array(_group_entries(cat, CarnetContent.keys_of(cat), j, ""))
 		return out
@@ -457,6 +459,24 @@ static func page_entries(t: int, j: Journal, had_guests: bool, ws: Waystones = n
 			gestures.append(key)
 	out.append_array(_group_entries(cat, recipes, j, GROUP_RECIPES))
 	out.append_array(_group_entries(cat, gestures, j, GROUP_GESTURES))
+	return out
+
+
+## Grandes créatures : rien avant d'en avoir rencontré une, puis une page vide pour chacune de
+## celles qui se montrent. La tortue suit son `news` ({"side", "asleep"}, vide sans elle), et
+## l'on entend parler d'elle avant toute rencontre : au large, ou dès qu'on a pris la barre.
+static func great_entries(j: Journal, news: Dictionary) -> Array[Dictionary]:
+	if j == null:
+		return []
+	var cat := Journal.GRANDES
+	var keys := CarnetContent.keys_of(cat)
+	var met := keys.any(func(k: String) -> bool: return j.has(cat, k))
+	var told := met or j.has(Journal.CONTREES, Journal.REGION_OPEN_SEA) or j.has(Journal.SAVOIR_FAIRE, Journal.TAKE_HELM)
+	var out := _group_entries(cat, keys.filter(func(k: String) -> bool:
+		return j.has(cat, k) or (told and not news.is_empty() if k == GreatBeasts.TURTLE else met and GreatBeasts.is_met(k))), j, "")
+	for e in out:
+		if e["key"] == GreatBeasts.TURTLE:
+			e["hint"] = CarnetContent.turtle_line(CarnetContent.FIELD_HINT, news.get("side", ""))
 	return out
 
 
@@ -901,7 +921,7 @@ func refresh(keep_selection := true) -> void:
 	_day_label.text = day_header(DayCycle.day_number(world_time), int(j.stat(Journal.STAT_DAYS)))
 	_tab_heading.text = TAB_NAMES[tab].to_upper()
 	_footer_right.text = KeyLabels.fill(FOOTER_RIGHT)
-	_entries = page_entries(tab, j, _had_guests(), waystones, world_rules)
+	_entries = page_entries(tab, j, _had_guests(), waystones, world_rules, _turtle_news())
 	for i in _entries.size():
 		if not keep.is_empty() and _id(_entries[i]["cat"], _entries[i]["key"]) == keep:
 			selected = i
@@ -1102,6 +1122,9 @@ func _build_detail(e: Dictionary, j: Journal) -> void:
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day, "Première rencontre"), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.GRANDES:
+			var news := _turtle_news()
+			if key == GreatBeasts.TURTLE and not news.is_empty():
+				_detail.add_child(_label(CarnetContent.turtle_line(CarnetContent.FIELD_ASLEEP if news["asleep"] else CarnetContent.FIELD_SWIMS, news["side"]), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 			if day > 0:
 				_detail.add_child(_label(_first_seen_text(j.entry_of(cat, key), day, "Première rencontre"), WS.JOURNAL_BODY_FONT_SIZE, _ink()))
 		Journal.PIERRES:
