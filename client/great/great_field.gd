@@ -146,7 +146,7 @@ func kept_columns() -> Array:
 		out.append([Rect2i(Vector2i(floori(at.x), floori(at.z)), Vector2i.ONE).grow(WS.GREAT_NEST_HALF),
 			GreatKeeper.NEAR_AWAKE_REFUSAL if is_awake() else GreatKeeper.NEAR_REFUSAL])
 	if turtle != null:
-		out.append([TurtleRules.columns(turtle.moment), TurtleRules.NEAR_AWAKE if turtle.moment.awake == 1.0 else TurtleRules.NEAR + TurtleRules.TOTEM_MORE])
+		out.append([TurtleRules.columns(turtle.moment), TurtleRules.near(turtle.moment)])
 	return out
 
 

@@ -25,7 +25,7 @@ var way: TurtleWay:
 		moment = value.moment(clock.time)
 ## Où elle en est à la fin de ce pas.
 var moment := TurtleMoment.new()
-## Ses deux nageoires en quai : côté -> sa forme, éteinte tant qu'elle n'est pas posée.
+## Ses deux nageoires en quai : côté -> sa forme, éteinte tant qu'elle ne porte pas.
 var _fins := {}
 var _trunk := CollisionShape3D.new()
 
@@ -79,9 +79,9 @@ func is_above(local: Vector3) -> bool:
 	return GreatShape.carries(TurtleRules.solid(moment), local, INF)
 
 
-## Sa nageoire est-elle posée : un quai où monter ?
+## Sa nageoire est-elle posée : un quai où monter ? (Elle porte encore quand elle rentre, à peine.)
 func has_quay() -> bool:
-	return TurtleRules.solid(moment).size() > 1
+	return moment.quay == 1.0
 
 
 ## Ce qui sépare un point (son repère) de sa nageoire en quai, à plat ; zéro s'il est dessous.
@@ -135,7 +135,7 @@ func _put_there() -> void:
 
 func _turn_fins() -> void:
 	for side: int in _fins:
-		_fins[side].disabled = moment.side != side or moment.quay < 1.0
+		_fins[side].disabled = moment.side != side or not moment.bears
 
 
 func _physics_process(delta: float) -> void:

@@ -16,6 +16,7 @@ func run() -> void:
 	t._test("tortue-île : un petit passe sous qui lui vient dessus", _test_dive)
 	t._test("tortue-île : elle regarde qui est sur son dos", _test_look_back)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
+	t._test("tortue-île : sa nageoire se voit tant qu'elle porte", _test_fin_shown)
 	t._test("tortue-île : jusqu'où elle se voit, et de quelle finesse", _test_far)
 	t._test("tortue-île : son feuillage ne cache jamais tout", _test_leaves)
 	t._test("tortue-île : l'œil dans son cou voit au travers", _test_neck)
@@ -476,6 +477,36 @@ func _test_fin_over() -> void:
 	t.check(jump < 0.9, "elle se pose sans à-coup (%.2f par quarantième)" % jump)
 
 
+## Quand elle la rentre, elle porte encore un moment : on la voit sous les pieds de qui y revient,
+## et ce qu'on montre rejoint ensuite, sans saut, ce qu'elle fait.
+func _test_fin_shown() -> void:
+	var mesh := TurtleMesh.build(3)
+	var m := TurtleMoment.new()
+	m.side = 1
+	m.bears = true
+	for quay: float in [1.0, 0.9, 0.8, 0.7]:
+		m.quay = quay
+		var p := _pose(1.0, 0.0, 0.2, 1)
+		p.quay = TurtleActor.fin_shown(m)
+		var skin := _faces(mesh, p, [TurtleMesh.Kind.SKIN])
+		var under := 0
+		var all := 0
+		for x: float in [6.5, 7.5, 8.5, 9.5, 10.5, 11.5]:
+			for z: float in [-3.6, -2.3, -1.0]:
+				all += 1
+				var top := GreatShape.top(GreatShape.fin(1), x, z)
+				for i in range(0, skin.size(), 3):
+					var hit: Variant = Geometry3D.ray_intersects_triangle(Vector3(x, 6, z), Vector3.DOWN, skin[i], skin[i + 1], skin[i + 2])
+					if hit != null and hit.y > top - 0.25:
+						under += 1
+						break
+		t.check(under >= all - 1, "rentrée à %.1f, montrée à %.2f : %d places sur %d sous les pieds" % [quay, p.quay, under, all])
+	m.quay = WS.GREAT_TURTLE_BEARS
+	var held := TurtleActor.fin_shown(m)
+	m.bears = false
+	t.check(is_equal_approx(held, TurtleActor.fin_shown(m)), "elle cesse de porter sans qu'on la voie sauter (%.2f)" % held)
+
+
 ## La longue-vue rapproche : ce qu'elle montre ne disparaît pas parce que la vue de base est
 ## courte ; et son arbre garde ses feuilles tant qu'on les distingue.
 func _test_far() -> void:
@@ -549,9 +580,10 @@ func _test_leaves() -> void:
 				var gone: Variant = a.view.material.get_shader_parameter("couronne")
 				var share := gone.w as float if gone is Vector4 else 0.0
 				var seen := _leaves_seen(leaves, eye, eye - look.z)
-				green += int(seen > 60.0)
+				var most := 60.0 if back == 0.0 else 40.0 # de dos, c'est lui qu'elles cacheraient
+				green += int(seen > most)
 				bare += int(share == 1.0)
-				if seen > 60.0:
+				if seen > most:
 					t.check(share == 1.0, "debout en %s, tourné de %.1f, à %.1f : %.0f %% de feuilles, effacées à %.0f %%" % [feet, yaw, back, seen, share * 100])
 				elif seen < 5.0 and back == 0.0:
 					t.check(share == 0.0, "debout en %s, tourné de %.1f, à %.1f : %.0f %% de feuilles, on les voit" % [feet, yaw, back, seen])
@@ -664,6 +696,7 @@ func _test_actor() -> void:
 	t.check(a._look.x > 0.4 and a._high > 0.8, "elle lève la tête et la tourne vers lui (%.2f, %.2f)" % [a._look.x, a._high])
 	m.side = -1
 	m.quay = 1.0
+	m.bears = true
 	a.play(m, 7.0, 0.05)
 	t.check(a.view.water.get_shader_parameter("quai") == -1.0, "l'écume fait le tour de sa nageoire posée")
 	# Au loin : plus rien, et rien ne se perd au retour.

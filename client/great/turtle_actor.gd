@@ -33,6 +33,11 @@ const DIVE_FAST := 10.0 # rien ne vient plus vite (blocs/s) : un radeau qui para
 ## Un nageur, vu de dessus ; ses pieds sous l'eau, sans être déjà dessous (blocs).
 const SWIMMER := Rect2(-0.3, -0.3, 0.6, 0.6)
 const SWIMMER_FEET := Vector2(0.2, 1.6)
+## De dos, ce que ses feuilles prennent de l'image, compté sur une grille de regards (repère de
+## la caméra, à un bloc) : à CROWDS regards pris, plus près que le Passeur, elles s'effacent.
+const LOOKS_X: Array[float] = [-1.2, -0.6, 0.0, 0.6, 1.2]
+const LOOKS_Y: Array[float] = [-0.55, 0.0, 0.55]
+const CROWDS := 4
 
 var field: GreatField
 var me: Node3D # le joueur d'ici
@@ -98,14 +103,14 @@ func play(m: TurtleMoment, clock: float, delta: float) -> void:
 			p.look = _look
 			p.high = _high
 			p.side = m.side
-			p.quay = m.quay
+			p.quay = fin_shown(m)
 		else:
 			p.head_size = 1.32
 			p.tuck = 0.75 * (1.0 - m.swim) * awake
 			p.high = 0.35 * (1.0 - m.swim)
 			p.look = Vector2(0.45 * sin(clock * 0.21 + luck) * (1.0 - m.swim), 0.0)
 		eyes[i] = smoothstep(0.72, 1.0, awake) * _blink(clock + luck * 5.0) * (0.78 if i == 0 else 1.0)
-	view.show_family(m.place, _poses, brood, eyes, smoothstep(0.0, 1.0, m.swim), stir_of(m.awake), m.side * m.quay)
+	view.show_family(m.place, _poses, brood, eyes, smoothstep(0.0, 1.0, m.swim), stir_of(m.awake), m.side * fin_shown(m))
 	var hides := camera != null and hides_view(m.place, camera.global_transform, me.global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT)
 	_bare = move_toward(_bare, 1.0 if hides else 0.0, delta * ForetView.EFFACE_VITESSE)
 	view.bare(_bare)
@@ -116,15 +121,35 @@ static func reach() -> float:
 	return VisualSettings.get_value("great_distance")
 
 
-## Ses feuilles rempliraient-elles l'écran : devant l'œil, autour, ou entre la caméra et la tête
-## du Passeur ? La règle des arbres du pays (ForetView).
+## Ses feuilles rempliraient-elles l'écran : devant l'œil, autour, entre la caméra et la tête du
+## Passeur (la règle des arbres du pays, ForetView), ou, de dos, sur un bon quart de l'image ?
 static func hides_view(place: Transform3D, camera: Transform3D, head: Vector3) -> bool:
 	var leaves := TurtleMesh.leaves(0)
 	var away := camera.origin - head
 	var far := away.length()
-	if far > 0.3 and far <= ForetView.EFFACE_RECUL_MAX and GreatShape.ray(leaves, place, head, away / far) < far + 0.4:
-		return true
+	if far > 0.3 and far <= ForetView.EFFACE_RECUL_MAX:
+		if GreatShape.ray(leaves, place, head, away / far) < far + 0.4 or _crowd(leaves, place, camera, far) >= CROWDS:
+			return true
 	return GreatShape.ray(leaves, place, camera.origin, -camera.basis.z.normalized()) < ForetView.EFFACE_DEVANT
+
+
+## Combien de regards de la grille ses feuilles arrêtent à moins de `far` blocs de la caméra.
+static func _crowd(leaves: Array, place: Transform3D, camera: Transform3D, far: float) -> int:
+	var here := place.affine_inverse() * camera.origin
+	if leaves.all(func(b: Array) -> bool: return here.distance_to(b[0]) > far + (b[1] as Vector3).x):
+		return 0 # la caméra est loin de son arbre
+	var taken := 0
+	for x in LOOKS_X:
+		for y in LOOKS_Y:
+			taken += int(GreatShape.ray(leaves, place, camera.origin, camera.basis * Vector3(x, y, -1).normalized()) < far)
+	return taken
+
+
+## Sa nageoire en quai, telle qu'on la montre : tant qu'elle porte, elle ne quitte presque pas sa
+## place, puis se referme d'un trait. Sinon l'on se tiendrait à côté d'elle, sur rien.
+static func fin_shown(m: TurtleMoment) -> float:
+	var half := 1.0 - WS.GREAT_TURTLE_BEARS
+	return 1.0 - half * pow((1.0 - m.quay) / half, 3.0) if m.bears else m.quay
 
 
 ## L'eau frémit quand elle s'éveille : au début, avant que la tête sorte, puis plus rien.

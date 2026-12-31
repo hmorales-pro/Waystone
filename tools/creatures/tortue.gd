@@ -122,6 +122,7 @@ func _regler(v: Array) -> void:
 	moment.awake = v[4]
 	moment.swim = v[5]
 	moment.quay = v[6]
+	moment.bears = moment.quay == 1.0
 	moment.side = 1 if moment.quay > 0.0 else 0
 
 
@@ -134,6 +135,7 @@ func _filmer(nom: String, _v: Array) -> void:
 		elif nom == "quai":
 			moment.side = 1
 			moment.quay = clampf((t - 1.0) / 3.0, 0.0, 1.0)
+			moment.bears = moment.quay == 1.0
 		await process_frame
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_jpg(out.path_join("%s_%04d.jpg" % [nom, k]), 0.92)
