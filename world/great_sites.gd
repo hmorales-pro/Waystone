@@ -396,6 +396,7 @@ class Water:
 		shape = p_shape
 		free = p_free
 		from = p_from
+		_known[Vector2i(from.round())] = true # elle y est : sa place, à un bloc près, ne se rejuge pas
 
 	func is_good(at: Vector2) -> bool:
 		var key := Vector2i(at.round())

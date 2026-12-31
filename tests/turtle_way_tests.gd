@@ -369,5 +369,13 @@ func _test_tour_starts() -> void:
 	t.check(back["way"] == -1 and (back["points"][3] - back["points"][0]).dot(there - back["points"][0]) < 0.0, "un sens écarté : elle prend l'autre")
 	# Ce qu'elle demande de place : moins tout près de son départ, jamais plus que sa route devant elle.
 	t.check(GreatSites.room_at(0.0) == WS.GREAT_TURTLE_BERTH and GreatSites.room_at(95.9) == WS.GREAT_TURTLE_BERTH and GreatSites.room_at(96.0) == WS.GREAT_TURTLE_ROOM, "14 blocs tout près, 24 ensuite")
+	# Là où elle a pu s'arrêter, elle repart toujours : sa place, à un bloc près, ne se rejuge pas.
+	for case: Array in [[1421, Vector2(1824.28, 1050.64)], [2330, Vector2(216.56, 234.86)]]:
+		var land := WorldShape.new(case[0])
+		var gone := GreatSites.turtle_tour(land, Callable(), case[1], 1)
+		t.check(not GreatSites.deep_around(land, Vector2i(case[1].round())) and not gone.is_empty() and gone["way"] == 1, "graine %d, quittée sur son dos en %s : elle repart" % case)
+		if not gone.is_empty():
+			faults = Tours.faults(land, [], case[1], gone["points"])
+			t.check(faults.values().max() <= 1, "et sa route est bonne (%s)" % faults)
 	# Pas d'eau profonde autour d'elle : aucune route, et aucune erreur.
 	t.check(GreatSites.turtle_tour(shape, Callable(), Vector2(1024, 1024), 1).is_empty(), "au milieu des terres : rien")
