@@ -585,7 +585,7 @@ Reste : les feuilles ne s'écartent pas sur son passage. Pas vérifié : la flui
 
 Vu par deux programmes (`tools/run_net_test.sh`, « 8 géant ») : une nuit, sa marche, son arrêt devant l'invité, son repos ; places, pose et horloges comparées. Sa butte arrête la visée et ne reçoit aucun bloc, chez le joueur seulement, comme un rocher de filon ; debout, il n'arrête que la caméra de dos (`GiantPose.volumes`).
 
-**G6, le corps et l'image, faits au 30 décembre 2026** (pas encore dans le jeu : ses règles se font à part). Planche : `docs/images/tortue.jpg` ; images et films : `tools/creatures/tortue.gd`.
+**G6, le corps et l'image, faits au 30 décembre 2026.** Planche : `docs/images/tortue.jpg` ; images et films : `tools/creatures/tortue.gd`.
 
 - `core/turtle_moment.gd` (`TurtleMoment`) est le contrat entre les deux : où elle est, éveillée ou non, son élan, sa nageoire. Tout ce qui se voit s'en déduit ; `client/great/turtle_actor.gd` (`play`) n'envoie rien ;
 - **on marche sur ce que l'on voit** : le dessin (`turtle_mesh.gd`) part des nombres de `GreatShape` ; à 0,3 bloc ou moins sur neuf points sur dix, la nageoire en quai comprise (testé aux trois réglages). `GreatShape.turtle(side)` : avec ou sans quai ; `hulls` : ses formes de collision ; son dessous a sa propre hauteur, et ce qui flotte est gardé jusqu'au ventre ;
@@ -595,10 +595,32 @@ Vu par deux programmes (`tools/run_net_test.sh`, « 8 géant ») : une nuit, sa 
 - ses petits (`turtle_brood.gd`, pur) : en file sur son sillage, serrés contre son flanc gauche au repos ; la place d'un radeau au bout de sa nageoire reste libre des deux côtés. `TurtleActor.rafts` : ce qu'ils évitent, en plus des joueurs ;
 - un seul maillage pour la famille (2 200, 3 500 et 5 000 triangles au plus, 900 à mi-distance, 160 au loin : testé), et l'eau autour d'elle à part (`frange.gdshader` : écume, ombre, sillage, ronds quand elle s'éveille) : deux dessins, plus les ombres.
 
-Pas vérifié : la fluidité sur un vrai ordinateur ; un passager et un radeau dans le vrai jeu ; la mi-distance et le loin à l'œil, sauf une image à 200 blocs.
+Pas vérifié : la fluidité sur un vrai ordinateur ; la mi-distance et le loin à l'œil, sauf une image à 200 blocs.
+
+**G6 fait au 31 décembre 2026** (`--essai-tortue` la montre tout de suite ; protocole 49, relief et sels inchangés). Elle est dans `MET_HERE` : les trois créatures se montrent dans tout monde où l'option est cochée.
+
+- sa route, `core/turtle_way.gd` (`TurtleWay`, pure, envoyée) : un tour de l'île en eau de dix blocs, à 24 blocs des bases, et des changements d'allure datés d'avance ; le gardien, `server/turtle_keeper.gd` ; ce qui se refuse près d'elle, `core/turtle_rules.gd` ; son dos sous les pieds, `client/great/turtle_body.gd`, une structure mobile de plus, et non un radeau (`WS.ABOARD_TURTLE`) ;
+- un pied sur elle l'éveille, rien d'autre. Elle nage tant qu'un joueur est à 160 blocs ou moins, s'arrête sinon, puis se rendort. Qui nage ou navigue tout près d'elle l'arrête deux minutes au plus : elle tend une nageoire de son côté, et repart une fois qu'il est monté ;
+- on y marche, on y saute, on y tombe de haut sans rien perdre ; on y revient en rouvrant la partie, où qu'elle soit allée ; B y appelle son radeau, qu'elle attend ;
+- **radeaux** : endormie, on vient contre sa carapace ; dès qu'elle frémit, elle les pousse doucement hors de sa place (`GreatShape.outline`), jamais dans une rive ni une base. Coincé, c'est elle qui s'arrête. Sa tête attend que la place soit libre, dix secondes au plus.
+
+Ce qui s'écarte du plan, ou s'y ajoute :
+
+- son mouillage est tiré parmi huit côtés de l'île, et l'indice dit le bon ;
+- elle cherche son tour dès qu'on est à 300 blocs d'elle, et le coupe avant un passage fermé : elle fait demi-tour plus tôt, plutôt que de s'y engager. « Le passage est fermé » peut donc se redire dans une même promenade ;
+- « Quelque chose pousse ton radeau » se lit avant que sa tête soit sortie : rien ne la nomme avant ;
+- son arbre arrête et fait glisser : on ne tient pas dessus. Un corps au bord de son dos est encore porté, d'un rayon de plus ;
+- à la dérive, un radeau qu'elle arrête jette l'ancre ; qui monte sur le radeau appelé n'est plus attendu ;
+- **sous sa nageoire** : elle peut la poser sur qui nage là. Espace fait alors monter dessus (`Player._lifted_by`) ; sans rien toucher, on ressort au bout de 27 s mesurées quand elle est arrêtée, avant de manquer de souffle, et de 20 s au plus quand elle nage (le plan disait 20 s partout) ;
+- la nageoire ne se retire pas à qui se hisse, sorti de l'eau et pas encore sur elle : elle le faisait, et il retombait à l'eau ;
+- la caméra de dos s'arrête devant leurs têtes et devant ses petits (`GreatField._aim_family`) : ils cachaient le Passeur. La visée et les pas n'en savent rien.
+
+Vu dans le vrai jeu, au clavier : de la rive au radeau, l'abord, l'éveil, sa marche, un saut dans l'eau et le retour par la nageoire, B, le carnet, la carte, le mode photo, le vol libre ; la partie quittée sur son dos et rouverte (l'option cochée sur la fiche du monde d'essai) ; elle vue du radeau. Tout le parcours en qualité moyenne ; son dos, la nage autour d'elle et la remontée, en haute et en basse aussi. Par deux programmes : « 9 tortue » de `tools/run_net_test.sh`, à deux sur son dos.
+
+Pas vérifié : la fluidité sur un vrai ordinateur, deux vrais ordinateurs, le moteur Compatibility à l'écran, la longue-vue depuis son dos, un radeau bâti où quelqu'un dort et qu'elle pousse.
 
 
-**Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 attendent la fin des transports.
+**Ordre retenu le 28 décembre 2026** : G0, G1, G3 et G4 d'abord, puis G2. G5 suit. G6 et G7 devaient attendre la fin des transports ; G6 est finalement passé avant eux, G7 attend.
 
 Un commit par étape, en français. Après chacune : `tools/run_tests.sh` ; après chaque changement de protocole : `tools/run_net_test.sh`.
 
