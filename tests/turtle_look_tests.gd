@@ -11,6 +11,7 @@ func run() -> void:
 	t._test("tortue-île : la place qu'elle prend sur l'eau", _test_outline)
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
+	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
 	t._test("tortue-île : chez le joueur", _test_actor)
 
 
@@ -263,6 +264,36 @@ func _test_shy() -> void:
 	a.play(m, 40.0, 0.1) # un radeau parti ne casse rien
 	a.me.free()
 	a.free()
+
+
+## Elle se lève d'abord, puis s'ouvre : jamais au travers d'un radeau arrêté contre elle.
+func _test_fin_over() -> void:
+	var edge: float = GreatShape.OUTLINE[2].x
+	var deck := WS.RAFT_DECK_HEIGHT - WS.RAFT_DRAFT
+	var mesh := TurtleMesh.build(3)
+	var last := _pose(1.0, 0.0, 0.0, 1)
+	var jump := 0.0
+	for side: int in [1, -1]:
+		var in_planks := 0
+		var deep := 0.0
+		var before := PackedVector3Array()
+		for k in 41:
+			for idle: float in [0.0, 4.0, 9.0]:
+				var p := _pose(1.0, 0.0, 0.2, side)
+				p.quay = k / 40.0
+				p.idle = idle
+				var points := _faces(mesh, p, [TurtleMesh.Kind.SKIN])
+				for q in points:
+					if q.x * side > edge and q.y < deck and q.y > -WS.RAFT_DRAFT:
+						in_planks += 1
+						deep = maxf(deep, deck - q.y)
+				if idle == 0.0:
+					for i in before.size():
+						jump = maxf(jump, before[i].distance_to(points[i]))
+					before = points
+				last = p
+		t.check(in_planks == 0, "nageoire %d : %d points dans les planches, jusqu'à %.2f" % [side, in_planks, deep])
+	t.check(jump < 0.9, "elle se pose sans à-coup (%.2f par quarantième)" % jump)
 
 
 func _test_actor() -> void:
