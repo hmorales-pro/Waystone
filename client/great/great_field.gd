@@ -173,9 +173,12 @@ func aim(from: Vector3, dir: Vector3, length: float) -> float:
 	return out
 
 
-## Comme `aim`, et le corps du géant debout : la caméra de dos n'y entre pas.
+## Comme `aim`, et ce qui n'arrête que la caméra de dos : le corps du géant debout, la tête et
+## les petits de la tortue-île.
 func aim_camera(from: Vector3, dir: Vector3, length: float) -> float:
 	var at := aim(from, dir, length)
+	if turtle != null and turtle_actor != null:
+		at = minf(at, _aim_family(from, dir.normalized(), length))
 	return minf(at, giant.aim_body(from, dir.normalized(), length)) if giant != null else at
 
 
@@ -300,6 +303,9 @@ func _keep_giant(delta: float) -> void:
 ## Sa tête se vise, sans arrêter personne : une boule, comme les autres (GreatShape.ray), dans
 ## le repère de son os (TurtleMesh._head).
 const HEAD_BALL := [[Vector3(0.0, 0.05, -1.15), Vector3(1.15, 1.0, 1.65)]]
+## La caméra de dos recule par-dessus l'épaule : à moins de tant de blocs d'elle, sa tête
+## cacherait le Passeur.
+const HEAD_ROOM := 0.9
 
 
 ## Sa route, reçue ; null : elle n'est pas là. Son corps est posé aussitôt : qui revient sur
@@ -349,9 +355,28 @@ func _aim_head(from: Vector3, dir: Vector3, length: float) -> float:
 	if turtle_actor == null or not turtle_actor.visible or turtle.moment.awake < 1.0 \
 			or from.distance_to(turtle.moment.place.origin) > length + TurtleBody.REACH:
 		return INF
-	var head := (turtle_actor._poses[0] as TurtlePose).bones()[TurtlePose.HEAD]
-	var at := GreatShape.ray(HEAD_BALL, turtle.moment.place * head, from, dir)
+	var at := GreatShape.ray(HEAD_BALL, _head(), from, dir)
 	return at if at <= length else INF
+
+
+func _head() -> Transform3D:
+	return turtle.moment.place * (turtle_actor._poses[0] as TurtlePose).bones()[TurtlePose.HEAD]
+
+
+## Sa tête, d'un peu loin, et ses petits, sur le rayon de la caméra de dos. Qui est déjà contre
+## eux et s'en éloigne est libre.
+func _aim_family(from: Vector3, dir: Vector3, length: float) -> float:
+	var bodies := []
+	for small in turtle_actor.brood:
+		bodies.append([GreatShape.turtle(0), small])
+	if turtle_actor.visible and turtle.moment.awake == 1.0:
+		bodies.append([[[HEAD_BALL[0][0], (HEAD_BALL[0][1] as Vector3) + Vector3.ONE * HEAD_ROOM]], _head()])
+	var out := INF
+	for body: Array in bodies:
+		var at := GreatShape.ray(body[0], body[1], from, dir)
+		if at > 0.0 or dir.dot((body[1] as Transform3D) * (body[0][0][0] as Vector3) - from) > 0.0:
+			out = minf(out, at)
+	return out if out <= length else INF
 
 
 ## Ce que le carnet en dit (JournalPanel.turtle) : {"side" : « à l'est »…, "asleep"} ; vide : elle

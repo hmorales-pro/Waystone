@@ -294,6 +294,24 @@ func _climb(m: Dos.Mesures, sides: Array) -> void:
 	t.check(m.player.carrier_under() == m.body and m.player.is_on_floor() and m.local().y > 0.5, "pris dessous, d'un appui sur Espace, elle le soulève (%s)" % m.local())
 
 
+## La caméra de dos : ni dans un petit, ni derrière la tête de leur mère ; eux ne se visent pas.
+func _camera(m: Dos.Mesures) -> void:
+	var field: GreatField = m.game.great_field
+	for small in field.turtle_actor.brood:
+		var way := small.basis.x.normalized()
+		var from := small.origin + Vector3.UP * 0.4 + way * 6.0
+		var at := field.aim_camera(from, -way, 6.0)
+		t.check(at > 1.0 and at < 5.5 and field.aim(from, -way, 6.0) == INF, "elle s'arrête devant un petit (%.1f)" % at)
+		t.check(field.aim_camera(small.origin + way * 0.3, way, 6.0) == INF, "qui est dans un petit en sort")
+	var ball: Array = GreatField.HEAD_BALL[0]
+	var head := field._head()
+	var middle: Vector3 = head * (ball[0] as Vector3)
+	var up := head.basis.y.normalized() * ((ball[1] as Vector3).y + GreatField.HEAD_ROOM * 0.6)
+	var to := head.basis.x.normalized()
+	t.check(field.aim_camera(middle + up + to * 4.0, -to, 4.0) < 3.8 and field.aim(middle + up + to * 4.0, -to, 4.0) == INF, "elle passe au large de sa tête, la visée au ras")
+	t.check(field.aim_camera(middle + up, to, 4.0) == INF and field.aim_camera(middle + up + to * 0.3, -to, 4.0) == 0.0, "tout contre : libre en s'éloignant, retenue sinon")
+
+
 func _tree(m: Dos.Mesures) -> void:
 	await m.set_out(0, 0.0, false)
 	var trunk := GreatShape.trunk()
@@ -322,6 +340,7 @@ func _tree(m: Dos.Mesures) -> void:
 			hops[0] += int(m.player.velocity.y - m.body.velocity_at(m.player.global_position).y > 3.0)
 		m.press([])
 	t.check(Equipment.climbs(m.player.worn()) and hops[0] == 0 and m.local().x < 6.0, "aux pieds, les bottes n'y sautillent pas ; de la nageoire, on va sur elle à pied (%s)" % m.local())
+	_camera(m)
 	var steps := 0 # partout où sa nageoire touche sa carapace, dans toutes les directions
 	var shape := TurtleRules.solid(m.body.moment)
 	for i in 160:
