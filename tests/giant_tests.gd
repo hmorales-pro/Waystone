@@ -966,7 +966,8 @@ func _test_avoids() -> void:
 	# Le dragon couché là, un rocher d'un filon : il les contourne.
 	step = giant.walk.moment(keeper.clock).step
 	var lies := giant.walk.points[step + 10]
-	server.bases.kept_columns = GreatKeeper._around(Vector2i(floori(lies.x), floori(lies.z)), WS.GREAT_NEST_HALF)
+	var bed := GreatKeeper._around(Vector2i(floori(lies.x), floori(lies.z)), WS.GREAT_NEST_HALF)
+	server.bases.kept[GreatBeasts.DRAGON] = [bed, ""]
 	var rock := giant.walk.points[step + 4]
 	var kept := server.waystone_keeper.state.veins
 	server.waystone_keeper.state.veins = {"essai": [{"pos": Vector3i(rock.floor())}]}
@@ -974,10 +975,10 @@ func _test_avoids() -> void:
 	await _pass(server, func() -> bool: return false, 60.0, func() -> void:
 		for f in giant.walk.feet(giant.walk.moment(keeper.clock)):
 			var at := Vector2i(floori(f["pos"].x), floori(f["pos"].z))
-			inside[0] += int(f["air"] == 0.0 and (server.bases.kept_columns.has_point(at) or GreatKeeper._around(Vector2i(floori(rock.x), floori(rock.z)), 1).has_point(at))))
+			inside[0] += int(f["air"] == 0.0 and (bed.has_point(at) or GreatKeeper._around(Vector2i(floori(rock.x), floori(rock.z)), 1).has_point(at))))
 	t.check(inside[0] == 0 and not giant.walk.moment(keeper.clock).over, "ni sur le dragon, ni sur un rocher veiné (%d)" % inside[0])
 	server.waystone_keeper.state.veins = kept
-	server.bases.kept_columns = Rect2i()
+	server.bases.kept.erase(GreatBeasts.DRAGON)
 	# Et le dragon ne se couche pas sur lui : ses colonnes sont à lui.
 	var over := giant.walk.body(giant.walk.moment(keeper.clock)).origin
 	var mine: Array = (giant as Object).call("columns")

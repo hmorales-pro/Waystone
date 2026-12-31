@@ -139,6 +139,9 @@ func _search() -> void:
 	var home: Variant = _home()
 	var want_nest := not saved.has(GreatBeasts.DRAGON) or home != null and not _can_lie(home)
 	var want_mooring := not saved.has(GreatBeasts.TURTLE)
+	var hers := TurtleKeeper.read(saved.get(GreatBeasts.TURTLE))
+	var built_on := not hers.is_empty() and not _can_stay(hers["at"])
+	var go := TurtleKeeper.is_free.bind(_kept_rects(), server.world.edits)
 	var found := {}
 	_found = found
 	_task = WorkerThreadPool.add_task(func() -> void:
@@ -150,7 +153,12 @@ func _search() -> void:
 		if want_mooring:
 			var way := GreatSites.loop(shape, free)
 			if not way.is_empty():
-				found["mooring"] = way[GreatSites.mooring(shape, spawn, way)], false, "Lieux des grandes créatures")
+				found["mooring"] = way[GreatSites.mooring(shape, spawn, way, true)]
+		if built_on:
+			var at := Vector2(hers["at"].x, hers["at"].z)
+			for p in GreatSites.loop(shape, go):
+				if not found.has("moved") or p.distance_to(at) < at.distance_to(found["moved"]):
+					found["moved"] = p, false, "Lieux des grandes créatures")
 
 
 ## Clés des pierres posées, triées : le même ordre à chaque ouverture.
@@ -181,8 +189,8 @@ func giant_avoids() -> Array[Rect2i]:
 	var home: Variant = _home()
 	if home != null:
 		out.append(_around(Vector2i(home.x, home.z), WS.GREAT_NEST_HALF))
-	if server.bases.kept_columns.has_area():
-		out.append(server.bases.kept_columns)
+	if server.bases.kept.has(GreatBeasts.DRAGON): # la tortue est au large : elle ne change pas ses nuits
+		out.append(server.bases.kept[GreatBeasts.DRAGON][0])
 	return out
 
 
@@ -244,6 +252,15 @@ func _settle() -> void:
 		var m: Vector2 = _found["mooring"]
 		if is_free(_around(Vector2i(m), WS.GREAT_TURTLE_HALF), kept, server.world.edits):
 			saved[GreatBeasts.TURTLE] = {"mooring": [int(m.x), int(m.y)], "met": false, "along": 0.0, "way": 1}
+			_turn_her()
+		else:
+			again = true
+	if _found.has("moved"): # on a bâti là où elle dormait, pendant qu'elle n'y était pas
+		var m: Vector2 = _found["moved"]
+		if _can_stay(Vector3(m.x, 0, m.y)):
+			saved[GreatBeasts.TURTLE]["mooring"] = [int(m.x), int(m.y)]
+			saved[GreatBeasts.TURTLE].erase("yaw")
+			_turn_her()
 		else:
 			again = true
 	if again:
@@ -254,11 +271,21 @@ func _settle() -> void:
 	_begin(true)
 	store_file()
 	for id: int in server.players: # la règle vient d'être allumée, quelqu'un était là
-		var to: Variant = _out_of_him(server.players[id])
+		var to: Variant = _out_of_them(server.players[id])
 		if to != null:
 			server.put_player_at(server.players[id], to)
 	for key: String in doing:
 		_tell(key)
+
+
+## Neuve à sa place : tournée dans le sens de sa route.
+func _turn_her() -> void:
+	saved[GreatBeasts.TURTLE]["yaw"] = TurtleKeeper.read(saved[GreatBeasts.TURTLE])["yaw"]
+
+
+## Peut-elle dormir là ? Ce qu'on a pris n'y change rien.
+func _can_stay(at: Vector3) -> bool:
+	return TurtleKeeper.is_free(_around(Vector2i(floori(at.x), floori(at.z)), WS.GREAT_TURTLE_BERTH), _kept_rects(), server.world.edits)
 
 
 static func _around(at: Vector2i, half: int) -> Rect2i:
@@ -267,18 +294,20 @@ static func _around(at: Vector2i, half: int) -> Rect2i:
 
 ## Chacune à sa place, d'après la sauvegarde. Un champ d'une forme inconnue : elle n'est
 ## pas là dans cette partie, et ce qui est écrit d'elle reste. On a bâti au nid du dragon
-## pendant qu'il n'y était pas (règle éteinte, version d'avant) : il s'en cherche un autre ;
-## sans autre place (`searched`), il n'est pas là non plus.
+## pendant qu'il n'y était pas (règle éteinte, version d'avant), ou là où dort la tortue : une
+## autre place se cherche ; sans autre place (`searched`), il n'est pas là non plus.
 func _begin(searched := false) -> void:
 	var home: Variant = _home()
 	var free: bool = home != null and _can_lie(home)
-	if home != null and not free and not searched and _may_search:
+	var hers := TurtleKeeper.read(saved.get(GreatBeasts.TURTLE))
+	var floats: bool = not hers.is_empty() and (not _may_search or _can_stay(hers["at"]))
+	if not searched and _may_search and (home != null and not free or not hers.is_empty() and not floats):
 		_search()
 		return
 	status = Status.ACTIVE
 	if free:
 		_rest(GreatBeasts.DRAGON, Vector3(home) + Vector3(0.5, 0, 0.5))
-	if not TurtleKeeper.read(saved.get(GreatBeasts.TURTLE)).is_empty():
+	if floats:
 		turtle = TurtleKeeper.new(self)
 		var at := turtle.moment().place
 		doing[GreatBeasts.TURTLE] = {"activity": GreatRoute.Activity.ASLEEP, "passengers": [],
@@ -309,7 +338,7 @@ func _lie_down() -> void:
 	var route: GreatRoute = doing[GreatBeasts.DRAGON]["route"]
 	var place := route.transform_at(clock)
 	nest = DragonNest.begin(place)
-	_keep_clear(nest.columns())
+	_keep_clear(GreatBeasts.DRAGON, nest.columns(), _near_refusal())
 
 
 ## Relève un peu du sol sous lui, puis son dos dans un fil ; vrai une fois tout relevé.
@@ -337,10 +366,13 @@ static func survey(back: DragonNest, world: World) -> bool:
 	return back.survey(func(x: float, z: float) -> float: return world.shown_floor(x, z, high))
 
 
-## Aucune base ne prend les colonnes où il est, ou va se coucher.
-func _keep_clear(columns: Rect2i) -> void:
-	server.bases.kept_columns = columns
-	server.bases.kept_text = NEAR_AWAKE_REFUSAL if is_awake() else NEAR_REFUSAL
+## Aucune base ne prend les colonnes où est, ou va se coucher, la créature `key`.
+func _keep_clear(key: String, columns: Rect2i, text: String) -> void:
+	server.bases.kept[key] = [columns, text]
+
+
+func _near_refusal() -> String:
+	return NEAR_AWAKE_REFUSAL if is_awake() else NEAR_REFUSAL
 
 
 ## A-t-il déjà ouvert les yeux dans ce monde ?
@@ -377,8 +409,8 @@ func place_refusal(cell: Vector3i) -> String:
 	return TurtleRules.place_refusal(turtle.moment(), cell) if refusal == "" and turtle != null else refusal
 
 
-## Hauteur de son dos sous l'un des `points` (pieds d'un joueur), à `reach` au plus sous
-## `feet` ; -INF : rien.
+## Hauteur du dos de l'un d'eux sous l'un des `points` (pieds d'un joueur), à `reach` au plus
+## sous `feet` ; -INF : rien.
 func back_under(points: Array, feet: float, reach: float) -> float:
 	var out := -INF
 	if _is_lying():
@@ -386,7 +418,7 @@ func back_under(points: Array, feet: float, reach: float) -> float:
 			var y := nest.top_at(p.x, p.y)
 			if y <= feet + WS.BODY_EDGE_SINK and feet - y <= reach:
 				out = maxf(out, y)
-	return out
+	return maxf(out, turtle.back_under(points, feet, reach)) if turtle != null else out
 
 
 static func is_day(world_time: float) -> bool:
@@ -616,15 +648,20 @@ func _beside(from: Vector3) -> Variant:
 	return Vector3(stand) + Vector3(0.5, 0, 0.5) if stand != null else null
 
 
-## Le joueur `p` revient là où il avait quitté la partie, et le dragon y est couché depuis :
-## debout à côté de lui. Il n'en sortirait pas seul. Sur son dos, il y reste.
+## Le joueur `p` revient là où il avait quitté la partie, et l'un d'eux y est depuis : debout à
+## côté du dragon, à l'eau contre la tortue. Il n'en sortirait pas seul. Sur leur dos, il y reste.
 func unstick(p: ServerPlayer) -> void:
-	var to: Variant = _out_of_him(p)
+	var to: Variant = _out_of_them(p)
 	if to != null:
 		p.position = to
 
 
-## Où mettre `p` s'il est dans son corps ; null : il n'y est pas.
+func _out_of_them(p: ServerPlayer) -> Variant:
+	var to: Variant = _out_of_him(p)
+	return turtle.beside(p) if to == null and turtle != null else to
+
+
+## Où mettre `p` s'il est dans le corps du dragon ; null : il n'y est pas.
 func _out_of_him(p: ServerPlayer) -> Variant:
 	if nest == null or flight != null or not nest.columns().has_point(Vector2i(floori(p.position.x), floori(p.position.z))):
 		return null
@@ -867,7 +904,7 @@ func _take_off() -> void:
 	_put_down_riders()
 	doing[GreatBeasts.DRAGON] = {"activity": GreatRoute.Activity.MOVING, "passengers": [],
 		"route": GreatRoute.standing(to.origin, to.basis.get_euler().y)}
-	_keep_clear(_around(Vector2i(floori(to.origin.x), floori(to.origin.z)), WS.GREAT_NEST_HALF))
+	_keep_clear(GreatBeasts.DRAGON, _around(Vector2i(floori(to.origin.x), floori(to.origin.z)), WS.GREAT_NEST_HALF), _near_refusal())
 	store_file()
 	_tell(GreatBeasts.DRAGON)
 

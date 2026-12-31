@@ -42,9 +42,9 @@ const KNOWN_KEYS: Array[String] = ["next_id", "bases"]
 var bases := {} # id -> BaseData
 ## Colonne du point d'apparition du monde (voir set_spawn) : pas de base autour.
 var spawn_column := Vector2i.ZERO
-## Colonnes du nid d'une grande créature (GreatKeeper) : aucune base ne les couvre.
-var kept_columns := Rect2i()
-var kept_text := ""
+## Colonnes de chaque grande créature (GreatKeeper), clé -> [Rect2i, texte du refus] : aucune
+## base ne les couvre.
+var kept := {}
 var has_spawn := false
 ## Colonnes des zones protégées des pierres de chemin (jalon 9,
 ## set_waystone_guards) : aucune zone de base ne les touche.
@@ -151,8 +151,9 @@ func creation_refusal(player: ServerPlayer, cell: Vector3i) -> String:
 			if other.owner_key == player.key:
 				return "trop près de ta base « %s »" % other.name
 			return "trop près de la base « %s » (%s)" % [other.name, other.owner_name]
-	if BaseZone.rect(cell).intersects(kept_columns):
-		return kept_text
+	for key: String in kept:
+		if BaseZone.rect(cell).intersects(kept[key][0]):
+			return kept[key][1]
 	# En dernier : un totem près du départ garde son message, même si sa zone
 	# touche aussi celle de la Pierre-Mère.
 	if touches_waystone_guard(cell):
