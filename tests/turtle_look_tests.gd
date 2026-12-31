@@ -14,6 +14,8 @@ func run() -> void:
 	t._test("tortue-île : elle regarde qui est sur son dos", _test_look_back)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
 	t._test("tortue-île : jusqu'où elle se voit, et de quelle finesse", _test_far)
+	t._test("tortue-île : son feuillage ne cache jamais tout", _test_leaves)
+	t._test("tortue-île : l'œil dans son cou voit au travers", _test_neck)
 	t._test("tortue-île : les noms passent devant son écume", _test_names)
 	t._test("tortue-île : les poissons s'ouvrent devant elle", _test_fish)
 	t._test("tortue-île : chez le joueur", _test_actor)
@@ -367,6 +369,74 @@ func _test_far() -> void:
 	camera.free()
 	a.me.free()
 	a.free()
+
+
+## Combien de rayons de l'image tombent sur ses feuilles, sur cent, depuis `eye` tourné vers `to`.
+static func _leaves_seen(leaves: PackedVector3Array, eye: Vector3, to: Vector3) -> float:
+	var look := Transform3D(Basis(), eye).looking_at(to, Vector3.UP).basis
+	var hits := 0
+	for u in range(-3, 4):
+		for v in range(-2, 3):
+			var way := look * Vector3(u * 0.42, v * 0.36, -1.0).normalized() * 12.0
+			for i in range(0, leaves.size(), 3):
+				if Geometry3D.segment_intersects_triangle(eye, eye + way, leaves[i], leaves[i + 1], leaves[i + 2]) != null:
+					hits += 1
+					break
+	return hits * 100.0 / (7 * 5)
+
+
+## La caméra de dos, l'œil sous l'arbuste : ses feuilles s'effacent, son tronc reste.
+func _test_leaves() -> void:
+	var a := _actor()
+	var m := _moment(0.0)
+	m.awake = 1.0
+	var camera := Camera3D.new()
+	t.root.add_child(camera)
+	camera.current = true
+	var leaves := _faces(TurtleMesh.build(TurtleView.FINE[VisualSettings.quality()]), _pose(1.0), [TurtleMesh.Kind.LEAF])
+	# La caméra de dos, comme CameraRig la place, qui que l'on regarde ; et l'œil lui-même.
+	var green := 0
+	var bare := 0
+	for feet: Vector2 in [Vector2(0, -1), Vector2(-1, 0), Vector2(-2, -1), Vector2(1, -1), Vector2(-3, -3), Vector2(3, 3)]:
+		for yaw: float in [0.0, 0.5, -0.5, 2.4]:
+			for back: float in [WS.THIRD_PERSON_DISTANCE, 0.0]:
+				var foot := Vector3(feet.x, GreatShape.top(GreatShape.turtle(0), feet.x, feet.y), feet.y)
+				var look := Basis.from_euler(Vector3(-0.15, yaw, 0))
+				var eye := foot + Vector3.UP * WS.PLAYER_EYE_HEIGHT + look * Vector3(0.7 if back > 0.0 else 0.0, 0, back)
+				a.me.global_position = m.place * foot
+				camera.global_transform = m.place * Transform3D(look, eye)
+				for k in 20:
+					a.play(m, 5.0 + k * 0.05, 0.05)
+				var gone: Variant = a.view.material.get_shader_parameter("couronne")
+				var share := gone.w as float if gone is Vector4 else 0.0
+				var seen := _leaves_seen(leaves, eye, eye - look.z)
+				green += int(seen > 60.0)
+				bare += int(share == 1.0)
+				if seen > 60.0:
+					t.check(share == 1.0, "debout en %s, tourné de %.1f, à %.1f : %.0f %% de feuilles, effacées à %.0f %%" % [feet, yaw, back, seen, share * 100])
+				elif seen < 5.0 and back == 0.0:
+					t.check(share == 0.0, "debout en %s, tourné de %.1f, à %.1f : %.0f %% de feuilles, on les voit" % [feet, yaw, back, seen])
+	t.check(bare < 24, "et la plupart du temps, son arbre est là (%d sur 48)" % bare)
+	t.check(green >= 4, "des endroits où elles rempliraient l'écran (%d)" % green)
+	for path: String in ["res://client/great/tortue_os.gdshaderinc"]:
+		t.check(FileAccess.get_file_as_string(path).contains("couronne") and FileAccess.get_file_as_string(path).contains("IN_SHADOW_PASS"), "le dessin le suit, et son ombre reste")
+	camera.free()
+	a.me.free()
+	a.free()
+
+
+## Debout à l'avant, sous sa tête levée, l'œil peut être dans son cou : on voit au travers.
+func _test_neck() -> void:
+	for path: String in ["res://client/great/tortue.gdshader", "res://client/allure/peint/tortue.gdshader"]:
+		var modes := FileAccess.get_file_as_string(path).get_slice("render_mode", 1).get_slice(";", 0)
+		t.check(not modes.contains("cull_disabled"), "l'œil dans son cou n'en voit pas le dedans (%s)" % path.get_file())
+	# Un brin d'herbe, lui, se voit des deux côtés.
+	var blades := _faces(TurtleMesh.build(3), _pose(1.0), [TurtleMesh.Kind.GRASS])
+	var fronts := {}
+	for i in range(0, blades.size(), 3):
+		var middle := ((blades[i] + blades[i + 1] + blades[i + 2]) * 300.0).round()
+		fronts[middle] = (fronts.get(middle, Vector3.ZERO) as Vector3) + (blades[i] - blades[i + 2]).cross(blades[i] - blades[i + 1])
+	t.check(fronts.size() > 100 and fronts.values().all(func(n: Vector3) -> bool: return n.length() < 0.0001), "ses %d brins d'herbe, des deux côtés" % fronts.size())
 
 
 func _test_names() -> void:

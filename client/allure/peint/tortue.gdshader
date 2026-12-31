@@ -2,7 +2,7 @@
 // dans leurs joints et sur leur dos ; une peau d'algue sombre, mouchetée. Tout se peint dans
 // la pose de fabrication (to_corps). Sous l'eau, la mer lui prend ses couleurs comme au fond.
 shader_type spatial;
-render_mode specular_disabled, cull_disabled;
+render_mode specular_disabled, cull_back; // on se tient dans son cou sans en voir le dedans
 #define PE_VARIE
 #include "res://client/allure/peint/peint.gdshaderinc"
 #include "res://client/great/tortue_os.gdshaderinc"

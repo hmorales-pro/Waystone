@@ -111,3 +111,10 @@ func show_family(place: Transform3D, poses: Array[TurtlePose], places: Array[Tra
 	water.set_shader_parameter("avance", swim)
 	water.set_shader_parameter("fremit", stir)
 	water.set_shader_parameter("quai", quay)
+
+
+## `gone` : ce qui est effacé des feuilles de la mère, de 0 à 1 ; elles se referment sur leur
+## cœur.
+func bare(gone: float) -> void:
+	var heart: Vector3 = TurtleMesh.leaves(0)[0][0]
+	material.set_shader_parameter("couronne", Vector4(heart.x, heart.y, heart.z, gone))

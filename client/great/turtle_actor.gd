@@ -33,7 +33,7 @@ var _look := Vector2.ZERO
 var _high := 0.0
 var _step := 0
 var _aside: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
-var _woke := Vector4.ZERO
+var _bare := 0.0 # ses feuilles, effacées devant l'œil
 var _clock := NAN
 
 
@@ -87,11 +87,25 @@ func play(m: TurtleMoment, clock: float, delta: float) -> void:
 			p.look = Vector2(0.45 * sin(clock * 0.21 + luck) * (1.0 - m.swim), 0.0)
 		eyes[i] = smoothstep(0.72, 1.0, awake) * _blink(clock + luck * 5.0) * (0.78 if i == 0 else 1.0)
 	view.show_family(m.place, _poses, brood, eyes, smoothstep(0.0, 1.0, m.swim), stir_of(m.awake), m.side * m.quay)
+	var hides := camera != null and hides_view(m.place, camera.global_transform, me.global_position + Vector3.UP * WS.PLAYER_EYE_HEIGHT)
+	_bare = move_toward(_bare, 1.0 if hides else 0.0, delta * ForetView.EFFACE_VITESSE)
+	view.bare(_bare)
+
+
 ## Jusqu'où elle peut se voir (blocs), dans la longue-vue comprise.
 static func reach() -> float:
 	return VisualSettings.get_value("great_distance")
 
 
+## Ses feuilles rempliraient-elles l'écran : devant l'œil, autour, ou entre la caméra et la tête
+## du Passeur ? La règle des arbres du pays (ForetView).
+static func hides_view(place: Transform3D, camera: Transform3D, head: Vector3) -> bool:
+	var leaves := TurtleMesh.leaves(0)
+	var away := camera.origin - head
+	var far := away.length()
+	if far > 0.3 and far <= ForetView.EFFACE_RECUL_MAX and GreatShape.ray(leaves, place, head, away / far) < far + 0.4:
+		return true
+	return GreatShape.ray(leaves, place, camera.origin, -camera.basis.z.normalized()) < ForetView.EFFACE_DEVANT
 
 
 ## L'eau frémit quand elle s'éveille : au début, avant que la tête sorte, puis plus rien.

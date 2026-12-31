@@ -3,6 +3,7 @@
 // y est comprise. Ce qui pousse sur eux plie sous le vent.
 uniform vec4 os[120]; // TurtleBrood et leur mère : 4 x TurtlePose.BONES x 3
 uniform vec4 yeux = vec4(0.0); // de 0 (fermés) à 1, pour chacun
+uniform vec4 couronne = vec4(0.0); // le cœur du feuillage de la mère, et sa part effacée (TurtleActor)
 varying vec3 to_corps;  // place dans la pose de fabrication : la peinture y tient
 varying vec3 to_haut;   // normale dans la même pose
 varying vec3 to_leve;   // normale du corps posé
@@ -52,9 +53,11 @@ vec3 to_vent(vec3 p, vec4 c0, vec4 c1, vec3 monde_) {
 	return p + vec3(v.x, -abs(v.x) * 0.2, v.y);
 }
 
+// Ses feuilles effacées se referment sur leur cœur, comme celles d'un arbre ; leur ombre reste.
 #define TO_POSER to_corps = VERTEX; to_haut = NORMAL; to_aux = CUSTOM1; to_genre = CUSTOM0.w; to_qui = int(COLOR.b * 3.0 + 0.5); \
 	VERTEX = to_place(VERTEX, CUSTOM0); VERTEX = to_vent(VERTEX, CUSTOM0, CUSTOM1, (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz); \
-	NORMAL = to_tourne(NORMAL, CUSTOM0); to_leve = NORMAL;
+	NORMAL = to_tourne(NORMAL, CUSTOM0); to_leve = NORMAL; \
+	if (couronne.w > 0.0 && to_qui == 0 && int(CUSTOM0.w + 0.5) == 6 && !IN_SHADOW_PASS) { VERTEX = mix(VERTEX, couronne.xyz, smoothstep(0.0, 1.0, couronne.w)); }
 
 // L'œil : x ouvert (0 à 1) à cet endroit, y l'iris, z l'éclat, w le trait de la paupière.
 vec4 to_oeil(vec2 q, float ouvert) {

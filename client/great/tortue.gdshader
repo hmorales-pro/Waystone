@@ -1,6 +1,6 @@
 // La tortue-île dans l'allure de base : aplats de galet, d'herbe et de peau.
 shader_type spatial;
-render_mode specular_disabled, cull_disabled;
+render_mode specular_disabled, cull_back; // on se tient dans son cou sans en voir le dedans
 #include "res://client/allure/commun.gdshaderinc"
 #include "res://client/great/tortue_os.gdshaderinc"
 
