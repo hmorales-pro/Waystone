@@ -940,7 +940,9 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	if result[0] != "":
 		return _raft_refusal(peer_id, result[0])
 	var raft: VehicleManager.RaftData = result[1]
-	if result[2]:
+	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null: # jamais sur elle : elle l'attend, qu'il le rejoigne
+		_turtle().wait_for(p, raft.position)
+	elif result[2]:
 		game.receive_message.rpc_id(peer_id, RAFT_FARTHER)
 	# Le propriétaire rappelle son radeau : celui qui était à la barre la perd.
 	if previous_driver != 0 and raft.driver_peer == previous_driver:
@@ -951,8 +953,6 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	if own == null and _rafts_unreadable and _vehicles_unreadable:
 		_raft_refusal(peer_id, RAFT_NOT_KEPT)
 	journal_keeper.gesture(p, Journal.SUMMON_RAFT)
-	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null: # elle l'attend, qu'il le rejoigne
-		_turtle().wait_for(p, raft.position)
 	return ""
 
 

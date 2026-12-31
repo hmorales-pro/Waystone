@@ -265,7 +265,10 @@ func _test_summon() -> void:
 				var r := Shapes._raft(vm, 1, cells, p.position + Vector3(90, 0, 0))
 				r.owner_key = p.key
 				r.driver_peer = 0
+			log.take()
 			var word := server.handle_summon_raft(5, p.position + Vector3.FORWARD.rotated(Vector3.UP, yaw) * 6.0, yaw)
+			var told: Array = log.take().filter(func(c: Dictionary) -> bool: return c["method"] == "receive_message").map(func(c: Dictionary) -> String: return c["args"][0])
+			t.check(told == [TurtleKeeper.CALLED_TEXT], "elle l'attend, et rien d'autre ne se dit (%s)" % [told])
 			var raft := vm.raft_of_owner(p.key)
 			var gap := vm._island_gap(raft.shape, raft.position, raft.yaw) if raft != null else -INF
 			t.check(word == "" and gap >= WS.RAFT_HULL_MARGIN, "%d blocs, en regardant à %d° : à %.1f bloc d'elle, à %.0f de lui « %s »" % [maxi(cells.size(), 12), look * 45, gap,

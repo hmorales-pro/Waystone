@@ -322,6 +322,16 @@ func _tree(m: Dos.Mesures) -> void:
 			hops[0] += int(m.player.velocity.y - m.body.velocity_at(m.player.global_position).y > 3.0)
 		m.press([])
 	t.check(Equipment.climbs(m.player.worn()) and hops[0] == 0 and m.local().x < 6.0, "aux pieds, les bottes n'y sautillent pas ; de la nageoire, on va sur elle à pied (%s)" % m.local())
+	var steps := 0 # partout où sa nageoire touche sa carapace, dans toutes les directions
+	var shape := TurtleRules.solid(m.body.moment)
+	for i in 160:
+		var at := Vector3(5.0 + 0.5 * (i % 16), 0.0, -4.5 + 0.5 * (i / 16))
+		at.y = GreatShape.top(shape, at.x, at.z) + 0.02
+		if at.y > 0.0:
+			m.player.global_position = m.body.global_transform * at
+			for turn in 16:
+				steps += int(Boots.rise_to(m.player, Vector3.FORWARD.rotated(Vector3.UP, turn * TAU / 16.0), m.game.world) > 0.0)
+	t.check(steps == 0, "aucune marche pour elles, où que l'on pousse (%d)" % steps)
 	m.player.set_worn({})
 	var eye := m.body.next_transform * (foot + Vector3(2.0, 1.0, 0.0))
 	var seen := m.body.ray(eye, m.body.next_transform.basis * Vector3.LEFT, 5.0)
