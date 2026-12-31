@@ -268,7 +268,9 @@ func summon(player: ServerPlayer, point: Vector3, yaw: float, bodies := PackedVe
 	var asked := Vector3(eye.x + out.x, Raft.float_height(), eye.z + out.y)
 	var raft := raft_of_owner(player.key)
 	var shape := raft.shape if raft != null else RaftShape.original()
-	var found := _mooring_near(shape, raft, asked, yaw, player.position, bodies)
+	# De son dos, il faut d'abord sortir d'elle et de ses nageoires : une maison va plus loin.
+	var search := WS.RAFT_SUMMON_SEARCH + (WS.GREAT_TURTLE_BERTH if player.raft_id == WS.ABOARD_TURTLE else 0)
+	var found := _mooring_near(shape, raft, asked, yaw, player.position, bodies, search)
 	if found.is_empty():
 		return [SUMMON_WATER_AWAY if waters.has_room_near(shape, player.position, WS.RAFT_SHORE_FAR) else SUMMON_NO_WATER, null, false]
 	if raft == null:
@@ -421,11 +423,11 @@ func _can_moor(pos: Vector3, yaw: float, shape: RaftShape, own: RaftData, bodies
 
 ## Place la plus proche de `pos` où tient ce radeau, plutôt en s'éloignant du joueur en
 ## `from` (droit devant, de côté, puis derrière lui) : [position, cap], ou [] s'il n'y
-## en a pas à WS.RAFT_SUMMON_SEARCH blocs. Le cap le plus proche de celui demandé d'abord.
-func _mooring_near(shape: RaftShape, own: RaftData, pos: Vector3, yaw: float, from: Vector3, bodies: PackedVector3Array) -> Array:
+## en a pas à `search` blocs. Le cap le plus proche de celui demandé d'abord.
+func _mooring_near(shape: RaftShape, own: RaftData, pos: Vector3, yaw: float, from: Vector3, bodies: PackedVector3Array, search := WS.RAFT_SUMMON_SEARCH) -> Array:
 	var away := Vector3(pos.x - from.x, 0.0, pos.z - from.z)
 	away = away.normalized() if away.length_squared() > 0.01 else Raft.forward_of(yaw)
-	for distance in WS.RAFT_SUMMON_SEARCH + 1:
+	for distance in search + 1:
 		for side in (8 if distance > 0 else 1):
 			var at := pos + away.rotated(Vector3.UP, PI / 4.0 * _alternate(side)) * distance
 			if waters.column(floori(at.x), floori(at.z)) & 1 == 0: # sa case du milieu, à sec

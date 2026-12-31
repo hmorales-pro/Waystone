@@ -336,6 +336,33 @@ func _test_summon() -> void:
 			var gap := vm._island_gap(raft.shape, raft.position, raft.yaw) if raft != null else -INF
 			t.check(word == "" and gap >= WS.RAFT_HULL_MARGIN, "%d blocs, en regardant à %d° : à %.1f bloc d'elle, à %.0f de lui « %s »" % [maxi(cells.size(), 12), look * 45, gap,
 				raft.position.distance_to(p.position) if raft != null else -1.0, word])
+	# Pendant qu'elle nage, nageoires écartées, une maison ou un très grand pont : toujours une
+	# place, contre elle, d'où qu'il l'appelle sur son dos.
+	var swims := func() -> void:
+		var from := her.moment().place
+		var aim := from.basis.get_euler().y
+		her.way = TurtleWay.tour(PackedVector3Array([from.origin, from * Vector3(0, 0, -400)]), TurtleWay.resting(from.origin, aim, 0.0, 1.0).moment(server.great_keeper.clock), server.great_keeper.clock)
+		her.way.then(server.great_keeper.clock, 1.0, 1.0, 0.0)
+		server.great_keeper.clock += 20.0
+		server._physics_process(DT)
+	for cells: Dictionary in [Shapes.house(), Shapes.deck(Vector2i(-7, -4), Vector2i(17, 12))]:
+		swims.call()
+		var refused := []
+		var widest := 0.0
+		for at: Vector3 in [Vector3(0, 2.5, -6), Vector3(0, 2.5, 0), Vector3(0, 2.5, 7), Vector3(-4, 2, 0), Vector3(4, 2, 0)]:
+			for look in 16:
+				p.position = her.moment().place * at
+				p.set_raft_position(WS.ABOARD_TURTLE, at)
+				var r := Shapes._raft(vm, 1, cells, p.position + Vector3(90, 0, 0))
+				r.owner_key = p.key
+				r.driver_peer = 0
+				var yaw := look * TAU / 16.0
+				if server.handle_summon_raft(5, p.position + Vector3.FORWARD.rotated(Vector3.UP, yaw) * (WS.RAFT_LENGTH + 1.0), yaw) != "":
+					refused.append([at, look])
+				else:
+					var gap := vm._island_gap(r.shape, r.position, r.yaw)
+					widest = maxf(widest, gap if gap >= WS.RAFT_HULL_MARGIN else INF)
+		t.check(refused.is_empty() and widest < 2.0, "elle nage, %d blocs appelés de son dos : jamais un refus %s, à %.1f bloc d'elle au plus" % [cells.size(), refused, widest])
 	# Pendant qu'elle nage, droit devant elle : elle s'arrête pour lui, le pousse un peu, et n'en dit rien.
 	server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.TURTLE)
 	p.arrived = true
