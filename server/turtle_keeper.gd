@@ -228,10 +228,14 @@ func _watch_people(passed: float) -> void:
 			_waited[p.key] = true
 			if her.swim > 0.0:
 				keeper._say(p, WAIT_TEXT)
-	# Qui est loin, ou parti, a de nouveau toute sa patience.
+	# Qui est loin, ou parti, est oublié ; sa patience ne lui revient que bien plus loin : un
+	# radeau qui l'escorte l'arrêterait à chaque fois qu'il s'écarte.
+	var about := {}
+	for p in keeper._near(her.place.origin, WS.GREAT_TURTLE_WITH):
+		about[p.key] = true
 	for of: Dictionary in [_waited, _patience, _rides, _leaves, _called]:
 		for key: String in of.keys():
-			if not here.has(key) or is_same(of, _called) and keeper.clock >= _called[key][0]:
+			if not (about if is_same(of, _patience) else here).has(key) or is_same(of, _called) and keeper.clock >= _called[key][0]:
 				of.erase(key)
 
 

@@ -447,12 +447,14 @@ func _test_patience() -> void:
 	_put(server, p, _swim(12.0))
 	_live(server, 1.0, Callable(), stay)
 	t.check(her.why_still() == TurtleKeeper.Still.WAITS, "une minute : elle l'attend de nouveau")
+	# Un ami qui l'escorte s'éloigne et revient : elle ne s'arrête pas pour lui à chaque fois.
 	her._patience[p.key] = 0.0
-	_live(server, 1.0, Callable(), stay)
-	_put(server, p, _swim(60.0))
-	_live(server, 1.0)
-	_live(server, 1.0, Callable(), stay)
-	t.check(her.why_still() == TurtleKeeper.Still.WAITS, "loin d'elle un moment : aussi")
+	for far: Array in [[60.0, false], [WS.GREAT_TURTLE_WITH - 10.0, false], [WS.GREAT_TURTLE_WITH + 10.0, true]]:
+		_live(server, 1.0, Callable(), stay)
+		_put(server, p, _swim(far[0]))
+		_live(server, 1.0)
+		_live(server, 1.0, Callable(), stay)
+		t.check((her.why_still() == TurtleKeeper.Still.WAITS) == far[1], "revenu de %.0f blocs : %s" % [far[0], "elle l'attend de nouveau" if far[1] else "elle passe"])
 	_close(server)
 	t._cleanup_test_world()
 
