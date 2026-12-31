@@ -324,7 +324,9 @@ func _place_turtle(way: TurtleWay) -> void:
 	turtle.way = way
 	turtle.set_down.connect(func(was: Transform3D) -> void:
 		if player != null:
-			player.follow_set_down(turtle, was))
+			player.follow_set_down(turtle, was)
+		if turtle_actor != null:
+			turtle_actor.follow_set_down(turtle.next_transform * was.affine_inverse()))
 	add_child(turtle)
 
 

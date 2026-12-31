@@ -15,11 +15,24 @@ const LOOK_SPEED := 1.1
 const LOOK_MOST := 1.25
 const LOOK_OVER := 1.2 # sur son dos, passé son milieu d'autant, elle le regarde de l'autre œil
 ## Un petit s'écarte de qui arrive : place gardée au-delà de son corps ; ce qu'il peut faire en
-## une seconde, pour rejoindre sa place.
+## une seconde pour rejoindre sa place : droit devant lui, de côté, et à reculons, quand rien ne
+## presse. Sa mère s'en va : il attend qu'elle soit passée, et ses frères, puis se range.
 const SHY := 1.8
-const RAFT_WIDE := 2.5
 const HURRY := 3.2
+const ASIDE := 1.2
+const BACK := 0.3
 const TURN := 1.1
+## Ce qui lui viendrait dessus en moins de DIVE_AHEAD secondes, il le laisse passer : il plonge
+## en DIVE_TIME secondes, jusqu'à la cime de son arbre à DIVE_UNDER blocs sous l'eau, et remonte
+## derrière. DIVE_SMOOTH : par seconde, ce qui lisse la vitesse où cela vient.
+const DIVE_AHEAD := 1.8
+const DIVE_TIME := 1.6
+const DIVE_UNDER := 1.0
+const DIVE_SMOOTH := 5.0
+const DIVE_FAST := 10.0 # rien ne vient plus vite (blocs/s) : un radeau qui paraît n'est pas un choc
+## Un nageur, vu de dessus ; ses pieds sous l'eau, sans être déjà dessous (blocs).
+const SWIMMER := Rect2(-0.3, -0.3, 0.6, 0.6)
+const SWIMMER_FEET := Vector2(0.2, 1.6)
 
 var field: GreatField
 var me: Node3D # le joueur d'ici
@@ -33,6 +46,12 @@ var _look := Vector2.ZERO
 var _high := 0.0
 var _step := 0
 var _aside: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+## Par petit : ce qu'il a plongé (0 à 1), s'il plonge, ce qui le sépare du plus proche (blocs)
+## et combien il en perd par seconde.
+var _low: Array[float] = [0.0, 0.0, 0.0]
+var _dives: Array[bool] = [false, false, false]
+var _gaps: Array[float] = [LOOK_AT, LOOK_AT, LOOK_AT]
+var _comes: Array[float] = [0.0, 0.0, 0.0]
 var _bare := 0.0 # ses feuilles, effacées devant l'œil
 var _clock := NAN
 
@@ -156,14 +175,26 @@ static func look_to(place: Transform3D, people: Array[Vector3], now := 0.0) -> V
 	return Vector2(INF, INF)
 
 
+## Elle vient d'être posée d'un coup, `moved` plus loin : ses petits restent autour d'elle.
+func follow_set_down(moved: Transform3D) -> void:
+	for i in brood.size():
+		brood[i] = moved * brood[i]
+
+
 ## Ses petits : leur place (TurtleBrood), moins ce dont ils s'écartent de qui arrive, à leur
-## allure ; jamais l'un dans l'autre, ni dans elle.
+## allure ; jamais l'un dans l'autre, ni dans elle, ni à reculons.
 func _keep_brood(m: TurtleMoment, people: Array[Vector3], delta: float, jumped: bool) -> void:
 	var want := TurtleBrood.places(m)
 	var shy: Array = people.map(func(p: Vector3) -> Vector3: return Vector3(p.x, p.z, 0.0))
+	var over := [] # ce qui flotte : [rectangle, sa place], vus de dessus
+	for p in people:
+		if m.place.origin.y - p.y > SWIMMER_FEET.x and m.place.origin.y - p.y < SWIMMER_FEET.y:
+			over.append([SWIMMER, Transform2D(0.0, Vector2(p.x, p.z))])
 	for raft: Variant in rafts.values(): # l'un d'eux peut être parti
 		if is_instance_valid(raft):
-			shy.append(Vector3(raft.global_position.x, raft.global_position.z, RAFT_WIDE))
+			var shape: RaftShape = raft.shape if raft is Raft else RaftShape.original()
+			shy.append(Vector3(raft.global_position.x, raft.global_position.z, shape.radius))
+			over.append([shape.hull, RaftShape.plan_at(raft.global_position, raft.global_rotation.y)])
 	var now: Array[Transform3D] = []
 	for i in 3:
 		var size := TurtleBrood.SIZES[i]
@@ -176,14 +207,45 @@ func _keep_brood(m: TurtleMoment, people: Array[Vector3], delta: float, jumped: 
 		_aside[i] = _aside[i].lerp(off.limit_length(5.0), minf(delta * 1.4, 1.0)) if not jumped else off.limit_length(5.0)
 		var to := Transform3D(want[i].basis.orthonormalized(), want[i].origin + _aside[i])
 		if not jumped and brood.size() == 3 and brood[i].origin.distance_to(to.origin) < 40.0:
-			var from := brood[i]
+			var from := Transform3D(brood[i].basis.orthonormalized(), Vector3(brood[i].origin.x, to.origin.y, brood[i].origin.z))
+			var way := from.affine_inverse() * to.origin
+			var step := Vector3(clampf(way.x, -ASIDE * delta, ASIDE * delta), 0, clampf(way.z, -HURRY * delta, BACK * delta if m.swim == 0.0 else 0.0))
+			for j in 4: # sa mère, et les autres
+				var other := m.place if j == 3 else brood[j].orthonormalized()
+				var big := 1.0 if j == 3 else TurtleBrood.SIZES[j]
+				if j != i and TurtleBrood.apart(from.translated_local(step), size, other, big) < minf(TurtleBrood.apart(from, size, other, big), 0.1):
+					step.x = 0.0
+			# Loin de sa place, il regarde où il va, si c'est devant.
 			var yaw := from.basis.get_euler().y
-			var step := (to.origin - from.origin).limit_length(HURRY * delta)
-			var gap := clampf(angle_difference(yaw, to.basis.get_euler().y), -TURN * delta, TURN * delta)
-			to = Transform3D(Basis(Vector3.UP, yaw + gap), from.origin + step)
+			var face := to.basis.get_euler().y
+			var course := yaw + atan2(-way.x, -way.z)
+			face = lerp_angle(face, course, smoothstep(1.0, 4.0, way.length()) * smoothstep(0.0, 0.6, cos(angle_difference(face, course))))
+			to = Transform3D(Basis(Vector3.UP, yaw + clampf(angle_difference(yaw, face), -TURN * delta, TURN * delta)), from * step)
 		now.append(to)
 	TurtleBrood.part(now, m.place)
 	for i in 3:
-		now[i].origin.y = m.place.origin.y
+		var deep := _dive(i, now[i], over, delta, jumped) * (TurtleBrood.TOP * TurtleBrood.SIZES[i] + DIVE_UNDER)
+		now[i].origin.y = m.place.origin.y - deep
 		now[i].basis = now[i].basis.scaled(Vector3.ONE * TurtleBrood.SIZES[i])
 	brood = now
+
+
+## Ce que le petit `i` a plongé, de 0 à 1 : tout entier dès que quelque chose va lui passer
+## dessus, et il ne remonte qu'une fois la place libre.
+func _dive(i: int, at: Transform3D, over: Array, delta: float, jumped: bool) -> float:
+	var gap := LOOK_AT
+	for o: Array in over:
+		gap = minf(gap, TurtleBrood.gap(at, TurtleBrood.SIZES[i], o[0], o[1]))
+	if jumped:
+		_comes[i] = 0.0
+		_dives[i] = gap < 0.0
+		_low[i] = 1.0 if _dives[i] else 0.0
+	elif delta > 0.0:
+		_comes[i] = lerpf(_comes[i], clampf((_gaps[i] - gap) / delta, 0.0, DIVE_FAST), minf(delta * DIVE_SMOOTH, 1.0))
+	_gaps[i] = gap
+	if gap < _comes[i] * DIVE_AHEAD:
+		_dives[i] = true
+	elif _low[i] == 1.0:
+		_dives[i] = false
+	_low[i] = move_toward(_low[i], 1.0 if _dives[i] else 0.0, delta / DIVE_TIME)
+	return smoothstep(0.0, 1.0, _low[i])

@@ -11,6 +11,8 @@ func run() -> void:
 	t._test("tortue-île : la place qu'elle prend sur l'eau", _test_outline)
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
+	t._test("tortue-île : ses petits ne reculent pas quand elle part", _test_departure)
+	t._test("tortue-île : un petit passe sous qui lui vient dessus", _test_dive)
 	t._test("tortue-île : elle regarde qui est sur son dos", _test_look_back)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
 	t._test("tortue-île : jusqu'où elle se voit, et de quelle finesse", _test_far)
@@ -268,6 +270,125 @@ func _test_shy() -> void:
 	t.check(a.brood[0].origin.distance_to(calm) > 3.0, "un radeau aussi (%.1f)" % a.brood[0].origin.distance_to(calm))
 	raft.free()
 	a.play(m, 40.0, 0.1) # un radeau parti ne casse rien
+	a.me.free()
+	a.free()
+
+
+## Elle pivote, puis part : ils attendent leur tour, et la file se fait en avançant.
+func _test_departure() -> void:
+	for turn: float in [0.0, 1.2, -1.2]:
+		var a := _actor()
+		a.me.global_position = Vector3(300, WS.SEA_LEVEL, 450) # d'où on la voit, sans gêner personne
+		var from := TurtleWay.resting(Vector3(300, WS.SEA_LEVEL, 400), turn, 0.0, 1.0).moment(0.0)
+		var w := TurtleWay.tour(PackedVector3Array([Vector3(300, WS.SEA_LEVEL, 400), Vector3(300, WS.SEA_LEVEL, 200)]), from, 5.0)
+		w.then(w.turned_at(), 1.0, 1.0, 0.0)
+		var back := [0.0, 0.0, 0.0]
+		var fast := 0.0
+		var worst := INF
+		var before: Array[Transform3D] = []
+		var clock := 0.0
+		while clock < w.turned_at() + 45.0:
+			var m := w.moment(clock)
+			a.play(m, clock, 0.05)
+			worst = minf(worst, _apart(a.brood, m))
+			for i in 3 if not before.is_empty() else 0:
+				var step := (a.brood[i].origin - before[i].origin).dot(before[i].basis.z.normalized())
+				back[i] += maxf(step, 0.0) if m.swim > 0.0 else 0.0
+				fast = maxf(fast, step / 0.05)
+			before = a.brood.duplicate()
+			clock += 0.05
+		var m := w.moment(clock)
+		var late := 0.0
+		for i in 3:
+			late = maxf(late, a.brood[i].origin.distance_to(TurtleBrood.places(m)[i].origin))
+		var there := Transform3D(Basis(), Vector3(6, 0, -5))
+		var shape := m.place.affine_inverse() * a.brood[2]
+		m.place = there * m.place
+		a.follow_set_down(there)
+		a.play(m, clock, 0.05)
+		t.check((m.place.affine_inverse() * a.brood[2]).origin.distance_to(shape.origin) < 0.5, "posée ailleurs d'un coup : ses petits aussi")
+		t.check(back.max() < 1.5 and fast < 0.9, "tournée de %.1f : reculés de %.1f, %.1f et %.1f blocs, à %.2f blocs/s au plus" % [turn, back[0], back[1], back[2], fast])
+		t.check(late < 0.5 and worst > -0.4, "et les voilà en file (à %.2f de leur place ; jamais l'un dans l'autre : %.2f)" % [late, worst])
+		a.me.free()
+		a.free()
+
+
+## Un radeau, ou un nageur, qui va droit sur un petit : ni planche ni personne dans son dos, ni
+## son arbre au travers d'un pont. [secondes dedans, blocs de profondeur au pire].
+func _crossing(a: TurtleActor, i: int, angle: float, half: Vector2, speed: float) -> Array:
+	const STEP := 0.05
+	var m := _moment(0.0)
+	a.brood.clear()
+	a._clock = NAN
+	var way := Vector3(sin(angle), 0, cos(angle))
+	var raft := Node3D.new()
+	t.root.add_child(raft)
+	raft.rotation.y = atan2(-way.x, -way.z)
+	var on_raft := half.x > 1.0
+	a.rafts = {1: raft} if on_raft else {}
+	raft.global_position = TurtleBrood.places(m)[i].origin - way * 25.0
+	var inside := 0.0
+	var deep := 0.0
+	var tree := _faces(_mesh_seen(), _pose(0.0), [TurtleMesh.Kind.LEAF, TurtleMesh.Kind.BARK], i + 1)
+	for k in int(50.0 / speed / STEP):
+		var next := raft.global_position + way * speed * STEP
+		var l := m.place.affine_inverse() * next
+		if Vector2(l.x / 8.5, l.z / 10.0).length() < 1.0: # le serveur le retient à son contour, à elle
+			break
+		raft.global_position = next
+		a.me.global_position = next + Vector3(0, 0.65 if on_raft else -WS.SWIM_FLOAT, 0)
+		a.play(m, 40.0 + k * STEP, STEP)
+		var over := 0.0
+		var into := a.brood[i].affine_inverse()
+		for u in 7:
+			for v in 7:
+				for y: float in ([-0.35, 0.15, 0.65] if on_raft else [-0.85, 0.0, 0.6]):
+					var p := raft.global_transform * Vector3(lerpf(-half.x, half.x, u / 6.0), y, lerpf(-half.y, half.y, v / 6.0))
+					if GreatShape.holds(GreatShape.turtle(0), into * p):
+						over = maxf(over, GreatShape.top(GreatShape.turtle(0), (into * p).x, (into * p).z) * TurtleBrood.SIZES[i] - (into * p).y * TurtleBrood.SIZES[i])
+		for n in range(0, tree.size(), 7) if on_raft else 0:
+			var p := raft.global_transform.affine_inverse() * (a.brood[i] * tree[n])
+			if absf(p.x) < half.x and absf(p.z) < half.y and p.y > -0.35:
+				over = maxf(over, 0.1)
+		inside += STEP if over > 0.0 else 0.0
+		deep = maxf(deep, over)
+	raft.free()
+	a.rafts = {}
+	return [inside, deep]
+
+
+static func _mesh_seen() -> ArrayMesh:
+	return TurtleMesh.build(3)
+
+
+func _test_dive() -> void:
+	var a := _actor()
+	for case: Array in [["un radeau", Vector2(1.5, 2.0), WS.RAFT_SPEED], ["un nageur", Vector2(0.3, 0.3), 2.7]]:
+		for i in 3:
+			var worst := [0.0, 0.0]
+			for k in 8:
+				var r := _crossing(a, i, TAU * k / 8.0, case[1], case[2])
+				worst = r if r[0] > worst[0] else worst
+			t.check(worst[0] <= 0.1, "%s droit sur le petit %d : %.1f s dedans au pire, de %.2f bloc" % [case[0], i + 1, worst[0], worst[1]])
+	# Passé, le petit remonte ; et il ne plonge pas pour qui reste à côté.
+	var m := _moment(0.0)
+	a.me.global_position = Vector3(300, 70, 480)
+	for k in 200:
+		a.play(m, 90.0 + k * 0.05, 0.05)
+	t.check(a.brood.all(func(p: Transform3D) -> bool: return absf(p.origin.y - WS.SEA_LEVEL) < 0.001), "puis ils remontent")
+	# On vient à côté : sans le presser, il ne bronche pas ; à toute allure, il plonge et remonte.
+	var beside := a.brood[2].origin + Vector3(5.5, -WS.SWIM_FLOAT, 0.0)
+	for speed: float in [1.2, 2.7]:
+		a.me.global_position = beside + Vector3(12.0, 0, 0)
+		for k in 200:
+			a.play(m, 110.0 + k * 0.05, 0.05)
+		var low := INF
+		for k in int(12.0 / speed / 0.05) + 100: # puis il attend cinq secondes
+			a.me.global_position = beside + Vector3(maxf(12.0 - k * 0.05 * speed, 0.0), 0, 0)
+			a.play(m, 120.0 + k * 0.05, 0.05)
+			low = minf(low, a.brood[2].origin.y - WS.SEA_LEVEL)
+		t.check(low > -0.001 or speed > 2.0, "à %.1f blocs/s, il le laisse venir (%.2f)" % [speed, low])
+		t.check(absf(a.brood[2].origin.y - WS.SEA_LEVEL) < 0.001, "à %.1f blocs/s, puis arrêté à côté : il est là (%.2f)" % [speed, a.brood[2].origin.y - WS.SEA_LEVEL])
 	a.me.free()
 	a.free()
 
