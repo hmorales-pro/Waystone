@@ -303,7 +303,7 @@ func _keep_giant(delta: float) -> void:
 ## Sa tête se vise, sans arrêter personne : une boule, comme les autres (GreatShape.ray), dans
 ## le repère de son os (TurtleMesh._head).
 const HEAD_BALL := [[Vector3(0.0, 0.05, -1.15), Vector3(1.15, 1.0, 1.65)]]
-## La caméra de dos recule par-dessus l'épaule : à moins de tant de blocs d'elle, sa tête
+## La caméra de dos recule par-dessus l'épaule : à moins de tant de blocs d'elle, une tête
 ## cacherait le Passeur.
 const HEAD_ROOM := 0.9
 
@@ -359,18 +359,23 @@ func _aim_head(from: Vector3, dir: Vector3, length: float) -> float:
 	return at if at <= length else INF
 
 
-func _head() -> Transform3D:
-	return turtle.moment.place * (turtle_actor._poses[0] as TurtlePose).bones()[TurtlePose.HEAD]
+## L'os de sa tête, dans le monde ; `i` : celle d'un petit (1 à 3).
+func _head(i := 0) -> Transform3D:
+	var place := turtle.moment.place if i == 0 else turtle_actor.brood[i - 1]
+	return place * (turtle_actor._poses[i] as TurtlePose).bones()[TurtlePose.HEAD]
 
 
-## Sa tête, d'un peu loin, et ses petits, sur le rayon de la caméra de dos. Qui est déjà contre
-## eux et s'en éloigne est libre.
+## Leurs têtes, d'un peu loin, et ses petits, sur le rayon de la caméra de dos. Qui est déjà
+## contre eux et s'en éloigne est libre.
 func _aim_family(from: Vector3, dir: Vector3, length: float) -> float:
 	var bodies := []
 	for small in turtle_actor.brood:
 		bodies.append([GreatShape.turtle(0), small])
 	if turtle_actor.visible and turtle.moment.awake == 1.0:
-		bodies.append([[[HEAD_BALL[0][0], (HEAD_BALL[0][1] as Vector3) + Vector3.ONE * HEAD_ROOM]], _head()])
+		for i in turtle_actor.brood.size() + 1:
+			var head := _head(i)
+			var room := Vector3.ONE * HEAD_ROOM / head.basis.get_scale().x
+			bodies.append([[[HEAD_BALL[0][0], (HEAD_BALL[0][1] as Vector3) + room]], head])
 	var out := INF
 	for body: Array in bodies:
 		var at := GreatShape.ray(body[0], body[1], from, dir)

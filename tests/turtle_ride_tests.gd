@@ -294,7 +294,7 @@ func _climb(m: Dos.Mesures, sides: Array) -> void:
 	t.check(m.player.carrier_under() == m.body and m.player.is_on_floor() and m.local().y > 0.5, "pris dessous, d'un appui sur Espace, elle le soulève (%s)" % m.local())
 
 
-## La caméra de dos : ni dans un petit, ni derrière la tête de leur mère ; eux ne se visent pas.
+## La caméra de dos : ni dans un petit, ni derrière une tête ; la visée, elle, n'en sait rien.
 func _camera(m: Dos.Mesures) -> void:
 	var field: GreatField = m.game.great_field
 	for small in field.turtle_actor.brood:
@@ -304,12 +304,14 @@ func _camera(m: Dos.Mesures) -> void:
 		t.check(at > 1.0 and at < 5.5 and field.aim(from, -way, 6.0) == INF, "elle s'arrête devant un petit (%.1f)" % at)
 		t.check(field.aim_camera(small.origin + way * 0.3, way, 6.0) == INF, "qui est dans un petit en sort")
 	var ball: Array = GreatField.HEAD_BALL[0]
-	var head := field._head()
-	var middle: Vector3 = head * (ball[0] as Vector3)
-	var up := head.basis.y.normalized() * ((ball[1] as Vector3).y + GreatField.HEAD_ROOM * 0.6)
-	var to := head.basis.x.normalized()
-	t.check(field.aim_camera(middle + up + to * 4.0, -to, 4.0) < 3.8 and field.aim(middle + up + to * 4.0, -to, 4.0) == INF, "elle passe au large de sa tête, la visée au ras")
-	t.check(field.aim_camera(middle + up, to, 4.0) == INF and field.aim_camera(middle + up + to * 0.3, -to, 4.0) == 0.0, "tout contre : libre en s'éloignant, retenue sinon")
+	for i in TurtleMesh.FAMILY:
+		var head := field._head(i)
+		var middle: Vector3 = head * (ball[0] as Vector3)
+		var up := head.basis.y * (ball[1] as Vector3).y + head.basis.y.normalized() * GreatField.HEAD_ROOM * 0.6
+		var to := head.basis.x.normalized()
+		var far := middle + up + to * 4.0
+		t.check(field.aim_camera(far, -to, 4.0) < 3.8 and field.aim(far, -to, 4.0) == INF, "tête %d : elle passe au large, la visée au ras" % i)
+		t.check(field.aim_camera(middle + up + to * 0.3, -to, 4.0) == 0.0 and field.aim_camera(middle + up + to * 0.3, to, 4.0) == INF, "tête %d, tout contre : retenue vers elle, libre de l'autre côté" % i)
 
 
 func _tree(m: Dos.Mesures) -> void:
