@@ -292,6 +292,11 @@ func _climb(m: Dos.Mesures, sides: Array) -> void:
 	m.press([])
 	await m.pas(90)
 	t.check(m.player.carrier_under() == m.body and m.player.is_on_floor() and m.local().y > 0.5, "pris dessous, d'un appui sur Espace, elle le soulève (%s)" % m.local())
+	var stuck := 0 # où que l'on soit dessous
+	for i in 200:
+		m.player.global_position = m.body.global_transform * Vector3(6.2 + 0.03 * i, -WS.SWIM_FLOAT, -2.3 + 0.7 * sin(i * 0.7))
+		stuck += int(m.player._find_ledge(Vector3.ZERO) == null)
+	t.check(stuck == 0, "deux cents places sous elle : %d d'où Espace ne fait rien" % stuck)
 
 
 ## La caméra de dos : ni dans un petit, ni derrière une tête ; la visée, elle, n'en sait rien.
@@ -408,6 +413,8 @@ func _test_refusals() -> void:
 		var words := [TurtleRules.WARM, TurtleRules.WARM] if awake == 0.0 else [TurtleRules.SHELL, TurtleRules.BACK]
 		t.check([field.touch_text(false), field.touch_text(true)] == words.map(GameServer.refusal_text), "ce qu'on dit d'elle : « %s », « %s »" % [field.touch_text(false), field.touch_text(true)])
 		var totem := Vector3i((m.body.moment.place * Vector3(20, 0, 0)).floor())
+		var said := m.game.hud.current_piste() as Dictionary
+		t.check(m.player.carrier_under() == m.body and said.is_empty(), "sur son dos, rien de ce qu'il refuse n'est conseillé (« %s »)" % said.get("text", ""))
 		t.check(m.player.totem_refusal(totem) == GameServer.refusal_text(TurtleRules.NEAR + TurtleRules.TOTEM_MORE if awake == 0.0 else TurtleRules.NEAR_AWAKE), "un totem : « %s »" % m.player.totem_refusal(totem))
 	await _build_by_her(m)
 	await _quit_game()

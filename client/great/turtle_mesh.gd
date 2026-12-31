@@ -18,7 +18,7 @@ const FAMILY := 4
 const FINE := [
 	[{"shell": [9, 2, 0], "head": 4, "rings": 4, "fin": [], "leaf": [4, 2], "leaves": 1, "grass": 0}, {"shell": [6, 1, 0], "head": 0, "rings": 0, "fin": [], "leaf": [4, 2], "leaves": 1, "grass": 0}],
 	[{"shell": [13, 4, 1], "head": 5, "rings": 2, "fin": [4, 3], "leaf": [4, 3], "leaves": 2, "grass": 0}, {"shell": [6, 2, 1], "head": 4, "rings": 3, "fin": [4, 2], "leaf": [5, 2], "leaves": 1, "grass": 0}],
-	[{"shell": [20, 8, 3], "head": 9, "rings": 1, "fin": [8, 6], "leaf": [6, 4], "leaves": 3, "grass": 4}, {"shell": [10, 3, 1], "head": 6, "rings": 2, "fin": [4, 3], "leaf": [5, 3], "leaves": 1, "grass": 0}],
+	[{"shell": [20, 8, 3], "head": 9, "rings": 1, "fin": [8, 6], "leaf": [6, 4], "leaves": 3, "grass": 3}, {"shell": [10, 3, 1], "head": 6, "rings": 2, "fin": [4, 3], "leaf": [5, 3], "leaves": 1, "grass": 0}],
 	[{"shell": [28, 11, 3], "head": 11, "rings": 1, "fin": [9, 7], "leaf": [9, 5], "leaves": 5, "grass": 40}, {"shell": [13, 4, 1], "head": 7, "rings": 2, "fin": [5, 3], "leaf": [6, 3], "leaves": 2, "grass": 0}],
 	[{"shell": [36, 13, 4], "head": 13, "rings": 1, "fin": [10, 8], "leaf": [10, 6], "leaves": 5, "grass": 70}, {"shell": [15, 5, 1], "head": 8, "rings": 2, "fin": [5, 4], "leaf": [7, 4], "leaves": 2, "grass": 0}],
 ]
@@ -27,6 +27,9 @@ const FINE := [
 const SCUTES: Array[Vector3] = [Vector3(0, -0.70, 1.35), Vector3(0.02, -0.36, 1.55), Vector3(-0.02, 0.02, 1.70), Vector3(0.02, 0.40, 1.55), Vector3(0, 0.73, 1.25),
 	Vector3(-0.47, -0.55, 1.30), Vector3(0.47, -0.55, 1.30), Vector3(-0.56, -0.16, 1.50), Vector3(0.56, -0.16, 1.50),
 	Vector3(-0.56, 0.24, 1.50), Vector3(0.56, 0.24, 1.50), Vector3(-0.45, 0.61, 1.25), Vector3(0.45, 0.61, 1.25)]
+## Leurs arbustes, à la taille de la mère : hauteur, et de quel côté chacun penche.
+const TALL: Array[float] = [3.1, 4.1, 3.7, 4.4]
+const LEAN: Array[Vector3] = [Vector3(0.5, 0, 1.0), Vector3(-0.3, 0, 1.1), Vector3(0.5, 0, 0.7), Vector3(-0.4, 0, 0.9)]
 const BULGE := 0.20 # ce dont une écaille se bombe
 const SINK := 0.07 # ce dont le joint est en creux
 
@@ -56,6 +59,8 @@ static func build(fine: int) -> ArrayMesh:
 
 func _finish() -> ArrayMesh:
 	for t in range(0, _i.size(), 3): # le devant de chaque triangle du côté de ses normales
+		if int(_a[_i[t] * 4 + 3]) == Kind.GRASS: # un brin se voit des deux côtés
+			continue
 		var a := _p[_i[t]]
 		if (a - _p[_i[t + 2]]).cross(a - _p[_i[t + 1]]).dot(_n[_i[t]] + _n[_i[t + 1]] + _n[_i[t + 2]]) < 0.0:
 			var k := _i[t + 1]
@@ -286,11 +291,25 @@ static func _on_back(x: float, z: float) -> Vector3:
 	return Vector3(x, GreatShape.top(GreatShape.TURTLE, x, z) + relief(x, z), z)
 
 
-## Son arbuste, un seul, que le vent du large a couché vers l'arrière.
+## Le pied de son arbuste, un seul, que le vent du large a couché vers l'arrière.
+static func _bush_foot() -> Vector3:
+	return _on_back(-0.7, 1.75) - Vector3(0, 0.12, 0)
+
+
+## Ses boules de feuilles, dans le repère de chacun, à la taille de la mère : [milieu,
+## demi-tailles], comme un corps de GreatShape.
+static func leaves(who: int) -> Array:
+	var tall := TALL[who]
+	var top := _bush_foot() + Vector3.UP * tall * 0.68 + LEAN[who] * tall * 0.34
+	var wide := tall * (1.0 if who == 0 else 1.5)
+	return [[0.10, 0.12, 0.10, 0.36, 0.20], [0.30, -0.02, 0.36, 0.27, 0.15], [-0.22, 0.02, -0.10, 0.25, 0.15], [-0.02, 0.27, 0.12, 0.22, 0.14], [0.05, -0.08, 0.52, 0.18, 0.11]].map(
+		func(q: Array) -> Array: return [top + Vector3(q[0], q[1], q[2]) * wide, Vector3(q[3], q[4], q[3]) * wide])
+
+
 func _bush() -> void:
-	var lean: Vector3 = [Vector3(0.5, 0, 1.0), Vector3(-0.3, 0, 1.1), Vector3(0.5, 0, 0.7), Vector3(-0.4, 0, 0.9)][_who]
-	var tall: float = [3.1, 4.1, 3.7, 4.4][_who]
-	var foot := _on_back(-0.7, 1.75) - Vector3(0, 0.12, 0)
+	var lean := LEAN[_who]
+	var tall := TALL[_who]
+	var foot := _bush_foot()
 	var small: bool = _fine["shell"][1] < 3
 	var sides := 3 if _who > 0 or small else 6
 	_kind = Kind.BARK
@@ -308,11 +327,8 @@ func _bush() -> void:
 				_i.append_array([before + j, first + j, first + j + 1, before + j, first + j + 1, before + j + 1])
 		before = first
 	_kind = Kind.LEAF
-	var top := foot + Vector3.UP * tall * 0.68 + lean * tall * 0.34
-	var wide := 1.0 if _who == 0 else 1.5
-	for q: Array in [[0.10, 0.12, 0.10, 0.36, 0.20], [0.30, -0.02, 0.36, 0.27, 0.15], [-0.22, 0.02, -0.10, 0.25, 0.15], [-0.02, 0.27, 0.12, 0.22, 0.14], [0.05, -0.08, 0.52, 0.18, 0.11]].slice(0, _fine["leaves"]):
-		var o := top + Vector3(q[0], q[1], q[2]) * tall * wide
-		_ball(o, Basis(Vector3.RIGHT, 0.12), Vector3(q[3], q[4], q[3]) * tall * wide, _fine["leaf"][0], _fine["leaf"][1], TurtlePose.BODY, Vector4(foot.x, foot.y, foot.z, 1.0), 0.06 * tall / 3.0)
+	for ball: Array in leaves(_who).slice(0, _fine["leaves"]):
+		_ball(ball[0], Basis(Vector3.RIGHT, 0.12), ball[1], _fine["leaf"][0], _fine["leaf"][1], TurtlePose.BODY, Vector4(foot.x, foot.y, foot.z, 1.0), 0.06 * tall / 3.0)
 
 
 ## L'herbe rase : quelques touffes dans les joints, là où la terre s'est posée.
@@ -337,4 +353,4 @@ func _grass() -> void:
 			_vertex(root - d.cross(Vector3.UP) * 0.06, Vector3.UP + d * 0.4, Vector3.ZERO, f, 0.0, luck)
 			f.w = 1.0
 			_vertex(root + d * high * 0.75 + Vector3.UP * high, Vector3.UP + d * 0.4, Vector3.ZERO, f, 1.0, luck)
-			_i.append_array([a, a + 1, a + 2])
+			_i.append_array([a, a + 1, a + 2, a, a + 2, a + 1])

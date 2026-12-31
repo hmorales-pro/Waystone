@@ -476,8 +476,11 @@ static func label(text: String, kind: StringName = &"Label", size := 0) -> Label
 	return l
 
 
-## Un nom écrit dans le monde (joueur, base) : comme les textes WORLD.
+## Un nom écrit dans le monde (joueur, base) : comme les textes WORLD, et par-dessus ce que la
+## mer dessine en dernier (l'écume de la tortue-île, les rayons du fond).
 static func world_sign(l: Label3D) -> void:
+	l.render_priority = 3
+	l.outline_render_priority = 2
 	l.font = world_font()
 	l.modulate = CREAM
 	l.outline_modulate = OUTLINE

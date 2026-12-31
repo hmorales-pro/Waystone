@@ -14,6 +14,8 @@ const TIP_AT := Vector3(8.6, 0.76, -2.3)
 const REAR_AT := Vector3(3.3, -0.85, 5.3)
 const TUCK := 6.7 # ce dont la tête rentre
 const STROKE := 4.6 # blocs qu'elle avance d'un battement au suivant
+const QUAY_UP := 0.55 # part du geste où sa nageoire finit de se lever
+const QUAY_WIDE := 0.45 # … et où elle commence à s'ouvrir
 
 var out := 1.0 # la tête et les nageoires, de rentrées à sorties
 var swim := 0.0
@@ -66,6 +68,14 @@ func bones() -> Array[Transform3D]:
 	return b
 
 
+## Un bras tourné de `q`, du côté `s`, ramené à plat pour `up` et en travers d'elle pour `wide`.
+static func _unfold(q: Quaternion, s: float, up: float, wide: float) -> Basis:
+	var arm := q * Vector3(s, 0, 0)
+	var yaw := Vector2(s, 0).angle_to(Vector2(arm.x, -arm.z))
+	var tilt := Quaternion(Vector3.UP, -yaw) * q
+	return Basis(Vector3.UP, yaw * (1.0 - wide)) * Basis(tilt.slerp(Quaternion.IDENTITY, up))
+
+
 func _fin(b: Array[Transform3D], f: int) -> void:
 	var s := f * 2.0 - 1.0
 	var spread := smoothstep(0.45, 1.0, out) * (1.0 - tuck)
@@ -87,11 +97,15 @@ func _fin(b: Array[Transform3D], f: int) -> void:
 	var q := shut.get_rotation_quaternion().slerp(open.get_rotation_quaternion(), spread)
 	var fin := Transform3D(Basis(q).scaled(Vector3.ONE * SMALL), in_at.lerp(at, spread))
 	var bend := Basis(Vector3.UP, -s * lag * spread) * Basis(Vector3.BACK, -s * lag * 0.6 * spread)
-	var k := smoothstep(0.0, 1.0, quay) if signf(side) == s else 0.0
-	if k > 0.0:
-		var flat := Transform3D(Basis(), FIN_AT * Vector3(s, 1, 1))
-		fin = Transform3D(Basis(fin.basis.get_rotation_quaternion().slerp(Quaternion.IDENTITY, k)).scaled(Vector3.ONE * lerpf(SMALL, 1.0, k)), fin.origin.lerp(flat.origin, k))
-		bend = Basis(bend.get_rotation_quaternion().slerp(Quaternion.IDENTITY, k))
+	if signf(side) == s and quay > 0.0:
+		# En quai : elle se lève d'abord, puis s'ouvre et s'étend. Droit au but, son bout
+		# passerait au travers du radeau arrêté contre elle.
+		var up := smoothstep(0.0, QUAY_UP, quay)
+		var wide := smoothstep(QUAY_WIDE, 1.0, quay)
+		var flat := FIN_AT * Vector3(s, 1, 1)
+		var at_ := Vector3(lerpf(fin.origin.x, flat.x, wide), lerpf(fin.origin.y, flat.y, up), lerpf(fin.origin.z, flat.z, wide))
+		fin = Transform3D(_unfold(q, s, up, wide).scaled(Vector3.ONE * lerpf(SMALL, 1.0, wide)), at_)
+		bend = _unfold(bend.get_rotation_quaternion(), s, up, wide)
 	b[FIN + f * 2] = fin
 	b[TIP + f * 2] = fin * Transform3D(bend, (TIP_AT - FIN_AT) * Vector3(s, 1, 1))
 	var kick := swim * 0.22 * sin(t + 1.2 + f * PI) + 0.05 * sin(idle * 0.6 + f)

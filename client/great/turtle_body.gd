@@ -90,6 +90,8 @@ func way_to_quay(local: Vector3, inside := 0.0) -> Vector3:
 	var fin: Array = TurtleRules.solid(moment)[1]
 	var half := Vector2(fin[1].x, fin[1].z) - Vector2.ONE * inside
 	var from := Vector2(local.x - fin[0].x, local.z - fin[0].z)
+	if (from / half).length() <= 1.0:
+		return Vector3.ZERO # aucun reste de calcul : « dessous » se compare à zéro
 	var way := (from / half).limit_length(1.0) * half - from
 	return Vector3(way.x, 0.0, way.y)
 

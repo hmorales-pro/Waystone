@@ -30,7 +30,7 @@ void fragment() {
 	vec2 vers = vec2(dot(vec3(os[b].x, os[b + 1].x, os[b + 2].x), s), dot(vec3(os[b].z, os[b + 1].z, os[b + 2].z), s));
 	float o = (1.0 - smoothstep(-0.5, 0.5, fr_bord(fr_l + vers) + (fin - 0.5) * 0.9)) * allure_soleil.w;
 	o = max(o * 0.60, 0.55 * (1.0 - smoothstep(0.0, 1.4 * fr_taille, d + (touche - 0.5) * 0.6))) * step(-0.6, d);
-	o = max(o, 0.62 * fr_quai(fr_l + vers * 0.4));
+	o = max(o, 0.62 * fr_quai(fr_l + vers * 0.4)) * smoothstep(0.0, 0.3, fr_sort);
 	float jour = 1.0 - allure_heure.z;
 	vec3 lum = peint_ombre.rgb * 0.95 + vec3(1.0, 0.93, 0.80) * 0.56 * jour;
 	float al = max(e * 0.92, o * (1.0 - e));

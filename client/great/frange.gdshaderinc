@@ -7,12 +7,15 @@ uniform float quai = 0.0; // sa nageoire tendue au-dessus de l'eau : le côté, 
 varying vec2 fr_l;
 varying float fr_taille;
 varying flat float fr_un;
+varying flat float fr_sort; // ce qui sort de l'eau : 1 à flot, 0 quand un petit a plongé
 
+// Un petit qui plonge : l'eau se referme sur lui à la surface.
 #define FR_POSER int b_ = int(CUSTOM0.x + 0.5); fr_taille = length(vec3(os[b_ * 3].x, os[b_ * 3 + 1].x, os[b_ * 3 + 2].x)); \
-	fr_l = VERTEX.xz * fr_taille; fr_un = CUSTOM0.x; VERTEX = to_place(VERTEX, vec4(CUSTOM0.x, CUSTOM0.x, 0.0, 0.0)); NORMAL = vec3(0.0, 1.0, 0.0);
+	fr_l = VERTEX.xz * fr_taille; fr_un = CUSTOM0.x; VERTEX = to_place(VERTEX, vec4(CUSTOM0.x, CUSTOM0.x, 0.0, 0.0)); NORMAL = vec3(0.0, 1.0, 0.0); \
+	fr_sort = sqrt(max(1.0 - pow((0.3 - os[b_ * 3 + 1].w / fr_taille) / 2.7, 2.0), 0.0)); VERTEX.y = max(VERTEX.y, 0.005);
 
 float fr_bord(vec2 l) {
-	vec2 h = vec2(5.96, 7.55) * fr_taille;
+	vec2 h = vec2(6.0, 7.6) * fr_taille * max(fr_sort, 0.05);
 	float q = max(length(l / h), 0.001);
 	return (q - 1.0) * length(l) / q;
 }
@@ -38,7 +41,7 @@ float fr_ecume(vec2 l, float d, float t, float fin, float touche, float monte) {
 	// L'eau frémit : des ronds serrés qui partent d'elle.
 	float ronds = sin(d * 5.2 - t * 7.0 + grain * 1.6) * (1.0 - smoothstep(0.5, 5.5, d)) * fremit;
 	e = max(e, 0.75 * smoothstep(0.52, 0.80, ronds + (touche - 0.5) * 0.7));
-	return clamp(e, 0.0, 1.0) * step(-0.6, d);
+	return clamp(e, 0.0, 1.0) * step(-0.6, d) * smoothstep(0.0, 0.3, fr_sort);
 }
 
 // Sous sa nageoire tendue (GreatShape.QUAY), l'eau est à l'ombre : 0 à 1.

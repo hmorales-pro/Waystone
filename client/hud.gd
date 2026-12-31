@@ -630,9 +630,15 @@ static func pistes_for_world(pistes: Array, ws: Waystones, rules: WorldRules = n
 
 ## La piste du moment : une pierre trouvée qui attend passe devant les conseils
 ## du début (ils parleraient d'autre chose, parfois du contraire), sauf celui du
-## soir ; ces conseils finis, relier ses bases ; {} sans.
+## soir ; ces conseils finis, relier ses bases ; {} sans. Sur le dos de la tortue-île, on ne
+## coupe, ni ne pose, ni n'allume rien : de là, on peut encore appeler son radeau.
 func current_piste() -> Dictionary:
 	var guide := _guide_piste()
+	if player != null and is_instance_valid(player) and player.carrier_under() is TurtleBody:
+		var calls: bool = guide.get("done") is Dictionary and guide["done"].get("key") == Journal.SUMMON_RAFT
+		guide = guide if calls else {}
+		_remember_said(guide)
+		return guide
 	if guide.is_empty():
 		guide = Journal.place_piste(journal, _pistes_here(), _piste_place()) if journal != null else {}
 	_remember_said(guide)

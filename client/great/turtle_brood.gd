@@ -11,6 +11,7 @@ const NEST := [[-9.6, 5.6, -0.16], [-4.4, 12.0, 0.22], [-10.9, 12.3, -0.38]]
 ## Place d'un corps, tête et queue comprises : demi-largeur, demi-longueur, à la taille de la mère.
 const ROOM := Vector2(6.4, 9.2)
 const NOSE := 1.4 # de combien son milieu est devant celui du dos
+const TOP := 7.6 # le haut de leur arbre au-dessus de l'eau, à la taille de la mère (testé)
 
 
 ## Leurs places, taille comprise, dans le monde.
@@ -59,6 +60,17 @@ static func apart(a: Transform3D, a_size: float, b: Transform3D, b_size: float) 
 	if way.length() < 0.01:
 		return -1.0
 	return way.length() - _reach(a, way.normalized()) * a_size - _reach(b, -way.normalized()) * b_size
+
+
+## Ce qui le sépare (blocs) d'un rectangle `r` posé en `at`, vus de dessus : un radeau, un
+## nageur ; négatif, l'un est sur l'autre. `small` : sa place, sans échelle.
+static func gap(small: Transform3D, size: float, r: Rect2, at: Transform2D) -> float:
+	var from := small * Vector3(0, 0, -NOSE * size)
+	var near := at * (at.affine_inverse() * Vector2(from.x, from.z)).clamp(r.position, r.end)
+	var way := Vector3(near.x - from.x, 0, near.y - from.z)
+	if way.length() < 0.01:
+		return -ROOM.x * size
+	return way.length() - _reach(small, way.normalized()) * size
 
 
 static func _reach(t: Transform3D, way: Vector3) -> float:
