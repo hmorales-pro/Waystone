@@ -5,6 +5,8 @@ extends "res://tests/turtle_look_tests.gd"
 
 const Tours := preload("res://tools/creatures/tours_tortue.gd")
 const FROM := Vector3(300, WS.SEA_LEVEL, 400)
+## Endormie, tout refus près d'elle dit comment la faire partir.
+const LEAVES := TurtleRules.NEAR + TurtleRules.TOTEM_MORE
 
 
 func run() -> void:
@@ -211,20 +213,20 @@ func _her(awake: float, side := 0, quay := 0.0) -> TurtleMoment:
 func _test_refusals() -> void:
 	var asleep := _her(0.0)
 	var on := Vector3i(FROM)
-	for case: Array in [[Vector3i.ZERO, TurtleRules.WARM], [Vector3i(0, 2, 0), TurtleRules.WARM], [Vector3i(0, -3, 0), TurtleRules.WARM], [Vector3i(0, 3, 0), TurtleRules.NEAR],
-			[Vector3i(0, -4, 0), TurtleRules.NEAR], [Vector3i(20, 0, 0), TurtleRules.NEAR], [Vector3i(20, -5, 0), TurtleRules.NEAR], [Vector3i(0, 40, -20), TurtleRules.NEAR],
-			[Vector3i(24, 0, 24), TurtleRules.NEAR], [Vector3i(26, 0, 0), ""], [Vector3i(0, 0, -25), ""], [Vector3i(0, -10, 0), TurtleRules.NEAR], [Vector3i(0, -11, 0), ""]]:
+	for case: Array in [[Vector3i.ZERO, TurtleRules.WARM], [Vector3i(0, 2, 0), TurtleRules.WARM], [Vector3i(0, -3, 0), TurtleRules.WARM], [Vector3i(0, 3, 0), LEAVES],
+			[Vector3i(0, -4, 0), LEAVES], [Vector3i(20, 0, 0), LEAVES], [Vector3i(20, -5, 0), LEAVES], [Vector3i(0, 40, -20), LEAVES],
+			[Vector3i(24, 0, 24), LEAVES], [Vector3i(26, 0, 0), ""], [Vector3i(0, 0, -25), ""], [Vector3i(0, -10, 0), LEAVES], [Vector3i(0, -11, 0), ""]]:
 		t.check(TurtleRules.place_refusal(asleep, on + case[0]) == case[1], "endormie, à %s : « %s »" % case)
 	var awake := _her(1.0)
 	t.check(TurtleRules.place_refusal(awake, on) == TurtleRules.BACK and TurtleRules.place_refusal(awake, on + Vector3i(20, 0, 0)) == TurtleRules.NEAR_AWAKE, "éveillée, on la nomme")
-	t.check(TurtleRules.place_refusal(_her(0.6), on + Vector3i(20, 0, 0)) == TurtleRules.NEAR and TurtleRules.touch(_her(0.6), true) == TurtleRules.WARM, "pas tant que sa tête sort encore")
+	t.check(TurtleRules.place_refusal(_her(0.6), on + Vector3i(20, 0, 0)) == LEAVES and TurtleRules.touch(_her(0.6), true) == TurtleRules.WARM, "pas tant que sa tête sort encore")
 	t.check(TurtleRules.touch(asleep, false) == TurtleRules.WARM and TurtleRules.touch(awake, false) == TurtleRules.SHELL and TurtleRules.touch(awake, true) == TurtleRules.BACK, "ce qu'on dit à qui la touche")
 	# Sa nageoire ne compte que posée, et de son côté.
 	var fin := on + Vector3i(9, 0, -3)
 	t.check(TurtleRules.place_refusal(_her(1.0, 1, 1.0), fin) == TurtleRules.BACK and TurtleRules.place_refusal(_her(1.0, 1, 0.99), fin) == TurtleRules.NEAR_AWAKE
 		and TurtleRules.place_refusal(_her(1.0, -1, 1.0), fin) == TurtleRules.NEAR_AWAKE, "la nageoire, une fois posée")
 	t.check(TurtleRules.columns(asleep) == Rect2i(276, 376, 49, 49), "le carré où l'on ne pose rien")
-	for said: String in [TurtleRules.WARM, TurtleRules.SHELL, TurtleRules.BACK, TurtleRules.NEAR, TurtleRules.NEAR_AWAKE, TurtleRules.NEAR + TurtleRules.TOTEM_MORE]:
+	for said: String in [TurtleRules.WARM, TurtleRules.SHELL, TurtleRules.BACK, TurtleRules.NEAR_AWAKE, LEAVES]:
 		t.check(GameServer._is_explained(said) and GameServer.is_refusal_text(GameServer.refusal_text(said)), "dit au joueur : « %s »" % GameServer.refusal_text(said))
 
 
@@ -258,7 +260,7 @@ func _test_raft_line() -> void:
 	t.check(wrong == 0 and met > 60 and met < 340, "négative quand ils se croisent, et alors seulement (%d fois sur 400)" % met)
 	# On n'agrandit pas un radeau à travers elle.
 	var close := FROM + Vector3(edge + 1.5 + 0.6, 0, 0)
-	t.check(TurtleRules.raft_refusal(asleep, shape, Vector3i(-1, 0, 1), close, 0.0) == TurtleRules.NEAR and TurtleRules.raft_refusal(asleep, shape, Vector3i(3, 0, 1), close, 0.0) == "", "vers elle non, de l'autre côté oui")
+	t.check(TurtleRules.raft_refusal(asleep, shape, Vector3i(-1, 0, 1), close, 0.0) == LEAVES and TurtleRules.raft_refusal(asleep, shape, Vector3i(3, 0, 1), close, 0.0) == "", "vers elle non, de l'autre côté oui")
 	t.check(TurtleRules.raft_refusal(_her(1.0), shape, Vector3i(-1, 0, 1), FROM + Vector3(13.3, 0, 0), 0.0) == TurtleRules.NEAR_AWAKE, "éveillée, de plus loin")
 	t.check(TurtleRules.raft_refusal(asleep, shape, Vector3i(-1, 0, 1), close + Vector3(1, 0, 0), 0.0) == "" and TurtleRules.raft_refusal(asleep, shape, Vector3i(0, 1, 1), close, 0.0) == "", "un bloc plus loin, ou en hauteur, oui")
 	t.check(TurtleRules.raft_refusal(_her(1.0), shape, Vector3i(3, 0, 1), close, 0.0) == "", "déjà dans son contour : on bâtit du côté libre")

@@ -331,12 +331,35 @@ func _test_summon() -> void:
 			log.take()
 			var word := server.handle_summon_raft(5, p.position + Vector3.FORWARD.rotated(Vector3.UP, yaw) * 6.0, yaw)
 			var told: Array = log.take().filter(func(c: Dictionary) -> bool: return c["method"] == "receive_message").map(func(c: Dictionary) -> String: return c["args"][0])
-			t.check(told == [TurtleKeeper.CALLED_TEXT], "elle l'attend, et rien d'autre ne se dit (%s)" % [told])
+			t.check(told.is_empty() or told == [GameServer.RAFT_FARTHER], "elle ne bouge pas : elle n'a pas à s'arrêter (%s)" % [told])
 			var raft := vm.raft_of_owner(p.key)
 			var gap := vm._island_gap(raft.shape, raft.position, raft.yaw) if raft != null else -INF
 			t.check(word == "" and gap >= WS.RAFT_HULL_MARGIN, "%d blocs, en regardant à %d° : à %.1f bloc d'elle, à %.0f de lui « %s »" % [maxi(cells.size(), 12), look * 45, gap,
 				raft.position.distance_to(p.position) if raft != null else -1.0, word])
-	# Poussé : dit à son propriétaire tout près et à qui est à bord, pas à une passante.
+	# Pendant qu'elle nage, droit devant elle : elle s'arrête pour lui, le pousse un peu, et n'en dit rien.
+	server.journal_keeper.note(p, Journal.GRANDES, GreatBeasts.TURTLE)
+	p.arrived = true
+	vm.rafts.clear()
+	her._called.clear()
+	var keeper := server.great_keeper
+	var here := her.moment().place
+	var yaw := here.basis.get_euler().y
+	her.way = TurtleWay.tour(PackedVector3Array([here.origin, here * Vector3(0, 0, -400)]), TurtleWay.resting(here.origin, yaw, 0.0, 1.0).moment(keeper.clock), keeper.clock)
+	her.way.then(keeper.clock, 1.0, 1.0, 0.0)
+	keeper.clock += 20.0
+	p.position = her.moment().place * Vector3(1, 2.5, 1)
+	p.set_raft_position(WS.ABOARD_TURTLE, Vector3(1, 2.5, 1))
+	server._physics_process(DT)
+	log.take()
+	var word := server.handle_summon_raft(5, p.position + Vector3.FORWARD.rotated(Vector3.UP, yaw) * 6.0, yaw)
+	var from := vm.raft_of_owner(p.key).position
+	for i in 180:
+		server._physics_process(DT)
+	var told: Array = log.take().filter(func(c: Dictionary) -> bool: return c["method"] == "receive_message" and c["peer"] == 5).map(func(c: Dictionary) -> String: return c["args"][0])
+	var moved := vm.raft_of_owner(p.key).position.distance_to(from)
+	t.check(word == "" and moved > 0.05 and told == [TurtleKeeper.CALLED_TEXT], "elle nage, il l'appelle devant elle : écarté de %.2f, et seulement %s" % [moved, told])
+	# Poussé : dit à son propriétaire tout près et à qui est à bord, pas à une passante. Lina ne
+	# sait pas encore qui elle est.
 	var raft := vm.raft_of_owner(p.key)
 	her.way = TurtleWay.resting(her.moment().place.origin, 0.0, 0.0, 1.0)
 	for case: Array in [["la passante", 0, false], ["Lina, à bord", raft.id, true]]:
@@ -351,5 +374,5 @@ func _test_summon() -> void:
 		for c: Dictionary in log.take():
 			if c["method"] == "receive_message" and "pousse" in str(c["args"][0]):
 				said.get_or_add(c["peer"], []).append(c["args"][0])
-		t.check(said.get(5) == ["La tortue-île pousse ton radeau, tout doucement."] and said.get(6, []) == (["La tortue-île pousse ce radeau, tout doucement."] if case[2] else []), "%s : %s" % [case[0], said])
+		t.check(said.get(5) == ["La tortue-île pousse ton radeau, tout doucement."] and said.get(6, []) == (["Quelque chose pousse ce radeau, tout doucement."] if case[2] else []), "%s : %s" % [case[0], said])
 	build._close(server)

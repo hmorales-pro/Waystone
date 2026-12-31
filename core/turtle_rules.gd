@@ -11,7 +11,7 @@ const SHELL := "sa carapace est tiède"
 const BACK := "son dos n'est pas un sol"
 const NEAR := "trop près d'un îlot qui respire"
 const NEAR_AWAKE := "trop près de la tortue-île"
-## À la suite de NEAR, pour un totem, tant qu'elle dort.
+## À la suite de NEAR : elle dort, c'est à lui de la faire partir.
 const TOTEM_MORE := " : monte dessus, il s'en ira"
 const GOING := "{summon_raft} appelle ton radeau quand tu veux. Et si tu sautes à l'eau, elle t'attend."
 
@@ -38,7 +38,7 @@ static func columns(m: TurtleMoment) -> Rect2i:
 static func place_refusal(m: TurtleMoment, cell: Vector3i) -> String:
 	if cell.y < WS.SEA_LEVEL - WS.GREAT_TURTLE_DEPTH or not columns(m).has_point(Vector2i(cell.x, cell.z)):
 		return ""
-	return touch(m, true) if GreatShape.fills(solid(m), m.place, cell) else _near(m)
+	return touch(m, true) if GreatShape.fills(solid(m), m.place, cell) else near(m)
 
 
 ## Ce qu'on dit à qui la touche ; `placing` : il voulait y poser quelque chose.
@@ -48,8 +48,9 @@ static func touch(m: TurtleMoment, placing: bool) -> String:
 	return BACK if placing else SHELL
 
 
-static func _near(m: TurtleMoment) -> String:
-	return NEAR if m.awake < 1.0 else NEAR_AWAKE
+## Ce qu'on dit à qui bâtit trop près d'elle : un bloc, un totem, un pont.
+static func near(m: TurtleMoment) -> String:
+	return NEAR + TOTEM_MORE if m.awake < 1.0 else NEAR_AWAKE
 
 
 ## Place libre (blocs) entre elle, mise en `at`, et un radeau de forme `shape` : la plus grande
@@ -86,4 +87,4 @@ static func raft_refusal(m: TurtleMoment, shape: RaftShape, cell: Vector3i, pos:
 		return ""
 	var line := hull(m)
 	var gap := _gap(line, m.place, box, pos, yaw)
-	return _near(m) if gap < WS.RAFT_HULL_MARGIN and gap < _gap(line, m.place, shape.hull, pos, yaw) else ""
+	return near(m) if gap < WS.RAFT_HULL_MARGIN and gap < _gap(line, m.place, shape.hull, pos, yaw) else ""

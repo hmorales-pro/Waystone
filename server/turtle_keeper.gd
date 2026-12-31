@@ -26,7 +26,8 @@ const TURNS_TEXT := "Le passage est fermé : elle fait demi-tour."
 const BLOCKED_TEXT := "Un radeau lui barre la route : elle fait demi-tour."
 const HELD_TEXT := "Un radeau lui barre la route : elle attend qu'il s'écarte."
 const SHUT_TEXT := "Plus de passage : elle reste ici, et elle attend."
-const WAIT_TEXT := "Elle ralentit, et te tend une nageoire."
+const WAIT_TEXT := "Elle te tend une nageoire, et t'attend."
+const WAITS_TEXT := "Elle attend %s."
 const CALLED_TEXT := "Elle s'arrête, le temps que tu montes à bord."
 const KNOWS_TEXT := "La tortue-île lève la tête : elle te reconnaît."
 const SWIMS_TEXT := "L'îlot s'est mis à nager."
@@ -140,8 +141,7 @@ func tick(delta: float) -> void:
 
 ## Aucune base ne prend les colonnes où elle est.
 func _keep_clear() -> void:
-	keeper._keep_clear(GreatBeasts.TURTLE, TurtleRules.columns(moment()),
-		TurtleRules.NEAR_AWAKE if moment().awake == 1.0 else TurtleRules.NEAR + TurtleRules.TOTEM_MORE)
+	keeper._keep_clear(GreatBeasts.TURTLE, TurtleRules.columns(moment()), TurtleRules.near(moment()))
 
 
 ## La partie se ferme : ce qu'elle cherchait dans un fil s'attend ici.
@@ -172,7 +172,7 @@ func _watch_mood(passed: float) -> void:
 		_alone = 0.0
 		keeper.store_file()
 		return
-	var friends := keeper._near(at, WS.GREAT_TURTLE_KNOWN).filter(_knows)
+	var friends := keeper._near(at, WS.GREAT_TURTLE_KNOWN).filter(knows)
 	if _mood == Mood.ASLEEP and keeper._may_search and not friends.is_empty():
 		_mood = Mood.GREETS
 		_stirred = keeper.clock
@@ -187,7 +187,8 @@ func _is_left() -> bool:
 	return _alone >= WS.GREAT_TURTLE_ALONE
 
 
-static func _knows(p: ServerPlayer) -> bool:
+## A-t-il sa page ? Tant que non, rien de ce qui se dit ne la nomme, ni ne parle d'elle.
+static func knows(p: ServerPlayer) -> bool:
 	return p.journal.has(Journal.GRANDES, GreatBeasts.TURTLE)
 
 
@@ -224,9 +225,9 @@ func _watch_people(passed: float) -> void:
 			_patience[p.key] = _patience.get(p.key, WS.GREAT_TURTLE_STAYS) - passed
 		if _mood == Mood.ASLEEP or not _asks(p, her):
 			_waited.erase(p.key)
-		elif not _waited.has(p.key):
+		else:
 			_waited[p.key] = true
-			if her.swim > 0.0:
+			if her.awake == 1.0:
 				keeper._say(p, WAIT_TEXT)
 	# Qui est loin, ou parti, est oublié ; sa patience ne lui revient que bien plus loin : un
 	# radeau qui l'escorte l'arrêterait à chaque fois qu'il s'écarte.
@@ -255,10 +256,14 @@ func _is_waiting() -> bool:
 	return _on_fin or not _waited.is_empty() or not _called.is_empty()
 
 
-## `p` vient d'appeler son radeau de son dos, et le voilà en `toward` : elle l'attend.
-func wait_for(p: ServerPlayer, toward: Vector3) -> void:
+## `p` vient d'appeler son radeau de son dos, et le voilà en `toward` : elle l'attend. Vrai si
+## elle s'arrête pour cela, et qu'on le lui dit.
+func wait_for(p: ServerPlayer, toward: Vector3) -> bool:
+	var stops := moment().swim > 0.0 and not _called.has(p.key)
 	_called[p.key] = [keeper.clock + WS.GREAT_TURTLE_CALLED, toward]
-	keeper._say(p, CALLED_TEXT, false)
+	if stops:
+		keeper._say(p, CALLED_TEXT, false)
+	return stops
 
 
 ## De quel côté tendre sa nageoire : vers le plus proche de ceux qu'elle attend, sinon vers le
@@ -428,13 +433,17 @@ func _tell_people(passed: float) -> void:
 	if _mood == Mood.AWAKE:
 		for p in keeper._near(m.place.origin, WS.GREAT_TURTLE_WITH):
 			if p.raft_id != WS.ABOARD_TURTLE:
-				if m.swim > 0.0 and not _knows(p):
+				if m.swim > 0.0 and not knows(p):
 					keeper._say(p, SWIMS_TEXT)
 				continue
-			if not _knows(p):
+			if not knows(p):
 				_show_head(p, m, passed)
-			if m.swim > 0.0:
+			elif m.swim > 0.0:
 				keeper._say(p, TurtleRules.GOING)
+			elif why_still() == Still.WAITS:
+				for other in keeper._near(m.place.origin, WS.GREAT_TURTLE_FORGETS):
+					if _waited.has(other.key) and other.raft_id != WS.ABOARD_TURTLE:
+						keeper._say(p, WAITS_TEXT % other.nickname)
 			if why_still() == Still.SHUT and not _told_shut.has(p.key):
 				_told_shut[p.key] = true
 				keeper._say(p, SHUT_TEXT, false)
@@ -457,7 +466,7 @@ func _show_head(p: ServerPlayer, m: TurtleMoment, passed: float) -> void:
 ## Sur un radeau, le large déjà à son carnet, et rien d'elle : on raconte où elle est, une fois
 ## pour toutes.
 func _hint(p: ServerPlayer) -> void:
-	if p.arrived and p.raft_id > 0 and not p.great.has("islet") and not _knows(p) and p.journal.has(Journal.CONTREES, Journal.REGION_OPEN_SEA):
+	if p.arrived and p.raft_id > 0 and not p.great.has("islet") and not knows(p) and p.journal.has(Journal.CONTREES, Journal.REGION_OPEN_SEA):
 		p.great["islet"] = true
 		var at := moment().place.origin
 		keeper._say(p, CarnetContent.turtle_line(CarnetContent.FIELD_HINT, GreatSites.side_of(Vector2(at.x, at.z))), false)

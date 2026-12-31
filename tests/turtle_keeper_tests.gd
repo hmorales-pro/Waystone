@@ -8,6 +8,9 @@ const ON_FIN := Vector3(9, 1.2, -2.3)
 const Shapes := preload("res://tests/vehicle_tests.gd")
 const ENTRY := {"mooring": [200, 210], "met": false, "along": 0.0, "way": 1, "robe": "verte"}
 
+## Ce qu'elle dit à qui elle attend.
+const WAITING := "Elle te tend une nageoire, et t'attend."
+
 
 func run() -> void:
 	t._test("tortue-île : à son mouillage, elle dort", _test_moored)
@@ -18,6 +21,7 @@ func run() -> void:
 	t._test("tortue-île : sa page, à qui voit sa tête", _test_her_page)
 	t._test("tortue-île : elle part, et se rendort sans personne", _test_leaves)
 	t._test("tortue-île : qui elle attend", _test_waits)
+	t._test("tortue-île : deux qui l'abordent ensemble", _test_together)
 	t._test("tortue-île : sa patience", _test_patience)
 	t._test("tortue-île : sa nageoire ne se dérobe pas", _test_fin)
 	t._test("tortue-île : elle reconnaît qui la connaît", _test_greets)
@@ -97,7 +101,7 @@ func _test_near() -> void:
 	var keeper: GreatKeeper = await _open_with(ENTRY)
 	var server: GameServer = t._ws_server
 	var on := Vector3i(200, WS.SEA_LEVEL, 210)
-	t.check(keeper.place_refusal(on) == TurtleRules.WARM and keeper.place_refusal(on + Vector3i(20, -5, 0)) == TurtleRules.NEAR and keeper.place_refusal(on + Vector3i(26, 0, 0)) == "", "poser : ni en elle, ni autour")
+	t.check(keeper.place_refusal(on) == TurtleRules.WARM and keeper.place_refusal(on + Vector3i(20, -5, 0)) == TurtleRules.NEAR + TurtleRules.TOTEM_MORE and keeper.place_refusal(on + Vector3i(26, 0, 0)) == "", "poser : ni en elle, ni autour")
 	t.check(keeper.build_refusal(on) == "" and keeper.build_refusal(on + Vector3i(20, -5, 0)) == "", "prendre : partout")
 	await _laid(keeper)
 	var nest := Vector3i(keeper.nest.place.origin.floor())
@@ -381,7 +385,7 @@ func _test_waits() -> void:
 		_live(server, 13.0, Callable(), func() -> void: p.position = her.moment().place * local)
 		t.check((her.why_still() == TurtleKeeper.Still.WAITS) == c[4], "%s : %s" % [c[0], "elle l'attend" if c[4] else "elle passe"])
 		if c[4]:
-			t.check(_live(server, 8.0, func() -> bool: return her.moment().quay == 1.0) and her.moment().side == 1 and _told(server, p.peer_id).count(TurtleKeeper.WAIT_TEXT) == 1, "arrêtée, une nageoire de son côté : « %s »" % TurtleKeeper.WAIT_TEXT)
+			t.check(_live(server, 8.0, func() -> bool: return her.moment().quay == 1.0) and her.moment().side == 1 and _told(server, p.peer_id).count(WAITING) == 1, "arrêtée, une nageoire de son côté : « %s »" % WAITING)
 			t.check(keeper.doing[GreatBeasts.TURTLE]["activity"] == GreatRoute.Activity.WELCOMING, "et tous le savent")
 			# Il s'éloigne : elle l'attend jusqu'à 48 blocs.
 			_put(server, p, _swim(47.0))
@@ -411,7 +415,9 @@ func _test_waits() -> void:
 	var rider: ServerPlayer = server.players[20]
 	her.wait_for(rider, her.moment().place * Vector3(-16, 0, 0))
 	t.check(_live(server, 16.0, func() -> bool: return her.moment().quay == 1.0) and her.moment().side == -1 and _told(server, 20).has(TurtleKeeper.CALLED_TEXT), "« %s »" % TurtleKeeper.CALLED_TEXT)
-	_live(server, WS.GREAT_TURTLE_CALLED - 10.0, func() -> bool: return her.why_still() == TurtleKeeper.Still.NO)
+	her.wait_for(rider, her.moment().place * Vector3(-16, 0, 0))
+	t.check(_told(server, 20).count(TurtleKeeper.CALLED_TEXT) == 1, "rappelé pendant qu'elle attend : elle ne le redit pas")
+	_live(server, WS.GREAT_TURTLE_CALLED, func() -> bool: return her.why_still() == TurtleKeeper.Still.NO)
 	t.check(her.why_still() == TurtleKeeper.Still.NO, "trente secondes au plus")
 	_live(server, 200.0, func() -> bool: return her.moment().swim == 1.0)
 	her.wait_for(rider, her.moment().place * Vector3(-16, 0, 0))
@@ -420,6 +426,46 @@ func _test_waits() -> void:
 	rider.raft_id = 7
 	_live(server, 0.5)
 	t.check(her.why_still() == TurtleKeeper.Still.NO, "à son bord : il s'en va, elle ne l'attend pas")
+	_close(server)
+	t._cleanup_test_world()
+
+
+## L'un monte, l'autre reste à l'eau : chacun sait ce qu'elle fait, sans qu'on la nomme trop tôt.
+func _test_together() -> void:
+	var knows := func(p: ServerPlayer) -> bool: return p.journal.has(Journal.GRANDES, GreatBeasts.TURTLE)
+	var server := await _her_server()
+	var her := server.great_keeper.turtle
+	var up := _someone(server, 20, ON, true)
+	var swims := _someone(server, 21, _swim(12.0))
+	var each := func() -> void: # il lui tourne le dos : sa page tarde
+		var to := her.moment().place * GreatShape.face() - up.eye_position()
+		up.yaw = atan2(-to.x, -to.z) + PI
+		_put(server, swims, _swim(12.0))
+	_live(server, 60.0, func() -> bool: return her.moment().awake > 0.95, each)
+	t.check(_told(server, 21).is_empty(), "sa tête sort : rien ne se dit encore à qui est à l'eau")
+	_live(server, 6.0, Callable(), each)
+	t.check(her.moment().quay == 1.0 and _told(server, 21) == [WAITING], "à l'arrêt aussi : « %s »" % [_told(server, 21)])
+	t.check(not knows.call(up) and not _told(server, 20).has("Elle attend Ana21."), "qui est sur elle ne la connaît pas encore : rien")
+	_live(server, WS.GREAT_TURTLE_LOOK, Callable(), each)
+	t.check(knows.call(up) and _told(server, 20).count("Elle attend Ana21.") == 1, "puis il sait pourquoi elle ne part pas (%s)" % [_told(server, 20)])
+	server.journal_keeper.note(swims, Journal.GRANDES, GreatBeasts.TURTLE)
+	_put(server, swims, ON, true)
+	server.great_keeper._said.clear()
+	t.check(_live(server, 20.0, func() -> bool: return her.moment().swim > 0.0) and [20, 21].map(func(id: int) -> int: return _told(server, id).count("Elle attend Ana21.")) == [1, 0], "monté, il n'est plus attendu, et personne ne le dit")
+	_close(server)
+	# Seul, et sans la regarder : elle nage déjà, « elle t'attend » vient après sa page.
+	server = await _her_server()
+	her = server.great_keeper.turtle
+	up = _someone(server, 20, ON, true)
+	var early := [0, 0]
+	_live(server, 60.0, Callable(), func() -> void:
+		var to := her.moment().place * GreatShape.face() - up.eye_position()
+		up.yaw = atan2(-to.x, -to.z) + PI
+		if not knows.call(up):
+			early[0] += int(_told(server, 20).has(TurtleRules.GOING))
+			early[1] += int(her.moment().swim > 0.0))
+	t.check(early[1] > 0 and early[0] == 0, "elle nage depuis %.1f s et il ne sait pas qui elle est : rien d'elle ne se dit" % (early[1] * WS.GREAT_CHECK))
+	t.check(_told(server, 20).count(TurtleRules.GOING) == 1, "sa page venue : « %s »" % TurtleRules.GOING)
 	_close(server)
 	t._cleanup_test_world()
 

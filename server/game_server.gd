@@ -719,16 +719,15 @@ const PUSHED_TEXT := "%s pousse %s radeau, tout doucement."
 
 
 ## La tortue-île écarte un radeau de sa route : à qui est à bord, et à son propriétaire s'il est
-## assez près pour le voir. Tant que sa tête n'est pas sortie, on ne la nomme pas.
+## assez près pour le voir. Elle ne se nomme qu'à qui la connaît.
 func _tell_pushed() -> void:
 	for raft_id in vehicles.pushed:
 		var raft := vehicles.get_raft(raft_id)
-		var who := "La tortue-île" if _turtle() != null and _turtle().moment().awake == 1.0 else "Quelque chose"
 		for id: int in players:
 			var p: ServerPlayer = players[id]
 			var own := p.key == raft.owner_key
 			if p.raft_id == raft_id or own and p.position.distance_to(raft.position) <= WS.GREAT_TURTLE_FORGETS:
-				game.receive_message.rpc_id(id, PUSHED_TEXT % [who, "ton" if own else "ce"])
+				game.receive_message.rpc_id(id, PUSHED_TEXT % ["La tortue-île" if TurtleKeeper.knows(p) else "Quelque chose", "ton" if own else "ce"])
 	vehicles.pushed.clear()
 
 
@@ -940,8 +939,10 @@ func handle_summon_raft(peer_id: int, point: Vector3, yaw: float) -> String:
 	if result[0] != "":
 		return _raft_refusal(peer_id, result[0])
 	var raft: VehicleManager.RaftData = result[1]
-	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null: # jamais sur elle : elle l'attend, qu'il le rejoigne
-		_turtle().wait_for(p, raft.position)
+	# De son dos, jamais là où il vise : si elle s'arrête pour qu'il le rejoigne, cela suffit, même
+	# si elle le pousse un peu en s'arrêtant.
+	if p.raft_id == WS.ABOARD_TURTLE and _turtle() != null and _turtle().wait_for(p, raft.position):
+		raft.nudged = true
 	elif result[2]:
 		game.receive_message.rpc_id(peer_id, RAFT_FARTHER)
 	# Le propriétaire rappelle son radeau : celui qui était à la barre la perd.
