@@ -12,6 +12,7 @@ func run() -> void:
 	t._test("tortue-île : ses petits, jamais l'un dans l'autre", _test_brood)
 	t._test("tortue-île : ses petits s'écartent", _test_shy)
 	t._test("tortue-île : ses petits ne reculent pas quand elle part", _test_departure)
+	t._test("tortue-île : posée ailleurs d'un coup, ses petits avec elle", _test_set_down)
 	t._test("tortue-île : un petit passe sous qui lui vient dessus", _test_dive)
 	t._test("tortue-île : elle regarde qui est sur son dos", _test_look_back)
 	t._test("tortue-île : sa nageoire passe au-dessus des planches", _test_fin_over)
@@ -274,6 +275,29 @@ func _test_shy() -> void:
 	a.free()
 
 
+## Posée ailleurs d'un coup, et tournée : ses petits restent autour d'elle, là où ils étaient. Au
+## repos : leurs places ne tiennent alors qu'à la sienne, sans sillage que l'essai laisserait
+## derrière.
+func _test_set_down() -> void:
+	for moved: Transform3D in [Transform3D(Basis(Vector3.UP, 1.0), Vector3(12, 0, -9)), Transform3D(Basis(Vector3.UP, PI), Vector3(3, 0, 2))]:
+		var a := _actor()
+		a.me.global_position = Vector3(300, WS.SEA_LEVEL, 450)
+		var m := TurtleWay.resting(Vector3(300, WS.SEA_LEVEL, 400), 0.4, 0.0, 1.0).moment(0.0)
+		a.play(m, 0.0, 0.05)
+		a.play(m, 0.05, 0.05)
+		var shape: Array = a.brood.map(func(b: Transform3D) -> Vector3: return m.place.affine_inverse() * b.origin)
+		var was := m.place
+		m.place = Transform3D(moved.basis * was.basis, was.origin + moved.origin)
+		a.follow_set_down(m.place * was.affine_inverse())
+		a.play(m, 0.1, 0.05)
+		var off := 0.0
+		for i in 3:
+			off = maxf(off, (m.place.affine_inverse() * a.brood[i].origin).distance_to(shape[i]))
+		t.check(off < 0.2, "posée %.0f blocs plus loin : ses petits à %.2f de leur place" % [moved.origin.length(), off])
+		a.me.free()
+		a.free()
+
+
 ## Elle pivote, puis part : ils attendent leur tour, et la file se fait en avançant.
 func _test_departure() -> void:
 	for turn: float in [0.0, 1.2, -1.2]:
@@ -301,12 +325,6 @@ func _test_departure() -> void:
 		var late := 0.0
 		for i in 3:
 			late = maxf(late, a.brood[i].origin.distance_to(TurtleBrood.places(m)[i].origin))
-		var there := Transform3D(Basis(), Vector3(6, 0, -5))
-		var shape := m.place.affine_inverse() * a.brood[2]
-		m.place = there * m.place
-		a.follow_set_down(there)
-		a.play(m, clock, 0.05)
-		t.check((m.place.affine_inverse() * a.brood[2]).origin.distance_to(shape.origin) < 0.5, "posée ailleurs d'un coup : ses petits aussi")
 		t.check(back.max() < 1.5 and fast < 0.9, "tournée de %.1f : reculés de %.1f, %.1f et %.1f blocs, à %.2f blocs/s au plus" % [turn, back[0], back[1], back[2], fast])
 		t.check(late < 0.5 and worst > -0.4, "et les voilà en file (à %.2f de leur place ; jamais l'un dans l'autre : %.2f)" % [late, worst])
 		a.me.free()
