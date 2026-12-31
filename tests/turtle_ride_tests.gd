@@ -292,6 +292,11 @@ func _climb(m: Dos.Mesures, sides: Array) -> void:
 	m.press([])
 	await m.pas(90)
 	t.check(m.player.carrier_under() == m.body and m.player.is_on_floor() and m.local().y > 0.5, "pris dessous, d'un appui sur Espace, elle le soulève (%s)" % m.local())
+	var stuck := 0 # où que l'on soit dessous
+	for i in 200:
+		m.player.global_position = m.body.global_transform * Vector3(6.2 + 0.03 * i, -WS.SWIM_FLOAT, -2.3 + 0.7 * sin(i * 0.7))
+		stuck += int(m.player._find_ledge(Vector3.ZERO) == null)
+	t.check(stuck == 0, "deux cents places sous elle : %d d'où Espace ne fait rien" % stuck)
 
 
 ## La caméra de dos : ni dans un petit, ni derrière une tête ; la visée, elle, n'en sait rien.
