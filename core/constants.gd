@@ -3266,11 +3266,13 @@ const GREAT_TURTLE_ALONE := 20.0
 const GREAT_TURTLE_PLAN := 300.0
 const GREAT_TURTLE_KNOWN := 48.0
 ## Secondes : l'eau frémit puis la tête sort ; sa page vient, même à qui n'a pas regardé la
-## tête ; de l'arrêt à pleine allure ; sa nageoire sort ou rentre.
+## tête ; de l'arrêt à pleine allure ; sa nageoire sort ou rentre. Posée, elle porte encore,
+## quand elle rentre, jusqu'à cette part de sa course.
 const GREAT_TURTLE_HEAD := 9.0
 const GREAT_TURTLE_LOOK := 20.0
 const GREAT_TURTLE_PACE := 8.0
 const GREAT_TURTLE_QUAY := 4.0
+const GREAT_TURTLE_BEARS := 0.5
 ## Blocs pour voir un radeau, le dire, s'arrêter, et un demi de marge.
 const GREAT_TURTLE_BRAKE := 6.0
 ## Elle attend qui est à NEAR blocs, pas dessus, jusqu'à ce qu'il soit à FORGETS ; STAYS

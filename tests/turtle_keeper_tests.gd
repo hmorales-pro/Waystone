@@ -484,8 +484,28 @@ func _test_fin() -> void:
 	_put(server, other, _swim(300.0))
 	_live(server, 10.0)
 	t.check(her.moment().quay == 1.0 and her.why_still() == TurtleKeeper.Still.WAITS, "qui y redescend n'est pas mis à l'eau")
+	# Arrêté à la racine de sa nageoire, au-dessus de la carapace : c'est encore elle qui le porte.
+	for x: float in [5.2, 5.7, 6.1, 9.0]:
+		_put(server, p, Vector3(x, GreatShape.top(GreatShape.fin(1), x, ON_FIN.z), ON_FIN.z), true)
+		_live(server, 10.0)
+		t.check(her.moment().quay == 1.0, "arrêté à sa racine (%.1f) : elle la lui laisse" % x)
 	_put(server, p, ON, true)
 	t.check(_live(server, 20.0, func() -> bool: return her.moment().swim > 0.0), "remonté : elle repart")
+	# Il y redescend juste quand elle la rentre : elle le porte encore, et la retend.
+	for after: float in [0.25, 1.0, 1.5]:
+		_live(server, 60.0, func() -> bool: return her.moment().swim == 1.0)
+		_live(server, 30.0, func() -> bool: return her.moment().quay == 1.0, func() -> void: _put(server, other, _swim(12.0)))
+		_put(server, other, _swim(300.0))
+		_live(server, 5.0, func() -> bool: return her._aims()[2] == 0.0)
+		_live(server, after)
+		_put(server, p, ON_FIN, true)
+		var held := [true, 1.0]
+		_live(server, 6.0, Callable(), func() -> void:
+			held[0] = held[0] and TurtleRules.solid(her.moment()).size() > 1
+			held[1] = minf(held[1], her.moment().quay))
+		t.check(held[0] and held[1] < 1.0 and her.moment().quay == 1.0, "%.2f s après l'ordre : il y tient, elle la retend (au plus bas %.2f)" % [after, held[1]])
+		_put(server, p, ON, true)
+		_live(server, 20.0, func() -> bool: return her.moment().swim > 0.0)
 	_close(server)
 	t._cleanup_test_world()
 

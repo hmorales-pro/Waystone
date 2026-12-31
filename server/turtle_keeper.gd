@@ -194,13 +194,15 @@ static func _knows(p: ServerPlayer) -> bool:
 func _watch_people(passed: float) -> void:
 	var her := moment()
 	var waits := why_still() == Still.WAITS and her.swim == 0.0
+	var shell := GreatShape.turtle(0)
 	var here := {}
 	_on_fin = false
 	for p in keeper._near(her.place.origin, WS.GREAT_TURTLE_FORGETS):
 		here[p.key] = true
 		if p.raft_id == WS.ABOARD_TURTLE:
 			_leaves.erase(p.key)
-			if GreatShape.carries(GreatShape.turtle(0), p.raft_local, INF):
+			var at := p.raft_local # à sa racine, la nageoire passe au-dessus de la carapace
+			if GreatShape.carries(shell, at, INF) and GreatShape.top(TurtleRules.solid(her), at.x, at.z) <= GreatShape.top(shell, at.x, at.z):
 				_rides[p.key] = _rides.get(p.key, 0.0) + passed
 				if _rides[p.key] >= WS.GREAT_TURTLE_SURE:
 					_waited.erase(p.key)
@@ -343,7 +345,7 @@ func _follow_found() -> void:
 
 ## Ce qui est prévu pour elle : [nage, éveil, quai].
 func _aims() -> PackedFloat64Array:
-	return way.start.slice(2) if way.beats.is_empty() else way.beats[-1].slice(1)
+	return way.start.slice(2, 5) if way.beats.is_empty() else way.beats[-1].slice(1)
 
 
 func _wants() -> PackedFloat64Array:

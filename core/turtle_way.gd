@@ -13,8 +13,9 @@ extends RefCounted
 var points := PackedVector3Array()
 ## Son pivot : [heure, cap d'avant, cap d'après]. Au repos, les deux caps sont les mêmes.
 var turn := PackedFloat64Array()
-## Son état à une heure : [heure, blocs parcourus depuis toujours, nage, éveil, quai].
-var start := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0])
+## Son état à une heure : [heure, blocs parcourus depuis toujours, nage, éveil, quai, la
+## nageoire porte (1) ou non (0)].
+var start := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 ## Blocs parcourus au premier point.
 var begins := 0.0
 ## À partir de quelle heure elle va vers quoi : [heure, nage, éveil, quai]. Le quai est de -1
@@ -29,7 +30,7 @@ static func resting(at: Vector3, yaw: float, way := 0.0, awake := 0.0) -> Turtle
 	var w := TurtleWay.new()
 	w.points = PackedVector3Array([at])
 	w.turn = PackedFloat64Array([0.0, yaw, yaw])
-	w.start = PackedFloat64Array([0.0, way, 0.0, awake, 0.0])
+	w.start = PackedFloat64Array([0.0, way, 0.0, awake, 0.0, 0.0])
 	w.begins = way
 	return w
 
@@ -40,7 +41,7 @@ static func resting(at: Vector3, yaw: float, way := 0.0, awake := 0.0) -> Turtle
 static func tour(p_points: PackedVector3Array, from: TurtleMoment, clock: float) -> TurtleWay:
 	var w := TurtleWay.new()
 	w.points = p_points
-	w.start = PackedFloat64Array([clock, from.way, 0.0, from.awake, from.side * from.quay])
+	w.start = PackedFloat64Array([clock, from.way, 0.0, from.awake, from.side * from.quay, float(from.bears)])
 	w.begins = from.way
 	w.turn = PackedFloat64Array([clock, from.place.basis.get_euler().y, w._line().place(0.0)[1]])
 	return w
@@ -64,6 +65,7 @@ func moment(clock: float) -> TurtleMoment:
 	m.awake = s[3]
 	m.side = int(signf(s[4]))
 	m.quay = absf(s[4])
+	m.bears = s[5] == 1.0
 	var d := m.way - begins
 	var here := _at(d)
 	var yaw: float = here[1]
@@ -137,7 +139,7 @@ static func from_network(v: Variant) -> TurtleWay:
 	w.turn = v["turn"]
 	w.start = v["start"]
 	var from: Variant = v.get("begins")
-	if not from is float or not is_finite(from) or not w.turn.size() in [0, 3] or w.start.size() != 5 or not _are_shares(w.start, 2):
+	if not from is float or not is_finite(from) or not w.turn.size() in [0, 3] or w.start.size() != 6 or not _are_shares(w.start, 2) or not w.start[5] in [0.0, 1.0]:
 		return null
 	w.begins = from
 	var flat: PackedFloat64Array = v["beats"]
@@ -189,6 +191,8 @@ static func _run(s: PackedFloat64Array, to: float, swim: float, awake: float, qu
 	var dt := to - s[0]
 	var ramp := minf(absf(swim - s[2]) * WS.GREAT_TURTLE_PACE, dt)
 	var after := move_toward(s[2], swim, dt / WS.GREAT_TURTLE_PACE)
+	var fin := move_toward(s[4], quay, dt / WS.GREAT_TURTLE_QUAY)
+	var bears := 1.0 if absf(fin) == 1.0 else s[5] if fin * signf(s[4]) >= WS.GREAT_TURTLE_BEARS else 0.0
 	var blocks := (s[2] + after) * 0.5 * ramp + after * (dt - ramp)
 	return PackedFloat64Array([to, s[1] + blocks * GreatBeasts.beast(GreatBeasts.TURTLE)["speed"], after,
-		move_toward(s[3], awake, dt / WS.GREAT_TURTLE_HEAD), move_toward(s[4], quay, dt / WS.GREAT_TURTLE_QUAY)])
+		move_toward(s[3], awake, dt / WS.GREAT_TURTLE_HEAD), fin, bears])

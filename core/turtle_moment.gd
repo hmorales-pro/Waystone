@@ -11,8 +11,11 @@ var awake := 0.0
 var swim := 0.0
 ## Blocs parcourus depuis toujours : ce qui bat la mesure de ses nageoires.
 var way := 0.0
-## Nageoire tendue en quai : -1 la gauche (-x), 1 la droite, 0 aucune ; et combien (1 : posée, elle porte).
+## Nageoire tendue en quai : -1 la gauche (-x), 1 la droite, 0 aucune ; et combien (1 : posée).
 var side := 0
 var quay := 0.0
+## Elle porte : une fois posée, puis tant qu'elle n'est pas rentrée de moitié. Qui y redescend
+## quand elle commence à peine à la rentrer n'est pas mis à l'eau : elle la retend sous lui.
+var bears := false
 ## (blocs derrière elle) -> [Vector3, cap] : par où elle est passée. Vide : elle n'a pas bougé.
 var trail := Callable()

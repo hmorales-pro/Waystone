@@ -12,6 +12,7 @@ func run() -> void:
 	t._test("tortue-île : sa route, rien ne saute", _test_way_smooth)
 	t._test("tortue-île : sa route, changer d'allure et oublier", _test_way_then)
 	t._test("tortue-île : sa route, par où elle est passée et où elle va", _test_way_places)
+	t._test("tortue-île : sa route, sa nageoire porte tant qu'on la voit en place", _test_way_fin)
 	t._test("tortue-île : sa route, chez les autres", _test_way_network)
 	t._test("tortue-île : ce qui ne se pose pas près d'elle", _test_refusals)
 	t._test("tortue-île : son contour, pour les radeaux", _test_raft_line)
@@ -141,6 +142,27 @@ func _test_way_places() -> void:
 		and absf(angle_difference(tour.moment(tour.turned_at()).place.basis.get_euler().y, want)) < 0.001 and tour.moment(60.0).awake == 1.0, "elle tourne du plus court côté, tête dehors")
 
 
+## Posée, elle porte ; rentrée, jusqu'à mi-course ; retendue avant, elle n'a pas cessé.
+func _test_way_fin() -> void:
+	var w := TurtleWay.resting(FROM, 1.0, 0.0, 1.0)
+	w.then(10.0, 0, 1, -1)
+	w.then(20.0, 0, 1, 0)
+	var bears := func(clock: float) -> bool: return TurtleRules.solid(w.moment(clock)).size() > 1
+	for case: Array in [[12.5, false], [13.9, false], [14.0, true], [20.4, true], [21.9, true], [22.1, false], [24.0, false]]:
+		t.check(bears.call(case[0]) == case[1], "à %.1f, quai %.2f : %s" % [case[0], w.moment(case[0]).quay, "elle porte" if case[1] else "elle ne porte pas"])
+	w.then(21.5, 0, 1, -1)
+	t.check([21.5, 22.0, 23.0, 30.0].all(bears) and w.moment(21.5).quay < 0.7, "retendue à temps : elle n'a jamais cessé de porter")
+	w.then(40.0, 0, 1, 0)
+	w.then(42.5, 0, 1, -1)
+	t.check(not [42.1, 42.5, 43.5, 44.7].any(bears) and bears.call(45.1), "retendue trop tard : de nouveau une fois posée")
+	# La même réponse repliée, et chez les autres.
+	for at: float in [12.0, 14.5, 21.0, 22.0, 23.0, 43.0]:
+		var b := TurtleWay.from_network(bytes_to_var(var_to_bytes(w.to_network())))
+		b.fold(at + WS.GREAT_TURTLE_PAST)
+		var wrong := range(0, 200).filter(func(i: int) -> bool: return (TurtleRules.solid(b.moment(at + i * 0.17)).size() > 1) != bears.call(at + i * 0.17))
+		t.check(TurtleWay.from_network(b.to_network()) != null and wrong.is_empty(), "repliée à %.1f : pareil (%s)" % [at, wrong])
+
+
 func _test_way_network() -> void:
 	var w := _journey()
 	var b := TurtleWay.from_network(bytes_to_var(var_to_bytes(w.to_network())))
@@ -165,7 +187,8 @@ func _test_way_network() -> void:
 		many.append_array([200.0 + i, 1.0, 1.0, 0.0])
 	var bad: Array = [["points", []], ["points", PackedVector3Array()], ["points", PackedVector3Array([Vector3(NAN, 0, 0)])],
 		["points", PackedVector3Array([FROM, FROM + Vector3(0.1, 0, 0)])], ["turn", PackedFloat64Array([1.0, 2.0])], ["turn", null],
-		["start", PackedFloat64Array([0.0, 0.0, 2.0, 0.0, 0.0])], ["start", PackedFloat64Array([INF, 0.0, 0.0, 0.0, 0.0])], ["start", PackedFloat64Array()],
+		["start", PackedFloat64Array([0.0, 0.0, 2.0, 0.0, 0.0, 0.0])], ["start", PackedFloat64Array([INF, 0.0, 0.0, 0.0, 0.0, 0.0])], ["start", PackedFloat64Array()],
+		["start", PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.5])],
 		["begins", NAN], ["beats", PackedFloat64Array([1.0, 1.0, 1.0])], ["beats", PackedFloat64Array([1.0, 1.0, 1.0, -1.5])],
 		["beats", PackedFloat64Array([9.0, 1.0, 1.0, 0.0, 8.0, 1.0, 1.0, 0.0])], ["beats", many]]
 	for change: Array in bad:
@@ -181,6 +204,7 @@ func _her(awake: float, side := 0, quay := 0.0) -> TurtleMoment:
 	m.awake = awake
 	m.side = side
 	m.quay = quay
+	m.bears = quay == 1.0
 	return m
 
 

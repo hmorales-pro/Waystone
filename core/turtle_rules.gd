@@ -16,9 +16,9 @@ const TOTEM_MORE := " : monte dessus, il s'en ira"
 const GOING := "{summon_raft} appelle ton radeau quand tu veux. Et si tu sautes à l'eau, elle t'attend."
 
 
-## Ce qui porte et arrête : sa nageoire ne compte que posée.
+## Ce qui porte et arrête : sa nageoire ne compte que lorsqu'elle porte.
 static func solid(m: TurtleMoment) -> Array:
-	return GreatShape.turtle(m.side if m.quay == 1.0 else 0)
+	return GreatShape.turtle(m.side if m.bears else 0)
 
 
 ## Là où aucun radeau n'entre, dans son repère, vu de dessus et convexe : sa carapace tant
