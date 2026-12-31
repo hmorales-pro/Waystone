@@ -55,8 +55,8 @@ var _velocity := Vector3.ZERO
 var _clock := 0.0
 var _samples: Array = []
 var _repeated := false
-## Radeau qui le porte (passager) : position visée et affichée dans son repère.
-var _carrier: Raft
+## Radeau, ou tortue-île, qui le porte (passager) : position visée et affichée dans son repère.
+var _carrier: MobileStructure
 var _local_target := Vector3.ZERO
 var _local_pos := Vector3.ZERO
 ## Radeau à sa barre : dernier cap vu, virage lissé.
@@ -178,20 +178,24 @@ func bed() -> Variant:
 	if avatar.current_loop_emote() != WS.REST_EMOTE:
 		return null
 	if is_instance_valid(_carrier):
-		var aboard: Variant = _carrier.shape.bed_under(_local_target)
-		return [_carrier.raft_id, aboard] if aboard != null else null
+		var aboard: Variant = _carrier.bed_under(_local_target)
+		return [_carrier.carrier_id(), aboard] if aboard != null else null
 	var ashore: Variant = Bed.under(_target_position, world.get_block) if world != null else null
 	return [Bed.ASHORE, ashore] if ashore != null else null
 
 
-## Radeau affiché à bord duquel l'état `state` le place (6e et 7e valeurs,
+## Radeau affiché, ou tortue-île, à bord duquel l'état `state` le place (6e et 7e valeurs,
 ## vérifiées), ou null.
-func _carrier_of(state: Array) -> Raft:
+func _carrier_of(state: Array) -> MobileStructure:
 	if state.size() < 7 or not state[5] is int or not state[6] is Vector3:
 		return null
 	var id: int = state[5]
-	var raft: Raft = rafts.get(id) if id != 0 else null
-	return raft if is_instance_valid(raft) and raft.carries(state[6]) else null
+	var by: MobileStructure = rafts.get(id) if id > 0 else null
+	if id == WS.ABOARD_TURTLE and great_field != null:
+		by = great_field.turtle
+		# Sa nageoire peut n'être plus posée ici, ou pas encore : il est quand même du voyage.
+		return by if is_instance_valid(by) else null
+	return by if is_instance_valid(by) and by.carries(state[6]) else null
 
 
 func _add_sample(p: Vector3) -> void:
@@ -291,7 +295,7 @@ func is_in_water() -> bool:
 	return _water
 
 
-func get_carrier() -> Raft:
+func get_carrier() -> MobileStructure:
 	return _carrier
 
 

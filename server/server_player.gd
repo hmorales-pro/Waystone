@@ -509,6 +509,8 @@ func to_dict() -> Dictionary:
 	if raft_owner != "":
 		d["aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": raft_owner, "local": [raft_local.x, raft_local.y, raft_local.z],
 			"at": d["position"]}
+	elif raft_id == WS.ABOARD_TURTLE:
+		d["aboard"] = {"kind": GreatBeasts.TURTLE, "local": [raft_local.x, raft_local.y, raft_local.z], "at": d["position"]}
 	if home_aboard != "":
 		d["home_aboard"] = {"kind": VehicleSave.KIND_RAFT, "owner": home_aboard, "bed": [home_bed.x, home_bed.y, home_bed.z],
 			"base": home_base}
@@ -517,19 +519,22 @@ func to_dict() -> Dictionary:
 	return d
 
 
-## Place à bord lue dans une sauvegarde : {"owner", "local"}, {} si l'on n'était pas à
-## bord, sur un véhicule que ce jeu ne connaît pas, ou si l'on a été ailleurs depuis
-## (`position`, celle du fichier, n'est plus celle notée en partant : une version plus
-## ancienne du jeu) ; la position dans le monde sert alors.
+## Place à bord lue dans une sauvegarde : {"owner", "local"}, ou {"turtle", "local"} sur le
+## dos de la tortue-île ; {} si l'on n'était pas à bord, sur un véhicule que ce jeu ne
+## connaît pas, ou si l'on a été ailleurs depuis (`position`, celle du fichier, n'est plus
+## celle notée en partant : une version plus ancienne du jeu) ; la position dans le monde
+## sert alors.
 static func aboard_of(v: Variant, position: Variant = null) -> Dictionary:
-	if not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String \
+	var on_turtle: bool = v is Dictionary and v.get("kind") is String and v["kind"] == GreatBeasts.TURTLE
+	if not on_turtle and (not v is Dictionary or v.get("kind") != VehicleSave.KIND_RAFT or not v.get("owner") is String) \
 			or not SaveData.is_numbers(v.get("local"), 3):
 		return {}
 	var left: Variant = v.get("at")
 	if SaveData.is_numbers(left, 3) and SaveData.is_numbers(position, 3) \
 			and SaveData.vector_of(left).distance_to(SaveData.vector_of(position)) > SAME_PLACE:
 		return {}
-	return {"owner": v["owner"], "local": SaveData.vector_of(v["local"])}
+	var local := SaveData.vector_of(v["local"])
+	return {"turtle": true, "local": local} if on_turtle else {"owner": v["owner"], "local": local}
 
 
 ## Chez-soi à bord lu dans une sauvegarde : {"owner", "bed"}, {} s'il est à terre, sur un

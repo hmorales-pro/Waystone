@@ -434,6 +434,8 @@ func _ready() -> void:
 	journal_panel.name = "JournalPanel"
 	add_child(journal_panel)
 	journal_panel.closed.connect(_on_panel_closed)
+	journal_panel.turtle = func() -> Dictionary:
+		return player.great_field.turtle_news() if player != null and player.great_field != null else {}
 	journal_panel.aurora_requested.connect(func() -> void:
 		journal_panel.close_journal()
 		aurora_requested.emit())
@@ -1953,7 +1955,7 @@ func hint() -> Array[Dictionary]:
 		out.append(_gesture([], tree))
 	if player.ledge != null:
 		if learning_shown and not lessons.knows(GestureLessons.HOIST) and player.has_sure_ledge():
-			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.aboard else HOIST_UP))
+			out.append(_gesture(["jump"], RAFT_BOARD if player.ledge.raft is Raft else HOIST_UP))
 	elif player.is_boarding() or not player.needs_helm_hint():
 		pass # il y nage, ou l'on ne sait pas encore si un bord se prend
 	elif player.raft_to_board() != null:

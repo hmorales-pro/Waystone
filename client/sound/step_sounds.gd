@@ -1,7 +1,8 @@
 class_name StepSounds
 extends Node
 ## Les pas, la nage et les chutes de chacun, déduits de ce que l'on voit bouger : aucun
-## message. À bord d'un radeau, tout se compte dans son repère : il avance, pas nous.
+## message. À bord d'un radeau, ou sur la tortue-île, tout se compte dans leur repère : ce
+## sont eux qui avancent.
 
 const WADE_PITCH := 0.0
 const JUMP_TOO_FAR := 2.5 # blocs en une image : un voyage, pas un pas
@@ -11,7 +12,7 @@ const OWN_DB := -3.0 # ses propres pas, moins forts que ce qu'ils accompagnent
 
 class Walker:
 	var local := Vector3.ZERO
-	var raft: Raft = null
+	var raft: MobileStructure = null
 	var known := false
 	var walked := 0.0
 	var ground := true
@@ -55,7 +56,7 @@ func _physics_process(delta: float) -> void:
 			_them.erase(id)
 
 
-func _follow(w: Walker, at: Vector3, raft: Raft, ground: bool, water: bool, under: bool, still: bool, delta: float, own: bool) -> void:
+func _follow(w: Walker, at: Vector3, raft: MobileStructure, ground: bool, water: bool, under: bool, still: bool, delta: float, own: bool) -> void:
 	var local := raft.global_transform.affine_inverse() * at if is_instance_valid(raft) else at
 	var moved := local - w.local
 	if not w.known or raft != w.raft or moved.length() > JUMP_TOO_FAR:
@@ -103,16 +104,11 @@ func _say(what: String, at: Vector3, own: bool, boost := 0.0) -> void:
 		field.play(SoundCatalog.PREFIX + what, at, boost + OTHERS_DB)
 
 
-## Matière de ce que les pieds touchent en `at` : le pont d'un radeau, ou le premier bloc
+## Matière de ce que les pieds touchent en `at` : ce qui les porte, ou le premier bloc
 ## plein dessous (le sol montré n'est pas tout à fait celui de la grille).
-static func material_under(on: World, at: Vector3, raft: Raft = null) -> String:
+static func material_under(on: World, at: Vector3, raft: MobileStructure = null) -> String:
 	if is_instance_valid(raft):
-		var cell := Vector3i((raft.cells_transform().affine_inverse() * (at + Vector3.DOWN * 0.2)).floor())
-		for y in 3:
-			var id := raft.structure.get_block(cell + Vector3i.DOWN * y)
-			if Blocks.is_solid(id):
-				return Blocks.sound_of(id)
-		return "wood"
+		return raft.matter_at((raft.next_transform * raft.sway).affine_inverse() * at)
 	var foot := Vector3i((at + Vector3.UP * 0.05).floor())
 	for y in 3:
 		var id := on.get_block(foot + Vector3i.DOWN * y)

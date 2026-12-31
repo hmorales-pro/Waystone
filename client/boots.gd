@@ -104,6 +104,8 @@ static func _rise(body: CharacterBody3D, at: Transform3D, way: Vector3, near: Ve
 ## Vrai si l'on y monte : du sol ou un bloc de construction, pas un meuble (établi, feu,
 ## lit…), dont on s'approche pour s'en servir.
 static func _is_step(on_what: Object, at: Vector3, world: World) -> bool:
+	if on_what is TurtleBody: # un dos n'a pas de marche, et la grille n'y a que de l'eau
+		return false
 	var raft := on_what as Raft
 	if raft != null:
 		var cell := Vector3i((raft.to_local(at) - raft.cell_offset()).floor())

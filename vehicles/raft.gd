@@ -260,10 +260,32 @@ static func deck_contains(local: Vector3, of_shape: RaftShape = null) -> bool:
 	return _shape(of_shape).stands(local)
 
 
+func carrier_id() -> int:
+	return raft_id
+
+
 ## Vrai si des pieds en `local` sont à bord : debout sur lui, ou en l'air le
 ## temps d'un saut (WS.RAFT_ABOARD_HEIGHT).
 func carries(local: Vector3) -> bool:
 	return shape.is_aboard(local)
+
+
+func is_above(local: Vector3) -> bool:
+	return shape.is_above(local)
+
+
+func bed_under(local: Vector3) -> Variant:
+	return shape.bed_under(local)
+
+
+## Le premier bloc plein sous ces pieds ; entre deux, du bois.
+func matter_at(local: Vector3) -> String:
+	var cell := Vector3i((local + Vector3.DOWN * 0.2 - cell_offset()).floor())
+	for y in 3:
+		var id := structure.get_block(cell + Vector3i.DOWN * y)
+		if Blocks.is_solid(id):
+			return Blocks.sound_of(id)
+	return "wood"
 
 
 ## Vrai si `pos` est à `distance` ou moins (à l'horizontale comme en hauteur) du

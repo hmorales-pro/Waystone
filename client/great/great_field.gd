@@ -2,8 +2,8 @@ class_name GreatField
 extends Node3D
 ## Les grandes créatures chez un joueur : ce que le serveur en dit (receive_great), et où
 ## elles sont à l'instant, d'après leur itinéraire ou leur scène et leur horloge. N'existe
-## que si le serveur en a (world_info["great"]). Le dragon (DragonActor) et le géant de
-## mousse (GiantActor) se dessinent ; la tortue viendra.
+## que si le serveur en a (world_info["great"]). Chacune a son dessin (DragonActor, GiantActor,
+## TurtleActor) ; la tortue-île porte, et a donc un corps qui se déplace (TurtleBody).
 
 ## Couche de la visée du dragon couché : à part, comme celle des rochers des filons.
 const BODY_LAYER := 1
@@ -23,11 +23,17 @@ var beasts := {}
 var nest: DragonNest
 var actor: DragonActor
 var giant: GiantActor
+## Le corps de la tortue-île, là dès que l'on sait où elle est, et son dessin.
+var turtle: TurtleBody
+var turtle_actor: TurtleActor
+## Les radeaux affichés (Game.rafts) : ses petits s'en écartent.
+var rafts := {}
 
 var _body: StaticBody3D
 var _laying := -1
 var _preparing := -1
 var _preparing_giant := -1
+var _preparing_turtle := -1
 
 
 func setup(info: Dictionary) -> void:
@@ -38,7 +44,7 @@ func setup(info: Dictionary) -> void:
 
 
 func _exit_tree() -> void:
-	for task: int in [_laying, _preparing, _preparing_giant]:
+	for task: int in [_laying, _preparing, _preparing_giant, _preparing_turtle]:
 		if task >= 0:
 			WorkerThreadPool.wait_for_task_completion(task)
 
@@ -50,6 +56,8 @@ func receive(state: Dictionary) -> void:
 	if not key is String:
 		return
 	var route := GreatRoute.from_network(state.get("route"))
+	if key == GreatBeasts.TURTLE:
+		_place_turtle(TurtleWay.from_network(state.get("tour")) if route != null else null)
 	if route == null:
 		beasts.erase(key)
 		return
@@ -73,7 +81,11 @@ func receive(state: Dictionary) -> void:
 
 func _set_clock(v: Variant) -> void:
 	if v is float or v is int:
+		if beasts.is_empty(): # tant que leurs lieux se cherchent, leur temps ne passe pas encore
+			clock = GreatRoute.Clock.new()
 		clock.set_target(v)
+		if turtle != null:
+			turtle.clock.set_target(v)
 
 
 func _process(delta: float) -> void:
@@ -81,6 +93,7 @@ func _process(delta: float) -> void:
 	if world == null or player == null:
 		return
 	_keep_giant(delta)
+	_keep_turtle(delta)
 	if not beasts.has(GreatBeasts.DRAGON):
 		return
 	var d: Dictionary = beasts[GreatBeasts.DRAGON]
@@ -97,6 +110,8 @@ func _process(delta: float) -> void:
 func place(key: String) -> Variant:
 	if not beasts.has(key):
 		return null
+	if key == GreatBeasts.TURTLE and turtle != null:
+		return turtle.moment.place
 	var scene: DragonWaking = beasts[key]["scene"]
 	var flight: DragonFlight = beasts[key]["flight"]
 	var walk: GiantWalk = beasts[key]["walk"]
@@ -122,12 +137,17 @@ func is_lying() -> bool:
 	return scene == null or clock.time - scene.start < DragonWaking.STIR
 
 
-## Colonnes qu'aucune base ne prend (Player.totem_refusal).
-func kept_columns() -> Rect2i:
-	if not beasts.has(GreatBeasts.DRAGON):
-		return Rect2i()
-	var at: Vector3 = (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0]
-	return Rect2i(Vector2i(floori(at.x), floori(at.z)) - Vector2i.ONE * WS.GREAT_NEST_HALF, Vector2i.ONE * (2 * WS.GREAT_NEST_HALF + 1))
+## Colonnes qu'aucune base ne prend, et ce qui s'en dit : [[Rect2i, refus]]
+## (Player.totem_refusal).
+func kept_columns() -> Array:
+	var out := []
+	if beasts.has(GreatBeasts.DRAGON):
+		var at: Vector3 = (beasts[GreatBeasts.DRAGON]["route"] as GreatRoute).points[0]
+		out.append([Rect2i(Vector2i(floori(at.x), floori(at.z)), Vector2i.ONE).grow(WS.GREAT_NEST_HALF),
+			GreatKeeper.NEAR_AWAKE_REFUSAL if is_awake() else GreatKeeper.NEAR_REFUSAL])
+	if turtle != null:
+		out.append([TurtleRules.columns(turtle.moment), TurtleRules.NEAR_AWAKE if turtle.moment.awake == 1.0 else TurtleRules.NEAR + TurtleRules.TOTEM_MORE])
+	return out
 
 
 ## Le bloc `cell` est-il gardé par son corps, ou par la place où il va se coucher ? Le
@@ -141,10 +161,16 @@ func keeps(cell: Vector3i) -> bool:
 	return (d["flight"] != null or d["scene"] != null) and DragonNest.awaits((d["route"] as GreatRoute).points[0], cell)
 
 
-## Distance, sur le rayon de visée, du dragon couché ou de la butte du géant ; INF sinon.
+## Distance, sur le rayon de visée, du dragon couché, de la butte du géant ou de la tortue-île ;
+## INF sinon.
 func aim(from: Vector3, dir: Vector3, length: float) -> float:
-	var lying := nest.ray(from, dir.normalized(), length) if is_lying() else INF
-	return minf(lying, giant.aim_mound(from, dir.normalized(), length)) if giant != null else lying
+	var d := dir.normalized()
+	var out := nest.ray(from, d, length) if is_lying() else INF
+	if giant != null:
+		out = minf(out, giant.aim_mound(from, d, length))
+	if turtle != null:
+		out = minf(out, minf(turtle.ray(from, d, length), _aim_head(from, d, length)))
+	return out
 
 
 ## Comme `aim`, et le corps du géant debout : la caméra de dos n'y entre pas.
@@ -159,23 +185,33 @@ func fills_mound(cell: Vector3i) -> bool:
 	return giant != null and giant.fills_mound(cell)
 
 
-## Le point `p` est-il dans son corps, couché ?
+## Pourquoi le bloc `cell` ne se pose pas à cause de la tortue-île, là où elle est à l'instant ;
+## "" : elle ne gêne pas. La même réponse que chez le serveur (GreatKeeper.place_refusal).
+func place_refusal(cell: Vector3i) -> String:
+	return TurtleRules.place_refusal(turtle.moment, cell) if turtle != null else ""
+
+
+## Le point `p` est-il dans le corps du dragon couché, ou dans celui de la tortue ?
 func fills(p: Vector3) -> bool:
-	return is_lying() and nest.fills(p)
+	return is_lying() and nest.fills(p) or turtle != null and GreatShape.holds(TurtleRules.solid(turtle.moment), turtle.moment.place.affine_inverse() * p)
 
 
-## Ses pieds, en `p`, sont-ils sur lui ?
+## Ses pieds, en `p`, sont-ils sur l'un d'eux ?
 func carries(p: Vector3) -> bool:
-	return is_lying() and absf(p.y - nest.top_at(p.x, p.z)) <= WS.AVATAR_GROUND_PROBE
+	return is_lying() and absf(p.y - nest.top_at(p.x, p.z)) <= WS.AVATAR_GROUND_PROBE \
+		or turtle != null and GreatShape.carries(TurtleRules.solid(turtle.moment), turtle.moment.place.affine_inverse() * p, WS.AVATAR_GROUND_PROBE)
 
 
 ## On l'a touché : une oreille bouge, et c'est tout. Le géant, sous sa mousse, ne bouge pas.
 func touch() -> void:
-	if actor != null and not _by_mound():
+	if actor != null and not _by_mound() and not _by_turtle():
 		actor.flick()
 
 
-func touch_text() -> String:
+## Ce qu'on dit à qui en touche une ; `placing` : il voulait y poser quelque chose.
+func touch_text(placing := false) -> String:
+	if _by_turtle():
+		return GameServer.refusal_text(TurtleRules.touch(turtle.moment, placing))
 	if _by_mound():
 		return MOUND_TEXT
 	return LYING_TEXT if is_awake() else TAKE_TEXT
@@ -184,6 +220,10 @@ func touch_text() -> String:
 ## Est-ce la butte du géant que l'on touche, et non le dragon ? Jamais les deux à portée.
 func _by_mound() -> bool:
 	return giant != null and giant.is_mound() and giant._where.distance_to(giant.me.global_position) < WS.GREAT_GIANT_NEAR
+
+
+func _by_turtle() -> bool:
+	return turtle != null and turtle.moment.place.origin.distance_to(player.global_position) < WS.GREAT_TURTLE_ROOM
 
 
 ## Le relevé de son dos se fait à l'approche, son corps dès qu'il est prêt.
@@ -253,3 +293,71 @@ func _keep_giant(delta: float) -> void:
 		add_child(giant)
 		return
 	giant.play(walk, clock.time, delta)
+
+
+# --- La tortue-île -----------------------------------------------------------------------
+
+## Sa tête se vise, sans arrêter personne : une boule, comme les autres (GreatShape.ray), dans
+## le repère de son os (TurtleMesh._head).
+const HEAD_BALL := [[Vector3(0.0, 0.05, -1.15), Vector3(1.15, 1.0, 1.65)]]
+
+
+## Sa route, reçue ; null : elle n'est pas là. Son corps est posé aussitôt : qui revient sur
+## son dos n'attend rien.
+func _place_turtle(way: TurtleWay) -> void:
+	if way == null:
+		if turtle != null:
+			turtle.queue_free()
+			turtle = null
+		return
+	if turtle != null:
+		turtle.way = way
+		return
+	turtle = TurtleBody.new()
+	turtle.clock.set_target(clock.time)
+	turtle.way = way
+	turtle.set_down.connect(func(was: Transform3D) -> void:
+		if player != null:
+			player.follow_set_down(turtle, was))
+	add_child(turtle)
+
+
+## Son dessin se prépare quand elle est en vue, et prend l'instant de son corps : on marche sur
+## ce que l'on voit.
+func _keep_turtle(delta: float) -> void:
+	if turtle == null:
+		if turtle_actor != null:
+			turtle_actor.queue_free()
+			turtle_actor = null
+		return
+	if turtle_actor == null:
+		if _preparing_turtle < 0:
+			if player.global_position.distance_to(turtle.moment.place.origin) < TurtleActor.FAR[VisualSettings.quality()]:
+				_preparing_turtle = WorkerThreadPool.add_task(TurtleView.prepare.bind(VisualSettings.quality()), true, "Corps de la tortue")
+			return
+		if not WorkerThreadPool.is_task_completed(_preparing_turtle):
+			return
+		turtle_actor = TurtleActor.new()
+		turtle_actor.field = self
+		turtle_actor.me = player
+		turtle_actor.rafts = rafts
+		add_child(turtle_actor)
+	turtle_actor.play(turtle.moment, clock.time, delta)
+
+
+func _aim_head(from: Vector3, dir: Vector3, length: float) -> float:
+	if turtle_actor == null or not turtle_actor.visible or turtle.moment.awake < 1.0 \
+			or from.distance_to(turtle.moment.place.origin) > length + TurtleBody.REACH:
+		return INF
+	var head := (turtle_actor._poses[0] as TurtlePose).bones()[TurtlePose.HEAD]
+	var at := GreatShape.ray(HEAD_BALL, turtle.moment.place * head, from, dir)
+	return at if at <= length else INF
+
+
+## Ce que le carnet en dit (JournalPanel.turtle) : {"side" : « à l'est »…, "asleep"} ; vide : elle
+## n'est pas dans ce monde.
+func turtle_news() -> Dictionary:
+	if turtle == null:
+		return {}
+	var middle := Vector3.ONE * WS.WORLD_SIZE * 0.5
+	return {"side": Passages.way_text(middle, Vector3i(turtle.moment.place.origin.floor())).get_slice(",", 0), "asleep": turtle.moment.awake == 0.0}

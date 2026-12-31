@@ -1,8 +1,8 @@
 class_name Hoist
 extends RefCounted
-## Se hisser hors de l'eau : sur une rive, un ponton, le pont d'un radeau (même s'il
-## avance). Un seul geste court, chez le joueur : le serveur n'en voit que la position, comme
-## d'un pas.
+## Se hisser hors de l'eau : sur une rive, un ponton, le pont d'un radeau ou la tortue-île
+## (même s'ils avancent). Un seul geste court, chez le joueur : le serveur n'en voit que la
+## position, comme d'un pas.
 ##
 ## Le bord se cherche avec le corps lui-même (test_move), contre ce qui l'arrête vraiment :
 ## sol montré ou cubes, planches, radeau, rocher, couronne d'un arbre. Monter, avancer, se
@@ -33,9 +33,10 @@ const HAND_CLOSE := 0.15
 ## Autour de lui, où chercher le bord que prend un autre joueur (rad).
 const LOOK_AROUND: Array[float] = [0.0, 0.6, -0.6, 1.2, -1.2]
 
-## Monte-t-on sur un radeau, et lequel : tout se compte alors dans son repère.
+## Monte-t-on sur ce qui se déplace (un radeau, la tortue-île), et quoi : tout se compte alors
+## dans son repère.
 var aboard := false
-var raft: Raft
+var raft: MobileStructure
 ## Il n'est pas devant lui, c'est le radeau d'à côté ; et ce qu'il reste à nager pour le
 ## toucher (blocs), 0 : il est à portée de bras (Player._find_ledge).
 var beside := false
@@ -112,7 +113,7 @@ static func _landing(body: CharacterBody3D, at: Transform3D, way: Vector3, rise:
 				continue
 			var firm := _is_firm(body, feet, way)
 			if firm or found == null:
-				found = make(hit.get_collider() as Raft, at.origin, raised.origin, feet)
+				found = make(hit.get_collider() as MobileStructure, at.origin, raised.origin, feet)
 				found._firm = firm
 			if firm:
 				return found
@@ -158,7 +159,7 @@ static func seen(space: PhysicsDirectSpaceState3D, feet: Vector3, facing: Vector
 		if d < best_d - HAND_SEEK:
 			best_d = d
 			best = Hoist.new()
-			best.raft = held[1] as Raft
+			best.raft = held[1] as MobileStructure
 			best.aboard = best.raft != null
 			best._hands = (best.raft.global_transform.affine_inverse() if best.aboard else Transform3D.IDENTITY) * at
 	return best
@@ -226,7 +227,7 @@ func landing() -> Vector3:
 
 ## De `from`, par `over` (juste au-dessus du bord), jusqu'à `to` ; `raft_` : le radeau où
 ## l'on monte, null à terre ; `checked` faux : sans regarder ce qu'il y a entre les deux.
-static func make(raft_: Raft, from: Vector3, over: Vector3, to: Vector3, checked := true) -> Hoist:
+static func make(raft_: MobileStructure, from: Vector3, over: Vector3, to: Vector3, checked := true) -> Hoist:
 	var h := Hoist.new()
 	h._checked = checked
 	h.raft = raft_
